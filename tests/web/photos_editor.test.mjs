@@ -692,3 +692,40 @@ test("a phone turned, or a window made one, keeps the edit in the other layout",
   photoEdit.leave();
   assert.equal(swaps.size, before, "it no longer listens");
 });
+
+test("a video opens with the tabs that take one, and is saved as a new one by its tab", async () => {
+  const all = page.TABS;
+  let ed = null, made = { id: "new" };
+  const asked = [];
+  page.TABS.push({ name: "Film", film: true, open: (e) => (ed = e, { tools: () => [el("div", { className: "film-tools" })], save: async (r) => { asked.push(r); return made; } }) });
+  let e = await opened({ media: 1 });
+  const tabs = e.screen.all().find((n) => n.className === "ph-ed-parts").tabs.map((t) => t.label);
+  assert.deepEqual(tabs, ["Film"]);
+  assert.ok(e.screen.all().some((n) => n.className === "film-tools"));
+  // what the tab made of it stands there, and as it was taken again after
+  const src = () => e.screen.all().find((n) => n.className === "ph-ed-src"), taken = src().firstChild ?? src().children[0];
+  const drawn = el("img");
+  ed.shows(drawn);
+  assert.equal(src().firstChild ?? src().children[0], drawn);
+  ed.shows(null);
+  assert.equal(src().firstChild ?? src().children[0], taken);
+  // stopped: nothing is saved and the edits stay
+  const kept = made;
+  made = null;
+  ed.use("portrait", { smooth: 50 }, 1);
+  ed.done();
+  await e.press("Save");
+  assert.deepEqual([went, photoEdit.holds()], [[], true]);
+  made = kept;
+  await e.press("Save");
+  assert.deepEqual([went, page.at.id, page.at.media], [["photo"], "new", 1]);
+  assert.equal(asked.at(-1).tools.portrait.smooth, 50);
+  assert.ok(!said.some((a) => ["copy", "edit", "look"].includes(a.do)), "the device is asked for none of a photo's");
+  assert.equal(said.filter((a) => a.do === "draft").at(-1)?.recipe ?? null, null, "no draft is left");
+  photoEdit.leave();
+  all.pop();
+  // and a photo never has it
+  e = await opened();
+  assert.ok(!e.screen.all().find((n) => n.className === "ph-ed-parts").tabs.some((t) => t.label === "Film"));
+  photoEdit.leave();
+});
