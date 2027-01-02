@@ -308,6 +308,11 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # one package per word
           bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
+      # the AppImage takes the system's plugins: the one that plays gets a mend
+      - name: GStreamer's playback plugin, mended
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" meson ninja-build libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+          bash gstreamer/playback.sh install
       - run: cargo install --locked tauri-cli@^2
       - name: The commands
         run: |
@@ -331,6 +336,7 @@ jobs:
             cargo tauri build --features vulkan --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty","binaries/commonty-shapes"]}}' -- --profile app
           img=$(find ../target/app/bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
           [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
+          bash gstreamer/playback.sh check "$img"
           mkdir -p ../nightly
           cp "$img" ../nightly/Commonty.AppImage
           echo "$REV" > ../nightly/rev

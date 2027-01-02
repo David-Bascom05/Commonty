@@ -72,6 +72,10 @@ GStreamer, gst-plugins-base, gst-plugins-good, gst-plugins-bad, under the
   Source: https://gstreamer.freedesktop.org/src/ and Ubuntu's source
   packages (apt-get source gstreamer1.0 gst-plugins-base1.0
   gst-plugins-good1.0 gst-plugins-bad1.0).
+  One plugin, libgstplayback.so, is built by us from Ubuntu's source of
+  gst-plugins-base1.0 with one change of GStreamer's own, "decodebin3: do
+  not attempt to remove a null stream". The change and the script that
+  builds it: app/gstreamer in https://github.com/David-Bascom05/Commonty.
 
 gst-libav (GStreamer's FFmpeg plugin), LGPL 2.1 or later (LGPL-2.1.txt).
   Source: https://gstreamer.freedesktop.org/src/gst-libav/ and Ubuntu's

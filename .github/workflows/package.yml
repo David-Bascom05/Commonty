@@ -49,6 +49,12 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # one package per word
           bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
+      # the AppImage takes the system's plugins: the one that plays gets a mend
+      - name: GStreamer's playback plugin, mended
+        if: runner.os == 'Linux'
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" meson ninja-build libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+          bash gstreamer/playback.sh install
       # the oldest macOS the Apple-silicon build runs on, said rather than
       # left to the SDK (.github/macos/minimum.py checks the bundle)
       - if: inputs.platform == 'darwin-aarch64'
@@ -106,6 +112,7 @@ jobs:
             n=$(compgen -G "$p" | wc -l)
             [ "$n" = 1 ] || { echo "$n of $p" >&2; exit 1; }
           done
+          bash "$GITHUB_WORKSPACE/app/gstreamer/playback.sh" check appimage/Commonty_*.AppImage
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
