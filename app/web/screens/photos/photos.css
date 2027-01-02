@@ -109,6 +109,7 @@
 .ph-fact > span { overflow-wrap: anywhere; }
 .ph-fact c-button { margin: -9px 0; }
 .ph-fact .ph-in c-button { margin: 0; }
+.ph-fact > span > c-button { display: block; margin: 0 0 -7px -16px; }
 .ph-fact:has(> .ph-in:empty) { display: none; }
 .ph-in { display: flex; flex-wrap: wrap; gap: 14px 6px; }
 .ph-caption textarea { display: block; width: 100%; box-sizing: border-box; font: 15px var(--sans); padding: 10px; border: 1px solid var(--edge); border-radius: var(--r); resize: none; }
