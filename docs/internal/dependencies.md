@@ -30,6 +30,7 @@ dependency, (t) target-specific.
 
 | Dependency | Used by | For | Verdict |
 |---|---|---|---|
+| ab_glyph_rasterizer 0.1 | fonts | filling the outlines of words set in the shared fonts | **Keep**: in the tree through ab_glyph already, Apache-2.0, 600 lines, safe Rust |
 | ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**, at 0.2.33 (0.2.32 brought the yanked owned_ttf_parser 0.25.1) |
 | aes 0.9, cbc 0.2 | passwords | AES-256-CBC, the cipher of Bitwarden's EncString type 2, which the Bitwarden apps require | **Keep**: crypto; approved by David 2026-12-20 (docs/design/passwords.md); the 0.9 generation rsa 0.10 is on |
 | aes-gcm 0.10 | feed, mail | AES-GCM sealing | **Keep**: crypto |
@@ -96,7 +97,7 @@ dependency, (t) target-specific.
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, loopback (rustls-webpki d), storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
-| rustybuzz | photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
+| rustybuzz | fonts, photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
 | security-framework | app-keystore (t macOS) | Keychain | **Keep**: platform binding |
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
@@ -236,6 +237,11 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- SAM 2.1 tiny, Meta's model that finds the thing at a place in a photo (code
+  and weights Apache-2.0, 156 MB): run by this engine through a layer of our own
+  (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
+  photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
+  nothing of its container is parsed, as `sam.table` says where each number lies.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

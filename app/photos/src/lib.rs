@@ -15,6 +15,14 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
+mod e2e_collage;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_collage_film;
+#[cfg(all(test, unix))]
+mod e2e_collage_agent;
+#[cfg(all(test, unix))]
+mod e2e_together;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -29,6 +37,12 @@ pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_collage;
+mod photos_collage_agent;
+mod photos_collage_film;
+mod photos_collage_together;
+mod photos_cutout;
+mod photos_markup;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;
@@ -37,11 +51,15 @@ pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_many;
+pub mod photos_look;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
+mod photos_undo;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_select;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
@@ -104,6 +122,7 @@ impl Service for Photos {
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("photos") {
             photos::read_again(device);
+            photos_collage::hide(device);
         }
     }
     fn tv_folders(&self) -> &'static [&'static str] {

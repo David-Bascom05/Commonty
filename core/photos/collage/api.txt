@@ -1,0 +1,220 @@
+# commonty-photos-collage: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub use arrange::
+crate: pub use cells::
+crate: pub use change::
+crate: pub use draw::
+crate: pub use image::RgbImage
+crate: pub use join::
+crate: pub use jpeg::
+crate: pub use model::
+crate: pub use pdf::pdf
+crate: pub use see::
+crate: pub use size::
+crate: pub use template::
+crate: pub use together::
+crate::arrange: #[derive(Clone, Debug)] pub struct Want
+crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub aspect: f32
+crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub color: [f32; 3]
+crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub faces: (f32, f32)
+crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub id: String
+crate::arrange: #[derive(Clone, Debug)] pub struct Want :: pub score: f32
+crate::arrange: impl Dice
+crate::arrange: impl Search<'_>
+crate::arrange: pub fn fill(photos: &[Want], w: f32, h: f32, gap: f32, seed: u64) -> Option<Node>
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub h: f32
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub round: f32
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub tile: String
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub turn: f32
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub w: f32
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub x: f32
+crate::cells: #[derive(Clone, Debug, PartialEq)] pub struct Cell :: pub y: f32
+crate::cells: pub const LEAST_CELL: f32
+crate::cells: pub fn cells(page: &Page, aspect: f32) -> Vec<Cell>
+crate::cells: pub fn view_box(t: &Tile, w: f32, h: f32) -> (f32, f32, f32, f32)
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub edit: Option<Recipe>
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub faces: Vec<Rect>
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub favourite: bool
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub h: u32
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub photo: String
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub seen: Seen
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub taken: i64
+crate::change: #[derive(Clone, Debug, Default)] pub struct Fresh :: pub w: u32
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Add { page: String }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Free { page: String, on: bool }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Page { after: Option<String> }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Remove { page: String, tile: String }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: RemovePage { page: String }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Shuffle { page: String }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Size { size: Size }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Swap { page: String, a: String, b: String }
+crate::change: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Change :: Template { page: String, template: Option<String> }
+crate::change: impl Collage
+crate::change: impl Collage :: pub fn change(&mut self, what: &Change, photos: &[Fresh], dates: Option<(i64, i64)>, now: i64) -> Result<(), String>
+crate::change: impl Collage :: pub fn mend(&mut self) -> Result<(), String>
+crate::change: impl Collage :: pub fn new(title: &str, size: Size, with: Option<&str>, photos: &[Fresh], now: i64) -> Result<Collage, String>
+crate::change: pub const MOST_PAGES: usize
+crate::change: pub const MOST_TILES: usize
+crate::draw: pub fn draw(c: &Collage, page: &Page, width: u32, bleed: bool, from: &dyn Sources) -> Result<RgbImage, String>
+crate::draw: pub fn draw_ground(page: &Page, w: u32, h: u32, side: f32, from: &dyn Sources) -> Result<RgbImage, String>
+crate::draw: pub fn drawn_size(c: &Collage, width: u32) -> (u32, u32, u32)
+crate::draw: pub trait Sources: Kept + Sync
+crate::draw: pub trait Sources: Kept + Sync :: fn photo(&self, tile: &Tile, long: u32) -> Result<RgbImage, String>
+crate::join: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::join: pub fn merged(was: Option<&Value>, last: &Value, other: &Value) -> Value
+crate::jpeg: pub fn jpeg(img: &RgbImage, quality: u8, dpi: u16) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn png(img: &RgbImage) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn png_over(w: u32, h: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String>
+crate::jpeg: pub fn read(jpeg: &[u8], long: u32) -> Result<RgbImage, String>
+crate::jpeg: pub fn smaller(img: RgbImage, long: u32) -> RgbImage
+crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View
+crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View :: pub x: f32
+crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View :: pub y: f32
+crate::model: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct View :: pub zoom: f32
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub areas: Vec<Area>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub border: Option<Border>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub edge: f32
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub free: bool
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub gap: f32
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub ground: Ground
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub hand: bool
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub id: String
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub other: Map<String, Value>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub pieces: Vec<Piece>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub round: f32
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub seed: u64
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub template: Option<String>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub tiles: Vec<Tile>
+crate::model: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Page :: pub was: BTreeMap<String, Vec<Area>>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ground
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ground :: Color { color: String }
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ground :: Fade { from: String, to: String, turn: f32 }
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ground :: Paper { paper: String, color: Option<String> }
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Ground :: Photo { tile: Option<String>, dim: f32 }
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Node
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Node :: Split { across: bool, parts: Vec<Part> }
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Node :: Tile(String)
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub askew: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub at: Rect
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub form: Option<String>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub frame: Option<Frame>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub gap: Option<f32>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub most: u32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub round: Option<f32>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub tree: Option<Node>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Area :: pub turn: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Border
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Border :: pub color: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Border :: pub width: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub changed: i64
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub made: i64
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub other: Map<String, Value>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub pages: Vec<Page>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub size: Size
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Collage :: pub title: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Frame
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Frame :: pub color: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Frame :: pub foot: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Frame :: pub shadow: bool
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Frame :: pub width: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Part
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Part :: pub node: Node
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Part :: pub share: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub at: Option<Place>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub color: Option<String>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub edit: Option<Recipe>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub faces: Vec<Rect>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub focus: (f32, f32)
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub frame: Option<Frame>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub h: u32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub id: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub kept: Option<String>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub locked: bool
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub other: Map<String, Value>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub photo: String
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub placed: bool
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub score: f32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub view: Option<View>
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub w: u32
+crate::model: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tile :: pub z: f32
+crate::model: impl Collage
+crate::model: impl Collage :: pub fn check(&self) -> Result<(), String>
+crate::model: impl Collage :: pub fn kept(&self) -> BTreeSet<String>
+crate::model: impl Collage :: pub fn photos(&self) -> BTreeSet<&str>
+crate::model: impl Default for Ground
+crate::model: impl Frame
+crate::model: impl Ground
+crate::model: impl Node
+crate::model: impl Node :: pub fn tiles(&self) -> Vec<&str>
+crate::model: impl Page
+crate::model: impl Page :: pub fn tile(&self, id: &str) -> Option<&Tile>
+crate::model: impl Page :: pub fn tile_mut(&mut self, id: &str) -> Option<&mut Tile>
+crate::model: impl Page :: pub fn way(&self) -> &str
+crate::model: impl Tile
+crate::model: impl Tile :: pub fn aspect(&self) -> f32
+crate::pdf: pub fn pdf(title: &str, size: &Size, pages: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>, String>
+crate::see: #[derive(Clone, Debug, PartialEq)] pub struct Seen
+crate::see: #[derive(Clone, Debug, PartialEq)] pub struct Seen :: pub color: String
+crate::see: #[derive(Clone, Debug, PartialEq)] pub struct Seen :: pub focus: (f32, f32)
+crate::see: #[derive(Clone, Debug, PartialEq)] pub struct Seen :: pub score: f32
+crate::see: impl Default for Seen
+crate::see: pub fn see(img: &RgbImage) -> Seen
+crate::size: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Unit
+crate::size: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Unit :: Mm
+crate::size: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Unit :: Px
+crate::size: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Size
+crate::size: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Size :: pub bleed: f32
+crate::size: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Size :: pub h: f32
+crate::size: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Size :: pub unit: Unit
+crate::size: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Size :: pub w: f32
+crate::size: impl Size
+crate::size: impl Size :: pub fn aspect(&self) -> f32
+crate::size: impl Size :: pub fn check(&self) -> Result<(), String>
+crate::size: impl Size :: pub fn dots(&self) -> f32
+crate::size: impl Size :: pub fn mm(w: f32, h: f32) -> Self
+crate::size: impl Size :: pub fn pixels(&self) -> (u32, u32)
+crate::size: impl Size :: pub fn points(&self) -> f32
+crate::size: impl Size :: pub fn px(w: f32, h: f32) -> Self
+crate::size: impl Size :: pub fn read(text: &str) -> Result<Size, String>
+crate::size: pub fn sizes() -> &'static[Named]
+crate::size: pub struct Named
+crate::size: pub struct Named :: pub id: &'static str
+crate::size: pub struct Named :: pub kind: &'static str
+crate::size: pub struct Named :: pub name: &'static str
+crate::size: pub struct Named :: pub size: Size
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub areas: Vec<Area>
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub aspect: f32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub border: Option<Border>
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub edge: f32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub gap: f32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub ground: Ground
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub pieces: Vec<Piece>
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Shape :: pub round: f32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub group: String
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub id: String
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub least: u32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub most: u32
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub name: String
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub shapes: Vec<Shape>
+crate::template: #[derive(Clone, Debug, Deserialize)] pub struct Template :: pub size: String
+crate::template: impl Facts
+crate::template: impl Template
+crate::template: pub fn template(id: &str) -> Option<&'static Template>
+crate::template: pub fn templates() -> &'static[Template]
+crate::together: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Book
+crate::together: impl Book
+crate::together: impl Book :: pub fn bytes(&self) -> Result<Vec<u8>, String>
+crate::together: impl Book :: pub fn collage(&self, has: &dyn Fn(&str) -> bool) -> Result<Collage, String>
+crate::together: impl Book :: pub fn join(&mut self, other: &Book)
+crate::together: impl Book :: pub fn read(bytes: &[u8], now: i64) -> Result<Book, String>
+crate::together: impl Book :: pub fn set(&mut self, was: Option<&Collage>, to: &Collage, by: &str, now: i64) -> Result<bool, String>
+crate::together: pub const MOST_BOOK: usize
+crate::together: pub const SEEN: &str
