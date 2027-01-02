@@ -140,7 +140,7 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     };
     let repo = repo().ok_or("fleet.json names no GitHub releases")?;
     let running = app.package_info().version.to_string();
-    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
+    let running_v = Version::from_semver(&running).ok_or("this build's version is not one of a release")?;
     let client = client()?;
     let url = release::index_url(&repo);
     let index = get(&client, &url).await?;
@@ -248,7 +248,7 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     };
     let repo = repo().ok_or("fleet.json names no GitHub releases")?;
     let running = app.package_info().version.to_string();
-    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
+    let running_v = Version::from_semver(&running).ok_or("this build's version is not one of a release")?;
     let url = release::index_url(&repo);
     let index = fetch(&url, MOST_SMALL)?;
     let signature = String::from_utf8(fetch(&format!("{url}.sig"), MOST_SMALL)?).map_err(|_| "the index's signature is not text")?;

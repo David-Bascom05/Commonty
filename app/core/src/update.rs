@@ -11,7 +11,7 @@ pub enum Decision {
     NotListed,
     /// older or the same: downgrades are refused
     NotNewer,
-    /// not a version of ours (a pre-release, a patch, garbage)
+    /// not a version of ours (a pre-release, garbage)
     Malformed,
 }
 
@@ -132,7 +132,10 @@ mod tests {
         assert_eq!(decide("0.3.0", v("0.3"), "0.3.0"), Decision::NotNewer);
         assert_eq!(decide("0.3.0", v("0.2"), "0.2.0"), Decision::NotNewer);
         assert_eq!(decide("0.3.0", v("0.4"), "0.4.0-rc1"), Decision::Malformed);
-        assert_eq!(decide("0.3.0", v("0.4"), "0.4.1"), Decision::Malformed);
+        assert_eq!(decide("0.3.0", v("0.4"), "0.4.1"), Decision::NotListed);
+        assert_eq!(decide("0.3.0", v("0.3.1"), "0.3.1"), Decision::Install);
+        assert_eq!(decide("0.3.2", v("0.3.1"), "0.3.1"), Decision::NotNewer);
+        assert_eq!(decide("0.3.2", v("0.4"), "0.4.0"), Decision::Install);
         assert_eq!(decide("junk", v("0.4"), "0.4.0"), Decision::Malformed);
     }
 

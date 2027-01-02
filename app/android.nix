@@ -83,8 +83,9 @@ let
 
   # tauri.conf.json's 0.N.0, and a version code Android compares: 0.5.0 is 5000
   version = (lib.importJSON ./tauri/tauri.conf.json).version;
-  # over 0.14.2 by hand; 0.15 is 15000
-  versionCode = "14003";
+  versionCode =
+    let
+      p = map lib.toInt (lib.splitString "." version);
     in
     toString ((builtins.elemAt p 0) * 1000000 + (builtins.elemAt p 1) * 1000 + (builtins.elemAt p 2));
 

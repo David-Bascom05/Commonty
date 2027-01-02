@@ -672,6 +672,7 @@ crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Os
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Version
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Version :: pub major: u64
 crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Version :: pub minor: u64
+crate::release: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Version :: pub patch: u64
 crate::release: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Offer
 crate::release: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Offer :: pub manifest: String
 crate::release: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Offer :: pub version: Version
