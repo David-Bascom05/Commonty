@@ -25,6 +25,9 @@ window.__hands = (() => {
   const to = (x, y) => hand("mousemove", ...on(x, y), "sleep", 0.05);
   const click = async (e) => { await to(...middle(e)); await hand("click", 1); };
   const key = (k) => hand("key", k);
+  const named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
+  // where a long step is, for when it runs out of time
+  const timed = () => { const began = performance.now(), past = []; return (what) => { past.push(`${what} ${((performance.now() - began) / 1000).toFixed(1)} s`); window.__at = past.join(", "); }; };
 
   const viewer = () => $(".ph-viewer"), picture = () => $(".ph-stage .ph-pic img");
   const zoomed = () => Boolean($(".ph-stage.zoomed"));
@@ -219,19 +222,19 @@ window.__hands = (() => {
     // What David looks for in a photo and its editor, one after the other:
     // the arrows, the details, the tabs and their symbols, every shape, the
     // dial, the filters, the eyedropper, a colour saved and there again
-    async list() {
+    // in two halves, each a step: 1 the viewer, 2 the editor and the caption
+    async list(half) {
       await place();
       const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
       // (one part that cannot be played says so, and what went wrong before it)
-      try { await this.listed(wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
+      try { await this[half === 1 ? "listed" : "editorListed"](wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
       return wrong;
     },
     async listed(wrong, must) {
-      // where it is, for a step that runs out of time
-      const began = performance.now(), past = [], now = (what) => { past.push(`${what} ${((performance.now() - began) / 1000).toFixed(1)} s`); window.__at = past.join(", "); };
+      const now = timed();
       now("the arrows");
       if (!viewer()) await opened();
-      const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0], named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
+      const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0];
       // the arrows between photos, by press and by key, each pointing its way
       await to(...middle($(".ph-stage")));
       const first = id();
@@ -251,7 +254,9 @@ window.__hands = (() => {
       } else wrong.push(`no details: ${$(".ph-facts")?.textContent}`);
       await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
       await key("0"); await until(() => !zoomed());
-
+    },
+    async editorListed(wrong, must) {
+      const now = timed();
       const enter = async () => { now("Edit"); await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
       const tab = async (n) => { now(n); await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
       const leave = async () => { await click([...document.querySelectorAll(".ph-edit button")].find((b) => [b.textContent.trim(), b.ariaLabel].includes("Cancel"))); if (await until(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Discard"), 1000)) await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Discard")); if (!await until(() => viewer() && picture())) throw new Error("not back at the photo"); await wait(300); };
