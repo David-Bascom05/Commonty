@@ -298,6 +298,7 @@ crate::portrait: impl One :: pub fn any(&self, group: &str) -> bool
 crate::portrait: impl One :: pub fn at(&self, group: &str, name: &str) -> f32
 crate::portrait: impl One :: pub fn how(&self, group: &str, name: &str) -> How
 crate::portrait: impl One :: pub fn much(&self, group: &str, name: &str) -> Much
+crate::portrait: impl One :: pub fn on(&self, person: u32, found: Person, k: f32) -> One
 crate::portrait: impl Portrait
 crate::portrait: impl Portrait :: pub fn of(t: &Tool) -> Result<Self, String>
 crate::portrait: impl Slider

@@ -68,11 +68,23 @@ crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait: pub mod film
 crate::portrait: pub use ask::look_of
 crate::portrait: pub use worn::worn
 crate::portrait::ask: pub fn look_of(img: &image::RgbImage, people: &[Person], face: Option<usize>) -> Result<Value, String>
 crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
-crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)>
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: Filled
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: No
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: Seen
+crate::portrait::before: #[derive(Default)] pub struct Before
+crate::portrait::before: impl Before
+crate::portrait::before: impl Before :: pub fn at(&self, x: f32, y: f32) -> [f32; 3]
+crate::portrait::before: impl Before :: pub fn filled(&mut self, x: usize, y: usize, p: [f32; 3])
+crate::portrait::before: impl Before :: pub fn known(&self, x: usize, y: usize) -> Known
+crate::portrait::before: impl Before :: pub fn onto(&mut self, p: &Picture, free: &(impl Fn(usize, usize) -> bool + Sync))
+crate::portrait::before: impl Before :: pub fn saw(&mut self, x: usize, y: usize, p: [f32; 3])
+crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool], there: &[bool]) -> Vec<(i32, i32)>
 crate::portrait::bends: impl Frame
 crate::portrait::bends: pub fn face(one: &One, head: &Head, field: &mut Field)
 crate::portrait::body: #[derive(Clone)] pub struct Frame
@@ -83,6 +95,11 @@ crate::portrait::body: pub fn body(one: &One, f: &Frame, field: &mut Field)
 crate::portrait::body: pub fn push(lines: &[Stroke], size: (u32, u32), field: &mut Field)
 crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
 crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
+crate::portrait::film: impl Film
+crate::portrait::film: impl Film :: pub fn draw(&mut self, img: &RgbImage, here: &[(u32, Person, f32)]) -> RgbImage
+crate::portrait::film: impl Film :: pub fn of(asked: &Value, first: &RgbImage, people: &[Person], others: &dyn Seen) -> Result<(Film, Value), String>
+crate::portrait::film: impl Seen for First<'_>
+crate::portrait::film: pub struct Film
 crate::portrait::hair: impl Hair
 crate::portrait::hair: impl Hair :: pub fn of(s: &Sheet, p: &Places, face: &Face, size: (u32, u32)) -> Option<Hair>
 crate::portrait::hair: pub fn beard(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
@@ -163,7 +180,8 @@ crate::portrait::shape: impl Field
 crate::portrait::shape: impl Field :: pub fn add(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
 crate::portrait::shape: impl Field :: pub fn is_empty(&self) -> bool
 crate::portrait::shape: impl Field :: pub fn then(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
-crate::portrait::shape: pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi): ((f32, f32), (f32, f32)), eyes: f32, keep: &(impl Fn(f32, f32) -> f32 + Sync))
+crate::portrait::shape: pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, ((lo, hi), eyes): (Span, f32), keep: &(impl Fn(f32, f32) -> f32 + Sync), mut before: Option<&mut Before>)
+crate::portrait::shape: pub fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3]
 crate::portrait::shape: pub type Way = Box<dyn Fn(f32, f32) -> (f32, f32) + Sync + Send>
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub by: (f32, f32)

@@ -3,6 +3,7 @@
 //! that layer is moved by a field of small ways, and the photo behind it never:
 //! a pixel the person neither was on nor comes to is the same to the bit. Where
 //! they were and are no more the background goes on (behind.rs).
+use super::before::{Before, Known};
 use super::behind::behind;
 use super::places::*;
 use super::sheet::{rise, Grid, Plane};
@@ -67,7 +68,7 @@ impl Bent {
 const RIM: f32 = 0.3;
 
 // a place between pixels, sharp (Catmull and Rom)
-fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3] {
+pub fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3] {
     let (x, y) = (x - 0.5, y - 0.5);
     let (i, j) = (x.floor(), y.floor());
     let ws = |t: f32| [((2.0 - t) * t - 1.0) * t * 0.5, ((3.0 * t - 5.0) * t * t + 2.0) * 0.5, ((4.0 - 3.0 * t) * t + 1.0) * t * 0.5, (t - 1.0) * t * t * 0.5];
@@ -106,7 +107,7 @@ fn outline(p: &Picture, one: &One, grid: Grid, size: (u32, u32)) -> Outline {
     let band: Vec<bool> = m.v.iter().map(|v| *v > 0.004 && *v < 0.995).collect();
     let free: Vec<bool> = m.v.iter().map(|v| *v <= 0.004).collect();
     let mut wall = look.clone();
-    behind(&mut wall, (m.w, m.h), &band, &free);
+    behind(&mut wall, (m.w, m.h), &band, &free, &[]);
     let v = (0..m.v.len()).map(|i| {
         if m.v[i] <= 0.01 || m.v[i] >= 0.99 { return m.v[i].round(); }
         // that, unless the place is like neither: then what is usual round it
@@ -125,9 +126,12 @@ fn outline(p: &Picture, one: &One, grid: Grid, size: (u32, u32)) -> Outline {
     Outline { on: Plane { w: m.w, h: m.h, v }, look, them: them.map(|t| t.each(|v| v * v)), cell }
 }
 
+/// A part of a photo, from one corner to the other.
+type Span = ((f32, f32), (f32, f32));
+
 /// Bends one person by `field` within a part of the photo. `others`: whoever
 /// else is in it, who are not copied from.
-pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi): ((f32, f32), (f32, f32)), eyes: f32, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
+pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, ((lo, hi), eyes): (Span, f32), keep: &(impl Fn(f32, f32) -> f32 + Sync), mut before: Option<&mut Before>) {
     let size = (p.width, p.height);
     // as fine as an outline needs, and no finer than the photo; a patch of
     // behind.rs is then a tenth of the way between the eyes, or all a whole body leaves
@@ -161,13 +165,25 @@ pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi):
     let mut free: Vec<bool> = wide.v.iter().map(|v| *v < 0.002).collect();
     for o in others { for a in o.found.body.iter().map(|b| &b.round).chain(o.found.face.iter().map(|f| &f.round)) { let m = part(a, &[Part::Hair, Part::Body, Part::Face, Part::Clothes], grid, size); for (f, v) in free.iter_mut().zip(&m.v) { *f &= *v < 0.1; } } }
     let hole: Vec<bool> = hole.v.iter().map(|v| *v > 0.5).collect();
-    let from = behind(&mut look, (w, h), &hole, &free);
     let was = p.clone();
     let (pw, whole) = (p.width as usize, (p.width as usize, p.height as usize));
     let (cols, lines) = grid.under(p);
+    let cell_of = |x: f32, y: f32| { let (a, b) = grid.cell(x, y); (b.round().clamp(0.0, (h - 1) as f32) as usize) * w + a.round().clamp(0.0, (w - 1) as f32) as usize };
+    // in a film: what was seen there, or filled, in the pictures before this one
+    let in_grid = |x: usize, y: usize| cols.contains(&x) && lines.contains(&y);
+    if let Some(b) = &mut before { b.onto(&was, &|x, y| in_grid(x, y) && free[cell_of(x as f32 + 0.5, y as f32 + 0.5)]); }
+    let there: Vec<bool> = (0..w * h).map(|i| hole[i] && before.as_ref().is_some_and(|b| {
+        let (x, y) = place(i);
+        let (x, y) = ((x - 0.5).max(0.0) as usize, (y - 0.5).max(0.0) as usize);
+        (y..y + 2).all(|y| (x..x + 2).all(|x| x < whole.0 && y < whole.1 && b.known(x, y) != Known::No))
+    })).collect();
+    if let Some(b) = &before { for i in (0..w * h).filter(|i| there[*i]) { let (x, y) = place(i); look[i] = b.at(x, y).map(|v| v.max(0.0).sqrt()); } }
+    let missing: Vec<bool> = hole.iter().zip(&there).map(|(h, t)| *h && !t).collect();
+    let from = behind(&mut look, (w, h), &missing, &free, &there);
+    let kept = before.as_deref();
     let back = |x: f32, y: f32| {
-        let (a, b) = grid.cell(x, y);
-        let i = (b.round().clamp(0.0, (h - 1) as f32) as usize) * w + a.round().clamp(0.0, (w - 1) as f32) as usize;
+        let i = cell_of(x, y);
+        if let Some(b) = kept.filter(|_| there[i]) { return b.at(x, y); }
         if !hole[i] { return between(&was.px, whole, x, y); }
         let (dx, dy) = from[i];
         between(&was.px, whole, x + (dx as f32 * grid.step).round(), y + (dy as f32 * grid.step).round())
@@ -206,4 +222,6 @@ pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi):
             row[x] = [0, 1, 2].map(|c| old[c] + (new[c] - old[c]) * near);
         }
     });
+    let new: Vec<(usize, usize, [f32; 3], bool)> = if kept.is_none() { Vec::new() } else { lines.clone().flat_map(|y| cols.clone().map(move |x| (x, y))).filter_map(|(x, y)| { let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5); let i = cell_of(fx, fy); if free[i] { Some((x, y, was.px[y * pw + x], true)) } else { missing[i].then(|| (x, y, back(fx, fy), false)) } }).collect() };
+    if let Some(b) = before { for (x, y, p, seen) in new { if seen { b.saw(x, y, p); } else { b.filled(x, y, p); } } }
 }
