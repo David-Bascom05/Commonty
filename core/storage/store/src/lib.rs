@@ -9,6 +9,7 @@
 
 pub mod account;
 pub mod adding;
+pub(crate) mod blocks;
 pub mod boxes;
 pub mod catalog;
 pub mod cli;

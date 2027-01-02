@@ -101,3 +101,39 @@ fn a_box_known_to_be_away_is_not_asked() {
         assert_eq!(boxes[gone].asked.load(SeqCst), 0, "box {gone}");
     }
 }
+
+// Small files saved together lie in one block: read side by side, as Photos
+// reads its entries, they ask for it once, and the client itself asks anew
+#[test]
+fn small_files_in_one_block_are_asked_for_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, boxes, _) = world(tmp.path());
+    for i in 0..40u32 { c.put(&format!("e/{i}"), &i.to_le_bytes().repeat(100)).unwrap(); }
+    c.flush().unwrap();
+    c.sync().unwrap();
+    for b in c.cached_stored() { assert!(c.drop_cached(&b)); }
+    let asked = || boxes.iter().map(|b| b.asked.swap(0, SeqCst)).sum::<u64>();
+    asked();
+    let view = c.read_copy();
+    std::thread::scope(|s| for t in 0..8 {
+        let view = &view;
+        s.spawn(move || for i in (t..40u32).step_by(8) { assert_eq!(view.get(&format!("e/{i}")).unwrap(), i.to_le_bytes().repeat(100)); });
+    });
+    // a header and a block, of each of the two pieces it may take
+    let n = asked();
+    assert!(n <= 4, "{n} requests for 40 files in one block");
+    c.get("e/1").unwrap();
+    assert!(asked() > 0);
+}
+
+// A read that failed leaves nothing behind: the next one asks again
+#[test]
+fn a_block_that_could_not_be_read_is_not_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (c, boxes, pack) = world(tmp.path());
+    let view = c.read_copy();
+    for b in &boxes { b.away.store(true, SeqCst); }
+    assert!(view.get("pack").is_err());
+    for b in &boxes { b.away.store(false, SeqCst); }
+    assert!(view.get("pack").unwrap() == pack);
+}

@@ -408,6 +408,9 @@ pub struct Client {
     // pieces' headers as read, shared with the read copies (by fingerprint,
     // so one header never stands for another piece)
     headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
+    // blocks read a moment ago, for the read copies alone: what this client
+    // looks at on the boxes, it asks them
+    blocks: Arc<crate::blocks::Blocks>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
     // injected crashes for the device's own files
@@ -967,6 +970,7 @@ impl Client {
             disk_places: Vec::new(),
             parents: BTreeSet::new(),
             headers: Arc::new(Mutex::new(HashMap::new())),
+            blocks: Default::default(),
             clock: None,
             faults: None,
             resync: false,
@@ -2578,6 +2582,7 @@ impl Client {
             disk_places: self.disk_places.clone(),
             parents: self.parents.clone(),
             headers: self.headers.clone(),
+            blocks: self.blocks.clone(),
             clock: self.clock,
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
@@ -4591,7 +4596,12 @@ impl Client {
             return Ok(h.clone());
         }
         let size = piece::header_size_for(stripe.piece_len);
-        let bytes = store.get_range(name, 0, size as u64)?;
+        let read = || {
+            let bytes = store.get_range(name, 0, size as u64)?;
+            piece::parse_header(&bytes, fp)?;
+            Ok(bytes)
+        };
+        let bytes = if self.reading_only { self.blocks.get(fp, 0, size as u64, read)? } else { Arc::new(read()?) };
         let h = piece::parse_header(&bytes, fp)?;
         if h.len != stripe.piece_len || h.index != piece || h.bundle != stripe.bundle {
             return Err(Error::Tampered("piece header names another piece"));
@@ -4621,11 +4631,19 @@ impl Client {
             let attempt = (|| {
                 let head = self.header(store.as_ref(), &name, stripe, piece)?;
                 let (first, start, span) = piece::block_span(&head, offset, len);
-                let bytes = store.get_range(&name, head.size() as u64 + start, span)?;
-                if bytes.len() as u64 != span {
-                    return Err(Error::Tampered("piece shorter than its header says"));
-                }
-                piece::check_blocks(&head, first, &bytes)?;
+                let at = head.size() as u64 + start;
+                let read = || {
+                    let bytes = store.get_range(&name, at, span)?;
+                    if bytes.len() as u64 != span {
+                        return Err(Error::Tampered("piece shorter than its header says"));
+                    }
+                    piece::check_blocks(&head, first, &bytes)?;
+                    Ok(bytes)
+                };
+                let bytes = match stripe.fingerprints.get(piece as usize) {
+                    Some(fp) if self.reading_only => self.blocks.get(fp, at, span, read)?,
+                    _ => Arc::new(read()?),
+                };
                 let from = (offset - start) as usize;
                 Ok(bytes[from..from + len as usize].to_vec())
             })();
