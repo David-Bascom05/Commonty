@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-const { auto, autoOf, changed, faceOf, FINE, nearest, put, thinned, valueOf } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
+const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, nearest, put, thinned, valueOf } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
 const rust = read("core/photos/core/src/portrait.rs");
 const here = [{ person: 1, found: { face: 1 }, marks: [[0.1, 0.1, 0.01, 1]] }, { person: 2, found: { face: 2 }, marks: [] }];
 const USUAL = { skin: { smooth: 30, blemishes: 50, shine: 30 }, eyes: { iris: 15 } };
@@ -68,4 +68,22 @@ test("every slider the device has is named in the tab", () => {
   const device = [...table.matchAll(/(?:to|both)\("(\w+)", "(\w+)"\)/g)].map(([, g, n]) => `${g}.${n}`);
   assert.ok(device.length > 20);
   assert.deepEqual([...groups].sort(), [...device].sort());
+});
+
+test("a colour and a style stay while the strength changes, and go with it", () => {
+  const p = {}, now = () => [p.makeup.lips, dressOf({ people: [{ person: 1, ...p }] }, [1], "makeup", "lips")];
+  dress(p, "makeup", "lips", { colour: "#aa3040" });
+  assert.deepEqual(now(), [{ much: 50, colour: "#aa3040" }, { colour: "#aa3040", style: null }]);
+  dress(p, "makeup", "lips", { style: "matt" });
+  put(p, "makeup", "lips", 30);
+  assert.deepEqual(now()[0], { much: 30, colour: "#aa3040", style: "matt" });
+  assert.equal(valueOf({ people: [{ person: 1, ...p }] }, [1], "makeup", "lips"), 30);
+  dress(p, "makeup", "lips", { colour: null, style: null });
+  assert.equal(now()[0], 30);
+  dress(p, "makeup", "blush", { style: "lifted" });
+  put(p, "makeup", "blush", 10, "left");
+  assert.deepEqual(p.makeup.blush, { left: 10, right: 50, style: "lifted" });
+  put(p, "makeup", "blush", 0);
+  put(p, "makeup", "lips", 0);
+  assert.deepEqual(p.makeup, {});
 });

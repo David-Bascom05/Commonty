@@ -968,17 +968,19 @@ fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>(
 // what of `photos edit` is a person's: photos.edit's "portrait"
 fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
     let mut one = serde_json::Map::new();
-    for group in ["skin", "plump", "eyes", "teeth"] {
+    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup"] {
         let Some(all) = named.get(group) else { continue };
         let mut sliders = serde_json::Map::new();
         for s in all.split(',') {
             let (name, v) = s.split_once('=').ok_or_else(|| format!("--{group} takes name=value"))?;
-            let v = number(v)?;
-            match name.trim().split_once('.') {
-                // (the other side is at 0 unless it is named too)
-                Some((name, side)) => sliders.entry(name).or_insert_with(|| json!({}))[side] = v,
-                None => { sliders.insert(name.trim().into(), v); }
-            }
+            // 40, or what is painted with its colour and style: 40/#a8323e/matt
+            let (name, mut v) = (name.trim(), v.split('/').map(str::trim));
+            let (slider, side) = name.split_once('.').unwrap_or((name, "much"));
+            let mut how = serde_json::Map::new();
+            how.insert(side.into(), number(v.next().unwrap_or_default())?);
+            for more in v { how.insert(if more.starts_with('#') || more == "own" { "colour" } else { "style" }.into(), more.into()); }
+            let to = sliders.entry(slider).or_insert_with(|| json!({}));
+            for (k, v) in how { to[k] = v; }
         }
         one.insert(group.into(), sliders.into());
     }
@@ -1789,6 +1791,14 @@ mod tests {
         assert_eq!(asked("x --strength 30").unwrap(), json!({ "look": { "strength": 30.0 } }));
         assert_eq!(asked("x --look off").unwrap(), json!({ "look": null }));
         for bad in ["--look Film --match ab", "--strength much", "--look Film --strength 1,2"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn what_is_painted_has_its_colour_and_style() {
+        let named = |o: &[(&str, &str)]| o.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let all = portrait(&named(&[("person", "2"), ("makeup", "lips=40/#a8323e/matt, blush.left=20,blush.right=10/lifted"), ("brows", "fill=30/own")])).unwrap().unwrap();
+        assert_eq!(all, json!([{ "person": 2, "makeup": { "lips": { "much": 40.0, "colour": "#a8323e", "style": "matt" }, "blush": { "left": 20.0, "right": 10.0, "style": "lifted" } }, "brows": { "fill": { "much": 30.0, "colour": "own" } } }]));
+        assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

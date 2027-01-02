@@ -1,11 +1,16 @@
 // Portrait's settings in an edit (docs/design/photos.md, Portrait: the spec),
 // read and changed without the page: { people: [{ person, found, marks?, skin:
 // { smooth: 30 }, eyes: { under: { left, right } }, spots, conceal }], hold }.
-// The device checks and draws them (photos-core, portrait.rs).
+// What is painted has a colour and a style with it: lips: { much: 40,
+// colour: "#a8323e", style: "matt" }. The device checks and draws them (photos-core, portrait.rs).
 "use strict";
 
 const OWN = ["person", "found", "marks"];
-const sides = (v) => (v && typeof v === "object" ? v : { left: v ?? 0, right: v ?? 0 });
+function sides(v) {
+  if (!v || typeof v !== "object") return { left: v ?? 0, right: v ?? 0 };
+  const { much = 0, left = much, right = much, ...how } = v;
+  return { left, right, ...how };
+}
 const one = (set, n) => set?.people?.find((p) => p.person === n);
 
 // a slider as it stands for the first of `who`; for one side alone if asked
@@ -31,11 +36,25 @@ export function changed(set, here, who, change) {
   return { ...set, people: people.sort((a, b) => a.person - b.person) };
 }
 
-export function put(p, group, name, v, side = null) {
-  const g = (p[group] ??= {}), to = side ? { ...sides(g[name]), [side]: v } : v;
-  if (side ? !to.left && !to.right : !to) delete g[name];
-  else g[name] = side && to.left === to.right ? to.left : to;
+// the shortest way to say it, as the device keeps it
+function keep(g, name, { left, right, ...how }) {
+  const styled = Object.values(how).some((v) => v !== undefined);
+  if (!left && !right) delete g[name];
+  else if (left !== right) g[name] = { left, right, ...how };
+  else g[name] = styled ? { much: left, ...how } : left;
 }
+export function put(p, group, name, v, side = null) {
+  const g = (p[group] ??= {});
+  keep(g, name, { ...sides(g[name]), ...(side ? { [side]: v } : { left: v, right: v }) });
+}
+// its colour or its style; chosen before how much, it begins at half
+export function dress(p, group, name, how) {
+  const g = (p[group] ??= {}), was = sides(g[name]), to = { ...was, ...how };
+  if (!was.left && !was.right) to.left = to.right = 50;
+  for (const k of ["colour", "style"]) if (!to[k]) delete to[k];
+  keep(g, name, to);
+}
+export const dressOf = (set, who, group, name) => { const { colour = null, style = null } = sides(one(set, who[0])?.[group]?.[name]); return { colour, style }; };
 
 // Auto at a strength: `usual` is what it sets at 50 (portrait.rs, auto)
 const autoAt = (v, strength) => Math.min(100, Math.round((v * strength) / 50));

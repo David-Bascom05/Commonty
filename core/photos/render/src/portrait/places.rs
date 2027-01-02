@@ -110,6 +110,8 @@ pub struct Skin {
     pub all: Plane,
     /// the same up to its very edges, for what is laid over all of it alike
     pub wash: Plane,
+    /// where no hair, hand or glasses lie over the face
+    pub over: Plane,
     /// the middle of its shading, melanin and blood, and how far they vary
     pub tone: [(f32, f32); 3],
 }
@@ -164,6 +166,7 @@ impl Skin {
         for ids in &EYES { bare = bare.with(&p.filled(ids), f32::max); }
         let mut wash = Plane::new(w, h);
         let (mut a, mut b) = (Plane::new(w, h), Plane::new(w, h));
+        let over = hair.with(&other, |a, b| (1.0 - rise(0.35, 0.8, a)) * (1.0 - rise(0.4, 0.8, b)));
         for i in 0..w * h {
             let inside = oval.v[i].max(own.v[i]).max(body.v[i]);
             if inside == 0.0 { continue; }
@@ -175,6 +178,6 @@ impl Skin {
         }
         // a soft edge, and inwards: none of it on what lies beside
         let inward = |m: &Plane| m.blur(0.025 * e).with(m, |s, m| rise(0.35, 0.95, s) * m);
-        Some(Skin { face: inward(&a), all: inward(&b), wash, tone })
+        Some(Skin { face: inward(&a), all: inward(&b), wash, over, tone })
     }
 }

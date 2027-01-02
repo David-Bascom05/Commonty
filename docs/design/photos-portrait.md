@@ -171,15 +171,61 @@ copied from a photo.
   lines by place, fuller places, eyes and teeth, a tap on a spot, the concealer
   brush, the brush that holds a place, and what Auto sets.
 
+- **Brows, lenses, makeup** (`core/photos/render/src/portrait/makeup.rs`): a colour
+  takes the place of the skin's own; the light on the face, pores and lines stay.
+  One darker than the skin darkens it fully, a lighter one in part, so that blush
+  is seen on dark skin and is not chalk there. Lashes and brow hairs are drawn one
+  by one, always the same for the same photo.
+- **Hair** (`core/photos/render/src/portrait/hair.rs`): where it is comes from the
+  model, its edge from its own colour. Strays go where they end near the head: one
+  that touches a line going on behind it stays, as that line does. A parting is
+  filled only between hair on two sides. The hairs on the neck, arms and legs go,
+  not a mole, and nothing on the face: brows, lashes and lines are there.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: brows, lips, hair, makeup; shape; video. Hairs on arms and legs, and
-mended makeup, come with hair and makeup. A person's own settings saved and used
-on other photos come with the makeup looks, as one list.
+Not yet: hair coloured by a brush; its volume, crown, line and frame, which come
+with the shape; whole looks, a person's own and one
+taken from a photo; the points of a face moved by hand; brows, lips and eyes bent,
+which come with the shape; shape; video.
+
+## Makeup, per skin tone
+
+On made-up faces of the ten tones of the Monk scale
+(`core/photos/render/tests/portrait_makeup.rs`). Nobody's real face was painted.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Lips, degrees of hue from the colour named | 1.3 | 1.2 | 1.2 | 1.1 | 0.9 | 0.7 | 0.5 | 0.5 | 0.2 | 0.2 |
+| Blush at 60, how much is seen (logarithms) | 0.09 | 0.08 | 0.08 | 0.07 | 0.05 | 0.06 | 0.06 | 0.08 | 0.10 | 0.13 |
+| Eye shadow at 60 | 0.16 | 0.15 | 0.15 | 0.13 | 0.10 | 0.09 | 0.09 | 0.13 | 0.19 | 0.24 |
+| Contour at 60 | 0.09 | 0.09 | 0.09 | 0.09 | 0.09 | 0.10 | 0.10 | 0.10 | 0.11 | 0.11 |
+| Highlight at 60 | 0.06 | 0.06 | 0.06 | 0.07 | 0.08 | 0.09 | 0.08 | 0.08 | 0.08 | 0.08 |
+| Makeup taken off again, percent | 67 | 67 | 64 | 64 | 65 | 58 | 39 | 30 | 37 | 39 |
+
+By the spec's own rule taking makeup off is **not done**: it does less on dark
+skin. `makeup.mend` has no measure yet.
+
+## Hair, per skin tone
+
+How much of a flaw goes, in percent, on made-up people
+(`core/photos/render/tests/portrait_hair.rs`); each flaw beside its twin without it.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Stray hairs, dark | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 | 65 |
+| Stray hairs, fair | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 | 57 |
+| Grown-out roots | 62 | 62 | 62 | 62 | 62 | 62 | 62 | 61 | 61 | 61 |
+| A wide parting in dark hair | 67 | 67 | 67 | 67 | 67 | 68 | 69 | – | – | – |
+| Hairs on the neck | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 68 | 67 | 66 |
+
+A parting in dark hair on the three darkest tones was not measured: the skin there
+is nearly as dark as the hair. A hair colour is within 3 degrees of the hue named, on
+dark and on fair hair. Close curls and coils are not among the made-up people yet, so
+nothing is known of them.
 
 ## Finding, in the app
 
@@ -198,6 +244,8 @@ photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, skin?: { smooth
                spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }] }, { hold: [{ r, at }] }] }
 ```
 
+What is painted takes a colour and a style too: `makeup: { lips: { much: 40, colour:
+"#a8323e", style: "matt" } }`; on the command line `--makeup lips=40/#a8323e/matt`.
 People are numbered from the left. Places are fractions of the photo as taken;
 `r` of its width. What is not named stays; a slider at 0 or null is taken off; a
 list takes the place of the one there. The answer has what each person is set to,
