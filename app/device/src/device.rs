@@ -549,6 +549,9 @@ impl Device {
         self.sender.opened(client.damaged_at(), now());
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
+        // reads go by a copy of the client made below, before the transport
+        // is up: it knows the boxes' other ways from its first moment
+        self.net.hold_anew(&mut client);
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -576,8 +579,7 @@ impl Device {
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
         drop(transport_secret);
-        // the copy reads go by had no box until the first step behind Home
-        // ended, a minute away from home: what was read until then failed
+        // the boxes again, now with the transport too
         {
             let mut inner = self.inner();
             if inner.lock.epoch() == epoch && inner.lock.is_unlocked() {

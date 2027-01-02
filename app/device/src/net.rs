@@ -205,6 +205,8 @@ pub struct Net {
     /// the first wait before a Worker is told again, in ms (0: TELL_FIRST);
     /// tests shorten it
     pub tell_first_ms: std::sync::atomic::AtomicU64,
+    /// a test holds back the transport's start while this is set
+    pub transport_held: std::sync::atomic::AtomicBool,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
@@ -406,6 +408,9 @@ impl Net {
     /// since (`stop_transport` with a later one) wins, and the endpoint made
     /// here is closed at once. A failure leaves the other routes
     pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64) {
+        while self.transport_held.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let rt = match tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("transport")
@@ -623,6 +628,13 @@ impl Net {
     /// of the network: what an unlock does, the device's state held
     pub fn hold(&self, c: &mut Client) {
         self.boxes_to(c, false);
+    }
+
+    /// `hold`, with nothing kept of the sitting before: its stores sign with
+    /// a key that went at the lock
+    pub fn hold_anew(&self, c: &mut Client) {
+        *self.reached() = (None, BTreeMap::new());
+        self.hold(c);
     }
 
     fn boxes_to(&self, c: &mut Client, ask: bool) -> usize {

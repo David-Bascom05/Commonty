@@ -11,13 +11,14 @@
 // is checked before it sizes an allocation or picks a piece, every stripe
 // must be signed by the owner's keys, and a chunk counts only when it opens
 // to the hash named for it.
-use crate::boxes::PieceStore;
+use crate::boxes::{hurried_first, hurry, PieceStore};
 use crate::client::SharedChunk;
 use crate::codec::{Reader, Writer};
 use crate::keys::Signers;
 use crate::pipeline::MAX_CHUNK;
 use crate::stripe::{piece_name, stripe_name, Stripe};
 use crate::{crypto, erasure, piece, Error};
+use commonty_storage_core::nearest::{by_distance, nearest};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::valid_ratio;
 use std::collections::{BTreeSet, HashMap};
@@ -158,12 +159,36 @@ pub fn length(f: &SharedFile) -> Result<u64, Error> {
 pub struct RefReader {
     owner: Hash,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
+    ranker: Arc<dyn crate::client::Ranker>,
+}
+
+// the parts of one read, at the same time: a phone away from home waits one
+// round trip for them, not one each
+fn side_by_side<A: Sync>(parts: &[A], read: impl Fn(&A) -> Result<Vec<u8>, Error> + Sync) -> Result<Vec<Vec<u8>>, Error> {
+    if let [one] = parts {
+        return Ok(vec![read(one)?]);
+    }
+    let (read, hurry) = (&read, hurry());
+    std::thread::scope(|s| {
+        let each: Vec<_> = parts.iter().map(|p| { let hurry = hurry.clone(); s.spawn(move || hurry.with(|| read(p))) }).collect();
+        each.into_iter().map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
 }
 
 impl RefReader {
     /// `owner`: the storage the stores reach (the album's grant names it).
     pub fn new(owner: Hash, stores: HashMap<u64, Arc<dyn PieceStore>>) -> RefReader {
-        RefReader { owner, stores }
+        RefReader { owner, stores, ranker: Arc::new(crate::client::Flat) }
+    }
+
+    pub(crate) fn nearest_first(mut self, ranker: Arc<dyn crate::client::Ranker>) -> RefReader {
+        self.ranker = ranker;
+        self
+    }
+
+    fn distances(&self, stripe: &Stripe) -> Vec<u64> {
+        let of = |i| stripe.holders.iter().filter(move |h| h.piece == i && self.stores.contains_key(&h.place)).map(|h| self.ranker.distance(h.place)).min();
+        (0..stripe.n() as u64).map(|i| of(i).unwrap_or(u64::MAX)).collect()
     }
 
     /// The whole file: every stripe signed by the owner's keys, every chunk
@@ -274,24 +299,47 @@ impl RefReader {
         best
     }
 
-    // [offset, offset+len) of the bundle (checked inside it): from its data
-    // pieces, else rebuilt from any k pieces
+    // [offset, offset+len) of the bundle (checked inside it), from the nearest
+    // k pieces as the client reads it (`Client::fetch_range`), else rebuilt
+    // from any k
     pub(crate) fn bundle_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
-        let end = offset.checked_add(len).filter(|e| *e <= stripe.len).ok_or(Error::Tampered("range beyond its bundle"))?;
-        let mut out = Vec::with_capacity(len as usize);
+        let end = offset.checked_add(len).filter(|e| *e <= stripe.len && plen > 0).ok_or(Error::Tampered("range beyond its bundle"))?;
+        let mut parts = Vec::new();
         let mut pos = offset;
         while pos < end {
             let p = u32::try_from(pos / plen).map_err(|_| Error::Corrupt("piece index"))?;
-            let within = pos % plen;
-            let take = (end - pos).min(plen - within);
-            match self.piece_range(stripe, p, within, take) {
-                Ok(b) => out.extend_from_slice(&b),
-                Err(_) => out.extend_from_slice(&self.rebuilt(stripe, p, within, take)?),
-            }
+            let take = (end - pos).min(plen - pos % plen);
+            parts.push((p, pos % plen, take));
             pos += take;
         }
-        Ok(out)
+        hurried_first(|| {
+            let near = nearest(&self.distances(stripe), stripe.k as u64);
+            let read = side_by_side(&parts, |&(p, within, take)| {
+                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
+                    if let Ok(b) = self.decoded(stripe, &near, p, within, take) {
+                        return Ok(b);
+                    }
+                }
+                self.piece_range(stripe, p, within, take).or_else(|_| self.rebuilt(stripe, p, within, take))
+            })?;
+            Ok(read.concat())
+        })
+    }
+
+    // part of data piece `p`, from the same 64-byte-aligned range of the
+    // pieces `near` (k of them)
+    fn decoded(&self, stripe: &Stripe, near: &[u64], p: u32, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let from = offset / 64 * 64;
+        let to = (offset + len).div_ceil(64).saturating_mul(64).min(stripe.piece_len);
+        let got = side_by_side(near, |&i| self.piece_range(stripe, i as u32, from, to - from))?;
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
+        for (i, b) in near.iter().zip(got) {
+            pieces[*i as usize] = Some(b);
+        }
+        let data = erasure::restore_data(&pieces, stripe.k as usize, stripe.m as usize, (to - from) as usize)?;
+        let at = (offset - from) as usize;
+        data.get(p as usize).and_then(|d| d.get(at..at + len as usize)).map(<[u8]>::to_vec).ok_or(Error::Corrupt("range beyond its piece"))
     }
 
     fn piece_range(&self, stripe: &Stripe, p: u32, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
@@ -328,10 +376,9 @@ impl RefReader {
 
     // data piece `p`'s range, decoded from whole pieces any k boxes hold
     fn rebuilt(&self, stripe: &Stripe, p: u32, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
-        let n = stripe.n();
-        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; n as usize];
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         let mut have = 0;
-        for i in 0..n {
+        for i in by_distance(&self.distances(stripe)).into_iter().map(|i| i as u32) {
             if have == stripe.k as usize {
                 break;
             }

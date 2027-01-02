@@ -758,12 +758,19 @@ impl Device {
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
     pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String> {
-        self.judge_standing(key).map(|_| ())
+        self.judge_standing(key, &mut || {}).map(|_| ())
+    }
+
+    /// `check_standing`, with `listed` called as soon as this device is found
+    /// to be the account's still: an unlock waits for that answer and not for
+    /// what is told the service after it
+    pub fn check_standing_told(&self, key: &dyn KeySigner, listed: &mut dyn FnMut()) -> Result<(), String> {
+        self.judge_standing(key, listed).map(|_| ())
     }
 
     /// `check_standing`, and whether this device was judged at all: false
     /// when there was no log to judge it by
-    fn judge_standing(&self, key: &dyn KeySigner) -> Result<bool, String> {
+    fn judge_standing(&self, key: &dyn KeySigner, listed: &mut dyn FnMut()) -> Result<bool, String> {
         let Some(b) = self.bound().filter(|b| !b.joining) else {
             return Ok(true);
         };
@@ -787,6 +794,7 @@ impl Device {
                 return Err("this device was removed from the account".into());
             }
         }
+        listed();
         let _ = self.send_root_step();
         self.send_users_pending();
         // a removal of a vouched way the root or an unvouched way asked: this
@@ -831,7 +839,7 @@ impl Device {
                     wait = (wait * 2).min(ASK_AGAIN_MOST);
                     continue;
                 }
-                let judged = match self.judge_standing(key.as_ref()) {
+                let judged = match self.judge_standing(key.as_ref(), &mut || {}) {
                     Ok(judged) => judged,
                     Err(e) => {
                         eprintln!("{e}");

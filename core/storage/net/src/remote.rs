@@ -477,6 +477,10 @@ impl RemoteStore {
             if i >= quick && !self.ready(at) {
                 if !self.dials.in_vain(at, began, Duration::from_secs(PROBE_EVERY)) {
                     self.dials.start(at, &self.routes[at], self.key, self.link.clone());
+                    if commonty_storage::boxes::goes_on_without() {
+                        last = commonty_storage::boxes::unasked("not waited for".into());
+                        continue;
+                    }
                     self.dials.wait(LONGEST_DIAL, || self.ready(at));
                 }
                 if !self.ready(at) {
@@ -1126,6 +1130,26 @@ mod tests {
         for _ in 0..3 { s.free().unwrap(); }
         assert_eq!(relayed.load(Ordering::SeqCst), 3, "the relay is left");
         assert_eq!(s.route_used(), Some(&s.routes[0]));
+    }
+
+    // A read other boxes can serve too does not wait for the connection the
+    // relay could not replace; the same call by itself does
+    #[test]
+    fn a_hurried_read_leaves_the_dial_to_go_on_behind_it() {
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        // takes the call and says nothing: the dial is under way until its end
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let direct = Route::Direct(format!("http://{}", silent.local_addr().unwrap()));
+        let s = RemoteStore::new([7; 32], signer, vec![direct, Route::Relay("http://127.0.0.1:1".into())]).urgency(Urgency::Urgent);
+        let tries = AtomicUsize::new(0);
+        let got = commonty_storage::boxes::hurried_first(|| {
+            if tries.fetch_add(1, Ordering::SeqCst) == 2 { return Ok(0); }
+            let e = s.free().unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::WouldBlock, "{e}");
+            assert!(s.dials.going(0), "waited until the dial had ended");
+            Err(e)
+        });
+        assert_eq!((got.unwrap(), tries.load(Ordering::SeqCst)), (0, 3), "twice hurried, then not");
     }
 
     // At home nothing goes through the relay; and a relay that is down costs

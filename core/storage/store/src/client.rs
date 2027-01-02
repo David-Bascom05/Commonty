@@ -29,7 +29,7 @@ use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{DirStore, Faults, PieceStore};
+use crate::boxes::{hurried_first, hurry, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -4406,7 +4406,7 @@ impl Client {
         if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
             return Err(Error::Corrupt("chunk beyond its bundle"));
         }
-        if let Ok(b) = self.fetch_range(stripe, offset, len) {
+        if let Ok(b) = hurried_first(|| self.fetch_range(stripe, offset, len)) {
             return Ok(b);
         }
         // A waiter rechecks the cache after the first reader finished. Locks
@@ -4657,16 +4657,17 @@ impl Client {
             pos += take;
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
+        let hurry = hurry();
         let read: Vec<Vec<u8>> = parts
             .par_iter()
-            .map(|&(p, o, l)| {
+            .map(|&(p, o, l)| hurry.with(|| {
                 if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
                     if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
                         return Ok(b);
                     }
                 }
                 self.read_piece_range(stripe, p, o, l)
-            })
+            }))
             .collect::<Result<_, _>>()?;
         Ok(read.concat())
     }
@@ -4684,9 +4685,10 @@ impl Client {
         let plen = stripe.piece_len;
         let a = offset / 64 * 64;
         let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
+        let hurry = hurry();
         let got: Vec<(u64, Vec<u8>)> = from
             .par_iter()
-            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
+            .map(|&i| Ok((i, hurry.with(|| self.read_piece_range(stripe, i as u32, a, b - a))?)))
             .collect::<Result<_, Error>>()?;
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         for (i, bytes) in got {

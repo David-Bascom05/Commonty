@@ -55,6 +55,48 @@ pub fn not_asked(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|i| i.is::<NotAsked>())
 }
 
+thread_local! {
+    static HURRIED: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether this thread's read goes on without a box rather than wait for a
+/// connection to it, for the threads the read starts
+#[derive(Clone)]
+pub struct Hurry(Option<Arc<AtomicBool>>);
+
+pub fn hurry() -> Hurry {
+    Hurry(HURRIED.with(|h| h.borrow().clone()))
+}
+
+impl Hurry {
+    pub fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+        let was = HURRIED.with(|h| h.replace(self.0.clone()));
+        let out = f();
+        HURRIED.with(|h| h.replace(was));
+        out
+    }
+}
+
+/// A store about to wait for a connection asks first: true when the read does
+/// not want to, which is noted for `hurried_first`
+pub fn goes_on_without() -> bool {
+    HURRIED.with(|h| h.borrow().as_ref().map(|left| left.store(true, Ordering::Relaxed)).is_some())
+}
+
+/// A read that any k of n boxes can serve: no box is waited for while the
+/// others may do. The first try finds out who is away, the second has them
+/// last; only then the boxes left out are waited for
+pub fn hurried_first<T, E>(read: impl Fn() -> Result<T, E>) -> Result<T, E> {
+    for _ in 0..2 {
+        let left = Arc::new(AtomicBool::new(false));
+        let got = Hurry(Some(left.clone())).with(&read);
+        if got.is_ok() || !left.load(Ordering::Relaxed) {
+            return got;
+        }
+    }
+    Hurry(None).with(read)
+}
+
 /// The answers of a store that keeps no retention: every question about
 /// commits, pins, grants and receipts is "no". For stores that really are
 /// none (a directory of join mail, a test's memory); a store that wraps

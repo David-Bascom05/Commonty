@@ -215,6 +215,15 @@ pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commont
     commonty_storage_net::shared::SharedGate::new(me, owner, names_key, std::sync::Arc::new(commonty_accounts::transport::Http::new(users_url))).remembering_for(0)
 }
 
+/// `server` on the house network: its address, served while the second is held
+pub fn at_home(server: std::sync::Arc<commonty_storage_net::server::PieceServer>, key: ed25519_dalek::SigningKey) -> (String, Box<dyn std::any::Any + Send>) {
+    let rt = runtime();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    rt.spawn(commonty_storage_net::service::direct(listener, server, key));
+    (url, Box::new(rt))
+}
+
 pub fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
 }

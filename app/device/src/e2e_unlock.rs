@@ -374,3 +374,73 @@ fn a_damaged_users_log_and_no_network_leave_the_app_and_its_files() {
         d.lock(Why::Asked);
     }
 }
+
+struct Counted { real: Http, sent: std::sync::atomic::AtomicUsize }
+impl Transport for Counted {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if method != "GET" { self.sent.fetch_add(1, Ordering::SeqCst); }
+        self.real.call(method, path, body)
+    }
+}
+
+// An unlock waits for the service's answer about this device and not for
+// what is told the service after it. A device removed by then is refused as
+// before: nothing of it opens, and it tells the service nothing. One removed
+// just after the answer has what is on it until it is asked about again, 2 s
+// later, and locks then
+#[test]
+fn an_unlock_ends_at_the_answer_and_opens_no_removed_device() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![], key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let recovery = laptop.test_sign_up(pin()).unwrap().recovery.unwrap();
+    let me = laptop.with_client(|c| Ok(c.device_key())).unwrap();
+    let david = laptop.account_key().unwrap();
+    let remove = |d: &Device, key: [u8; 32]| {
+        d.users().unwrap().remove_way(&david, &Speak(me.as_ref()), &key).unwrap();
+        let st = d.fresh_state().unwrap();
+        let i = commonty_accounts_core::signin::find(&st.signin, &david).unwrap();
+        assert!(!commonty_accounts_core::signin::listed(&st.signin.accounts[i].ways, &key), "not removed");
+    };
+    let phone = |name: &str| {
+        let net = Arc::new(Counted { real: Http::new(&url), sent: Default::default() });
+        let d = w.device_over(name, net.clone());
+        d.sign_in(&SignIn::Recovery { name: "david".into(), key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
+        let key = d.with_client(|c| Ok(c.device_key())).unwrap().public();
+        d.lock(Why::Asked);
+        net.sent.store(0, Ordering::SeqCst);
+        (d, key, net)
+    };
+
+    // removed before: refused
+    let (d, key, net) = phone("phone");
+    remove(&laptop, key);
+    let mut told = 0;
+    let told_cell = Mutex::new(&mut told);
+    let r = d.unlock_now(Some(PIN), &|k| d.check_standing_told(k.as_ref(), &mut || **told_cell.lock().unwrap() += 1));
+    assert_eq!(r, Err("this device was removed from the account".into()));
+    assert_eq!(told, 0);
+    assert!(d.session().is_none() && d.read_copy().is_err(), "nothing of it opens");
+    assert_eq!(net.sent.load(Ordering::SeqCst), 0, "it tells the service nothing");
+
+    // still listed: said after one answer; removed right then
+    let (d, key, _) = phone("other");
+    let before = d.users_answered();
+    let asked = Mutex::new(None);
+    d.unlock_now(Some(PIN), &|k| d.check_standing_told(k.as_ref(), &mut || {
+        *asked.lock().unwrap() = Some(d.users_answered() - before);
+        remove(&laptop, key);
+    })).unwrap();
+    assert_eq!(asked.into_inner().unwrap(), Some(1), "answers waited for");
+    assert!(!d.confirm_standing(before, &|wait| assert_eq!(wait.as_secs(), 2)));
+    assert!(d.session().is_none(), "locked at the next question");
+}

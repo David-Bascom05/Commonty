@@ -124,6 +124,11 @@ impl Dials {
         self.state().failed.get(&at).is_some_and(|(_, _, slow, when)| *when >= began || (*slow && when.elapsed() < within))
     }
 
+    #[cfg(test)]
+    pub fn going(&self, at: usize) -> bool {
+        self.state().under_way.contains_key(&at)
+    }
+
     pub fn forget(&self) {
         self.state().failed.clear();
     }

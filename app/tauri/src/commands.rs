@@ -49,7 +49,7 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
         let app = asker.clone();
         std::thread::spawn(move || {
             let device = app.state::<Device>();
-            let r = device.check_standing(key.as_ref());
+            let r = device.check_standing_told(key.as_ref(), &mut || { let _ = tx.send(Ok(())); });
             if tx.send(r.clone()).is_err() {
                 if let Err(e) = r {
                     eprintln!("{e}");

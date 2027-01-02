@@ -152,7 +152,7 @@ impl Client {
         Arc::new(Ctx {
             naming: *self.ring.naming(),
             cache: self.dir.join("cache"),
-            reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()),
+            reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()).nearest_first(self.ranker.clone()),
         })
     }
 
