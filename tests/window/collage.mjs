@@ -16,7 +16,7 @@ const APP = `(() => {
     return line(out.map((r) => line(r, true)), false); };
   const made = (n) => {
     const tiles = Array.from({ length: n }, (_, i) => ({ id: "t" + (i + 1), photo: (i + 1).toString(16).padStart(64, "0"), w: i % 3 ? 3000 : 4000, h: i % 3 ? 4000 : 3000, focus: [0.5, 0.5], score: 1 }));
-    return { title: "", size: { w: 2160, h: 2700 }, made: 1, changed: 1, pages: [{ id: "p1", seed: 1, gap: 0.01, edge: 0.01, round: 0, ground: { kind: "color", color: "#FFFFFF" }, pieces: [], tiles, areas: [{ at: { x: 0, y: 0, w: 1, h: 1 }, tree: rows(tiles.map((t) => t.id)) }] }] };
+    return { title: "", size: { w: 2160, h: 2700 }, made: 1, changed: 1, pages: [{ id: "p1", seed: 1, gap: 0.01, edge: 0.01, round: 0, ground: { kind: "color", color: "#F4EBDD" }, pieces: [], tiles, areas: [{ at: { x: 0, y: 0, w: 1, h: 1 }, tree: rows(tiles.map((t) => t.id)) }] }] };
   };
   const c = document.createElement("canvas"); c.width = 40; c.height = 30; const x = c.getContext("2d"); x.fillStyle = "#3a7"; x.fillRect(0, 0, 40, 30);
   const jpeg = c.toDataURL("image/jpeg").split(",")[1], png = c.toDataURL("image/png").split(",")[1];
@@ -47,6 +47,8 @@ async function roomy(p, where) {
   await p.rest();
   const [top, sheet, strip] = [await box(p, ".ph-ed-top"), await box(p, ".co-page"), await box(p, ".ph-ed-strip")];
   hold(sheet.w >= 340 && sheet.x >= 0 && sheet.r <= 412 && sheet.y >= top.b - 1 && sheet.b <= strip.y && strip.b <= 870, `${where}: the page is seen whole: ${JSON.stringify([top, sheet, strip])}`);
+  const ground = await p.run(`getComputedStyle(document.querySelector(".co-page")).backgroundColor`);
+  hold(ground === "rgb(244, 235, 221)", `${where}: the page's ground is ${ground}`);
 }
 {
   const p = await page(b, { width: 412, height: 870, coarse: true, script: APP });
