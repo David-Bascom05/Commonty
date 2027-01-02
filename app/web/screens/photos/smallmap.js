@@ -37,6 +37,8 @@ export function smallMap(place, called) {
     el("button", { type: "button", className: "ph-little-open", ariaLabel: called ? `${called} on the map` : "On the map", title: "Open the map", onclick: () => { lookAt({ center: at, zoom: it.zoom }); go("photoMap"); } }), // over all of the map
     // the data's licence (ODbL)
     el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap", onclick: () => invoke("photos", { action: { do: "mapCopyright" } }).catch(fail) })); // as on the map
+  // a canvas put back into the page shows nothing until it is drawn anew
+  requestAnimationFrame(() => it?.map?.redraw());
   return it.box;
 }
 // the viewer is left
