@@ -36,6 +36,10 @@ impl Service for Files {
         #[cfg(target_os = "linux")]
         mount::forget();
     }
+    // this device is no longer the account's
+    fn revoked(&self, device: &Device) {
+        commonty_app_device::shelf::remove::<pictures::Pictures>(device);
+    }
 
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         commonty_app_device::files::stored(device, id)
