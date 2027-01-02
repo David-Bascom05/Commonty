@@ -8,31 +8,11 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
 import { TABS } from "./tabs.js";
-import { SIDE, askName, askPhoto, askPreset, lookTiles, readSheet } from "./looks.js";
+import { SIDE, askName, askPhoto, askPreset, lookTiles, paintTiles, readSheet } from "./looks.js";
 
-// What filters were before looks, for an edit that has one: steps of CSS
-// filter functions at a strength, after the adjustments. The device draws the
-// same (photos-core, recipe.rs, FILTERS; tests/web holds the two alike)
-export const FILTERS = {
-  Vivid: [["contrast", 1.12], ["saturate", 1.45]],
-  Bright: [["brightness", 1.14], ["saturate", 1.08]],
-  Warm: [["brightness", 1.03], ["saturate", 1.2], ["sepia", 0.28]],
-  Soft: [["brightness", 1.07], ["contrast", 0.86], ["saturate", 0.92]],
-  Faded: [["brightness", 1.1], ["contrast", 0.78], ["saturate", 0.72]],
-  Vintage: [["brightness", 1.05], ["contrast", 0.92], ["saturate", 0.9], ["sepia", 0.42]],
-  Sepia: [["sepia", 0.9]],
-  Mono: [["grayscale", 1]],
-  Noir: [["brightness", 0.95], ["grayscale", 1], ["contrast", 1.45]],
-};
-const none = (f) => (f === "sepia" || f === "grayscale" ? 0 : 1);
 const round = (v) => Math.round(v * 1e4) / 1e4;
-
-// what the photo is drawn through: its adjustments, then its filter
-export function lookOf(r) {
-  const own = [["brightness", 1 + r.brightness], ["contrast", 1 + r.contrast], ["saturate", 1 + r.saturation], ["sepia", Math.max(0, r.warmth) * 0.3]];
-  const steps = (r.filter && FILTERS[r.filter.name]) || [];
-  return [...own, ...steps.map(([f, full]) => [f, none(f) + (full - none(f)) * r.filter.strength])].map(([f, v]) => `${f}(${round(v)})`).join(" ");
-}
+// what the page draws the photo through: the four adjustments from before tools
+export const lookOf = (r) => `brightness(${round(1 + r.brightness)}) contrast(${round(1 + r.contrast)}) saturate(${round(1 + r.saturation)}) sepia(${round(Math.max(0, r.warmth) * 0.3)})`;
 
 // what lies over the photo, by the device alone (photos-core, over.rs): each
 // slider's name, where it starts, its least, and what it is where nothing is said
@@ -43,7 +23,7 @@ const OVER = {
 let open = null; // whose sliders are shown instead of the look's
 
 // the edit without its look: what the small pictures are made of
-const under = (r) => { const { look: _, ...tools } = r.tools ?? {}; return { ...r, filter: null, markup: [], tools }; };
+const under = (r) => { const { look: _, ...tools } = r.tools ?? {}; return { ...r, markup: [], tools }; };
 
 // the tab's tools: this photo as it is now, small through each look, and how
 // strong the picked one is
@@ -69,18 +49,20 @@ export function filters(ed, invoke) {
     drawn();
   }
   function use(look) {
-    ed.set({ filter: null, tools: { ...under(ed.recipe).tools, ...(look ? { look } : {}) } });
+    ed.set({ tools: { ...under(ed.recipe).tools, ...(look ? { look } : {}) } });
     ed.done();
     show();
   }
-  const pick = (name) => { if (name === (now()?.name ?? "") && !ed.recipe.filter) return; if (name) set({ look: { name } }); else { asked++; use(null); } };
+  const pick = (name) => { if (name === (now()?.name ?? "")) return; if (name) set({ look: { name } }); else { asked++; use(null); } };
 
   const strong = el("c-slider", { label: "Strength", min: 0, max: 200, reset: 100, format: (v) => `${v} %`,
-    oninput: (e) => { const l = now(); if (l) { const { v, ...rest } = l; ed.use("look", { ...rest, strength: e.detail }, v); } else if (ed.recipe.filter) ed.set({ filter: { ...ed.recipe.filter, strength: Math.min(1, e.detail / 100) } }); }, onchange: () => ed.done() });
+    oninput: (e) => { const l = now(); if (l) { const { v, ...rest } = l; ed.use("look", { ...rest, strength: e.detail }, v); } }, onchange: () => ed.done() });
 
   function tiles() {
     const s = had.said;
     if (!s) return;
+    // the same looks: their buttons stay, or a press just then lands on one that is gone
+    if (paintTiles([...row.childNodes], s, had.sheet, had.px, px)) return;
     row.replaceChildren(...lookTiles(s, had.sheet, had.px, px, pick));
     row.scrollLeft = had.left;
     show();
@@ -134,10 +116,10 @@ export function filters(ed, invoke) {
   function show() {
     dots();
     own.replaceChildren(...(open ? sliders(open) : [strong]));
-    const l = now(), old = ed.recipe.filter;
-    for (const b of row.childNodes) b.ariaPressed = String(!old && b.value === (l?.name ?? ""));
-    strong.disabled = !l && !old;
-    strong.value = l ? Math.round(l.strength ?? 100) : Math.round((old?.strength ?? 1) * 100);
+    const l = now();
+    for (const b of row.childNodes) b.ariaPressed = String(b.value === (l?.name ?? ""));
+    strong.disabled = !l;
+    strong.value = Math.round(l?.strength ?? 100);
   }
   tiles();
   show();

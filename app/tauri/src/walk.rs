@@ -5654,6 +5654,13 @@ fn phone() -> Vec<Step> {
         s("PhoneMailLabel", "setTimeout(() => { __w.click('.phone-acts c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'Label'), 400) }, 400)", "=document.querySelector('.tags .label-field')?.checkVisibility()"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhonePhotos", "__w.home('Photos')", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
+        // the editor's tools on a phone, each with its tools at their tallest: the
+        // whole photo stands above them (walk_layout.js, at 412 by 870 too)
+        s("PhoneEditCrop", "(async () => { document.querySelector('.ph-tile:not(:has(.ph-dur))').click(); for (let i = 0; i < 100 && !document.querySelector('.ph-viewer .ph-act[aria-label=Edit]'); i++) await new Promise((done) => setTimeout(done, 50)); __w.click('.ph-viewer .ph-act[aria-label=Edit]'); })()", "=document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-ed-strip .ph-dial')"),
+        s("PhoneEditPerspective", "__w.click('.ph-ed-strip .ph-act[aria-label=Perspective]')", "=document.querySelectorAll('.ph-persp c-slider').length === 2"),
+        s("PhoneEditFilters", "__w.click('.ph-ed-parts button', 'Filters')", "=document.querySelectorAll('.ph-look').length > 20"),
+        s("PhoneEditVignette", "__w.click('.ph-ed-strip .ph-act[aria-label=Vignette]')", "=document.querySelectorAll('.ph-ed-strip .ph-over c-slider').length === 3"),
+        s("PhoneEditLeft", "__w.click('.ph-ed-top .ph-act[aria-label=Cancel]')", "=!document.querySelector('.ph-edit') && !document.querySelector('.c-popup')"),
         s("PhoneFiles", "__w.home('Files')", ".fs-list .fs-row"),
         s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
         s("PhoneFilesLeftOut", "import('./screens/files/store.js').then((m) => m.upload({ do: 'answer', id: null, how: 'both' }))", "=(() => { const b = document.querySelector('.fs-line b'), g = document.querySelector('.fs-line .grow'); return b?.textContent === '2 not uploaded' && g.getBoundingClientRect().width > 60 && document.querySelector('.fs-line .fs-act').getBoundingClientRect().right <= innerWidth; })()"),
@@ -5828,7 +5835,8 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
-    ("PhotoByHand", "window.__h = null; window.__hands.list().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoByHand", "window.__h = null; window.__hands.list(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoByHandEdit", "window.__h = null; window.__hands.list(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
@@ -5874,7 +5882,7 @@ const MANY_OPEN: &str = r#"(async () => {
     window.__open20 = out;
 })().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
-const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
+const HELD: &str = "=(window.__note = window.__h ? window.__h.join('; ') : `still at it: ${window.__at ?? ''}`) === ''";
 #[cfg(target_os = "linux")]
 const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
 // `filled`: the share of the screen's places with something in them while it is
@@ -6267,6 +6275,8 @@ pub fn run(app: tauri::AppHandle) {
                     &WIDE_SIZES
                 } else if !sizes.is_empty() && EDITOR.contains(&st.name) {
                     &[(1280, 720), (412, 870)]
+                } else if st.name.starts_with("PhoneEdit") {
+                    &[(412, 870)]
                 } else if st.name.starts_with("PhoneFriends") {
                     // the narrowest phones
                     &[(360, 740)]

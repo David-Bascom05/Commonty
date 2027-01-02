@@ -224,7 +224,7 @@ mod tests {
             ("a boat 24 december", "a boat", [true, false]), ("this winter on the sofa", "on the sofa", [true, false]), ("2025-12 cake", "cake", [true, false])] {
             let (rest, days) = days_apart(typed, NOW);
             let days = days.unwrap_or_else(|| panic!("{typed}"));
-            assert_eq!((rest.as_str(), [&winter, &summer].map(|i| days.finds(i, None, &[]))), (shows, finds), "{typed}");
+            assert_eq!((rest.as_str(), [&winter, &summer].map(|i| days.finds(i, None, &[], &[]))), (shows, finds), "{typed}");
         }
         // what says no time stays whole
         for typed in ["2 dogs", "the last boat", "market", "mar", "1234 steps", ""] {

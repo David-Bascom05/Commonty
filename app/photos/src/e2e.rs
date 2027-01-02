@@ -163,7 +163,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(entry(&id)["edit"].is_null() && entry(&id)["w"] == 320);
     let plain = |kind: &str| pic(kind, &id).unwrap().0;
     let taken = [plain("g"), plain("v/160x100"), plain("s"), plain("gs"), plain("d/0/0-0")];
-    let square = serde_json::json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.375, "h": 0.5 }, "filter": { "name": "Mono", "strength": 1.0 } });
+    let square = serde_json::json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.375, "h": 0.5 }, "tools": { "saturation": { "v": 1, "amount": -100 } } });
     let n = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": square })).unwrap()["edit"].as_i64().unwrap();
     assert!(entry(&id)["edit"] == n && entry(&id)["w"] == 120 && entry(&id)["h"] == 120);
     let named = format!("{id}.{n}");
@@ -215,11 +215,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
     // an older version left the filter out of the entry (0.14 does, whatever it
     // writes it for): it shows all the same, by the record beside it
-    let mono = serde_json::json!({ "filter": { "name": "Mono", "strength": 1.0 } });
+    let mono = serde_json::json!({ "tools": { "saturation": { "v": 1, "amount": -100 } } });
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": mono })).unwrap();
     let at = format!("photos/e/{id}");
     let mut poorer: serde_json::Value = serde_json::from_slice(&store.get(&at).unwrap()).unwrap();
-    poorer["edits"].as_object_mut().unwrap().remove("filter");
+    poorer["edits"].as_object_mut().unwrap().remove("tools");
     poorer["changed"] = (poorer["changed"].as_i64().unwrap() + 1).into();
     store.put(&at, &serde_json::to_vec(&poorer).unwrap()).unwrap();
     crate::photos::read_again(&laptop);
@@ -228,7 +228,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         let i = image::load_from_memory(&pic(kind, &named).unwrap().0).unwrap().into_rgb8();
         assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} is without its filter");
     }
-    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"]["filter"]["name"] == "Mono");
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"]["tools"]["saturation"]["amount"] == -100);
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": mono })).unwrap();
     assert!(entry(&id)["edit"].is_null());
     a_program_edits(&laptop, &id, &entry);
