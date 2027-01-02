@@ -73,6 +73,23 @@ says what is built, what was measured and what is left.
 - An edit keeps where each pixel was copied from, never a picture: 3 to 17 KB for
   a thing. An app that cannot draw the tool does not show the photo.
 
+## Monty in the editor
+
+Five actions in `core/photos/monty/src/editor.rs`: select, take out, background,
+sharper, lighter or darker. They are there only while a photo is open in the editor,
+and never for one in Hidden or Trash.
+
+- A plain request in English or Chinese ("take out the people behind us", "亮一点")
+  is understood by `heard`, with no model, and goes to nobody. What `heard` is not
+  sure of goes to whoever answers as Monty; of those only a provider's model can pick
+  an action today, and it is told the action's name and words, never the photo.
+- The editor lends him its tools through `monty.hands` (`lent.js`). He presses the
+  tab, so what he sets is seen there and is one step for Undo. Nothing is saved.
+- What is to be taken out is only selected. Remove is the person's own press.
+- A turn that read somebody else's words asks with a card first.
+- Left, each waiting for its tool: warmer and the other sliders, straighten, looks,
+  "like the last one", "do this to all of them".
+
 ## Measured
 
 On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
@@ -98,6 +115,13 @@ shadow or the shade under it, in 2 something else dark (a bench by a backpack,
 the trees behind a bird). Some shadows were missed, mostly on rough ground. How
 many was not counted.
 
+**Reflections** in water or on a wet floor go with the thing as its shadow does, and are
+left with it (`core/photos/remove/src/reflection.rs`): what is below its foot has to be
+light and dark as the thing is upside down, and the thing's outline has to be seen there.
+Of about ten clear ones in 24 photos of COCO the rule finds 5, and of 422 other things it
+saw one that was none. 15 to 30 ms. Ones broken by waves, seen from the side, or in a
+mirror on a wall are not found.
+
 Words, on things outlined by people (LVIS, and COCO for people): of 319 things
 81 % were found, 62 % of the finds were right, and a word that names nothing in
 the photo found something in 4 % of 268 cases. Of 82 people 79 % were found, 81 %
@@ -113,6 +137,13 @@ behind too.
 The spec's bar for selecting (nine of ten) is not met by this model. It was not
 measured by kind (people, hair, cars, wires, signs, pets).
 
+**Colours.** The model of words hardly tells them apart, so a name that begins with one
+("the red car") has its finds looked at pixel by pixel (`core/photos/look/src/colour.rs`),
+and only those of that colour stay; none where none has it. Looked at with 36 names on
+12 photos: before, all four frisbees were "the yellow frisbee", now one is. Not found
+were a dark brown car in shade, a white cake, red shoes on a small figure, and the
+second of two red cups. Two colours in one name are not looked at.
+
 **Sharper** was measured on eight openly licensed photos, blurred by 1.5 to 4 pixels,
 with and without noise: how wide the blur is was found to within a fifth or so from
 2.5 pixels up, and what came out was 0.6 to 4 dB nearer to the photo as it was. Of the
@@ -125,9 +156,17 @@ No model that sharpens passed: the weights of Real-ESRGAN are BSD-3, but they we
 trained on DIV2K, which is for research only; SwinIR and Swin2SR name the same kind of
 sets. So nothing is made up, and a better tool can come as the tool's version 2.
 
+**A model for large places** is not there. LaMa's code and weights are Apache-2.0, but
+they were trained on Places2, whose terms are not confirmed to allow this. FLUX.2 klein
+4B is Apache-2.0 too; what it was trained on is not said, it needs a graphics card and
+a runtime `core/ai` does not have, and it was not tried. The way to the person's own
+computer is not on this branch either. Until both are there every fill is made of the
+photo's own pixels, and nothing is made up.
+
 ## Left
 
-Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
-sharpening by a model; another photo behind from the tab; a depth model; a model for large places, here and on the person's
-computer; the note in an export's details; Monty. Large fills on grass are
+Text: selecting it is built (`core/photos/select/src/texted.rs`), and answers once the
+reader of #2579 is joined, in two lines of `app/photos/src/photos_select.rs`; words in other languages than English; a quicker box;
+sharpening by a model; a depth model; a model for large places, here and on the person's
+computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.

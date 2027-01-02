@@ -226,6 +226,7 @@ crate::monty: impl Default for Talk
 crate::monty: impl Generate for Mine<'_>
 crate::monty: impl Generate for OnBox<'_>
 crate::monty: impl OfSitting for Held
+crate::monty: impl Rules for AtHand
 crate::monty: impl Store for DeviceStore<'_>
 crate::monty: impl<'a> Mine<'a>
 crate::monty: impl<'a> Mine<'a> :: pub fn new(sitting: &'a Sitting) -> Self

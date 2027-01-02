@@ -55,7 +55,7 @@
 /* a screen that has the whole window: no header over it (app.js) */
 :root.whole { --header: 0px; }
 /* navy itself, where the keyboard's ring has to be light */
-.c-dark, c-header, .c-toast, .ph-viewer, .ph-ed, .fv, .locked, .cp-connect, .mv-hero, .mv-title { --focus: var(--amber); }
+.c-dark, c-header, .c-toast, .ph-viewer, .fv, .locked, .cp-connect, .mv-hero, .mv-title { --focus: var(--amber); }
 
 /* on a picture, a film or navy: the same parts, light on dark */
 .c-dark {

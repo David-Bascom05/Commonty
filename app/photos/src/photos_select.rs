@@ -5,8 +5,8 @@
 use crate::photos::{library_of, PhotosExt};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use commonty_photos_core::pack::Size;
-use commonty_photos_select::{Ask, Finder, How, Mask, Picture, Plain, Reading, Selecting, Why};
+use commonty_photos_core::{pack::Size, recipe::Point};
+use commonty_photos_select::{Ask, Finder, How, Mask, Picture, Plain, Reading, Selecting, Texted, Why};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,8 +71,15 @@ fn read(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Photo>, String> {
 /// The editor opened the tool: the photo is read before anything is tapped.
 fn begin(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Photo>, String> { read(device, id, hidden) }
 
+/// Whether text can be found here.
+// (`photos_reader`, #2579, answers both of these once it is in)
+fn reads_text(_device: &Device) -> bool { false }
+// where the lines of text are in the photo as taken, read when they are asked for
+fn lines(_device: &Device, _id: &Key, _hidden: bool) -> Result<Vec<[Point; 4]>, Why> { Err(Why::NeedsModel) }
+
 // what a program or the window may say beside what photos-select asks for
-fn step(s: &mut Selecting, photo: &Photo, name: &str, v: &Value, how: How) -> Result<usize, String> {
+// (`lines`: where the text is)
+fn step(s: &mut Selecting, photo: &Photo, lines: &(dyn Fn() -> Result<Vec<[Point; 4]>, Why> + Sync), name: &str, v: &Value, how: How) -> Result<usize, String> {
     let yes = || if *v == true { Ok(()) } else { Err(format!("{name} takes true")) };
     let number = || v.as_f64().map(|n| n as f32).ok_or_else(|| format!("{name} takes a number"));
     match name {
@@ -82,7 +89,7 @@ fn step(s: &mut Selecting, photo: &Photo, name: &str, v: &Value, how: How) -> Re
         "undo" => { yes()?; s.undo(); Ok(()) }
         _ => {
             let ask: Ask = serde_json::from_value(json!({ name: v })).map_err(|_| "say one of point, circle, box, outline, brush, ready, words, invert, grow, soften or undo")?;
-            return s.ask(&*photo.reading, ask, how).map_err(said);
+            return s.ask(&Texted { reading: &*photo.reading, picture: &photo.picture, lines }, ask, how).map_err(said);
         }
     }.map_err(said)?;
     Ok(0)
@@ -102,7 +109,7 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
     };
     let (found, mask) = {
         let mut now = held(&now);
-        let found = step(&mut now, &photo, name, v, how)?;
+        let found = step(&mut now, &photo, &|| lines(device, id, hidden), name, v, how)?;
         (found, now.mask().clone())
     };
     let name = match selection {
@@ -209,7 +216,7 @@ pub fn leave(device: &Device, photo: Option<&Key>) {
 
 /// What the window shows of the model: whether this device can run it, and
 /// how much of it is here.
-pub fn model_state(device: &Device) -> Value { model::state(device) }
+pub fn model_state(device: &Device) -> Value { let mut s = model::state(device); s["text"] = json!(reads_text(device)); s }
 /// Its download, or that of the one for words, begun behind the window or gone
 /// on with.
 pub fn model_get(device: &Device, words: bool) -> Result<(), String> { model::get(device, words) }

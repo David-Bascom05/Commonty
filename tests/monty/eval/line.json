@@ -1,12 +1,12 @@
 {
   "model": "floor",
-  "cases": 2179,
-  "accuracy": 43.0,
+  "cases": 2209,
+  "accuracy": 42.46,
   "per_tag": {
     "account": 53.85,
-    "action": 21.43,
+    "action": 20.29,
     "ai": 48.75,
-    "all": 43.0,
+    "all": 42.46,
     "commit": 40.0,
     "context": 0.0,
     "correction": 0.0,
@@ -26,16 +26,16 @@
     "page": 40.0,
     "passwords": 54.93,
     "refuse": 50.0,
-    "risky": 30.0,
+    "risky": 20.0,
     "routine": 40.0,
     "routine-interrupt": 56.25,
     "say": 53.66,
     "two-fit": 0.0,
     "typo": 20.0,
     "voice": 51.25,
-    "w5": 31.01,
+    "w5": 26.6,
     "wrong-app": 66.67
   },
-  "wrong_action_rate": 10.51,
+  "wrong_action_rate": 10.32,
   "recall": 100.0
 }

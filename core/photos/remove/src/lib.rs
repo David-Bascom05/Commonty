@@ -9,6 +9,7 @@ mod behind;
 mod clear;
 mod fill;
 mod gone;
+mod reflection;
 mod shadow;
 mod spot;
 
@@ -16,5 +17,6 @@ pub use behind::{alone, behind, Behind};
 pub use clear::{blurred, clear};
 pub use fill::fill;
 pub use gone::Gone;
+pub use reflection::reflection;
 pub use shadow::shadow;
 pub use spot::spot;
