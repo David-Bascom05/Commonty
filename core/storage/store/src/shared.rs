@@ -287,6 +287,8 @@ impl RefReader {
             let take = (end - pos).min(plen - within);
             match self.piece_range(stripe, p, within, take) {
                 Ok(b) => out.extend_from_slice(&b),
+                // whole pieces would take more of what is spent
+                Err(e) if e.not_asked() => return Err(e),
                 Err(_) => out.extend_from_slice(&self.rebuilt(stripe, p, within, take)?),
             }
             pos += take;
@@ -320,6 +322,7 @@ impl RefReader {
             })();
             match attempt {
                 Ok(b) => return Ok(b),
+                Err(e) if last.not_asked() && !e.not_asked() => {}
                 Err(e) => last = e,
             }
         }

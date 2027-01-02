@@ -5062,8 +5062,12 @@ impl Client {
         if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
             return Err(Error::Corrupt("chunk beyond its bundle"));
         }
-        if let Ok(b) = self.fetch_range(stripe, offset, len) {
-            return Ok(b);
+        match self.fetch_range(stripe, offset, len) {
+            Ok(b) => return Ok(b),
+            // no piece is missing: the whole bundle, megabytes for a record of
+            // some hundred bytes, would take more of what is spent
+            Err(e) if e.not_asked() => return Err(e),
+            Err(_) => {}
         }
         // A waiter rechecks the cache after the first reader finished. Locks
         // contain no payload and have a fixed count, including for hostile IDs.
@@ -5284,6 +5288,7 @@ impl Client {
             })();
             match attempt {
                 Ok(b) => return Ok(b),
+                Err(e) if last.not_asked() && !e.not_asked() => {}
                 Err(e) => last = e,
             }
         }
@@ -5311,12 +5316,14 @@ impl Client {
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
         let read = at_once(&parts, |&(p, o, l)| {
+            let mut unasked = None;
             if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
-                if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
-                    return Ok(b);
+                match self.decode_range(stripe, &near, p, o, l) {
+                    Ok(b) => return Ok(b),
+                    Err(e) => unasked = Some(e).filter(Error::not_asked),
                 }
             }
-            self.read_piece_range(stripe, p, o, l)
+            self.read_piece_range(stripe, p, o, l).map_err(|e| unasked.unwrap_or(e))
         })?;
         Ok(read.concat())
     }
