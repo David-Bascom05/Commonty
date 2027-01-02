@@ -6,6 +6,8 @@ description: Keys that work in Photos.
 | Where | Key | Does |
 |---|---|---|
 | Your photos | Space | Select the photo the keys are on |
+| Your photos | `d` | Select all of its day |
+| Your photos | `+`, `-` | Larger or smaller photos |
 | Your photos | Ctrl+A | Select all |
 | Selected photos | Delete | Move to Trash |
 | Selected photos | Escape | Stop selecting |

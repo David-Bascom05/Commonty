@@ -220,16 +220,23 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   dev.ready = Promise.all(Array.from({ length: KINDS }, (_, k) => tile(k)));
   const of = (id) => parseInt(id.slice(0, 16), 16) - 1;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+  const made = new Map();
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
     const at = /\/(?:v\/(\d+)x(\d+)|s|g2?|l\/\d+)\/([0-9a-f]{64})/.exec(url);
     if (!at) return src.set.call(this, url);
     if (at[1]) (dev.views ??= []).push(`${at[1]}x${at[2]}`);
     const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;
-    const c = document.createElement("canvas");
-    c.width = Math.round(e.w * k); c.height = Math.round(e.h * k);
-    c.getContext("2d").drawImage(drawn(c.width, c.height, of(at[3]) % KINDS), 0, 0);
-    if (people) peopled(c, at[3]);
-    src.set.call(this, c.toDataURL("image/jpeg", 0.85));
+    // drawn once for each size: it is the stand-in's work and not the page's
+    const w = Math.round(e.w * k), h = Math.round(e.h * k), kind = of(at[3]) % KINDS, key = `${w}x${h}/${people ? at[3] : kind}`;
+    if (!made.has(key)) {
+      const c = document.createElement("canvas"), t0 = performance.now();
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(drawn(w, h, kind), 0, 0);
+      if (people) peopled(c, at[3]);
+      made.set(key, c.toDataURL("image/jpeg", 0.85));
+      dev.drawing = (dev.drawing ?? 0) + performance.now() - t0;
+    }
+    src.set.call(this, made.get(key));
   } });
   let sheet = null;
   const real = window.fetch;
@@ -245,6 +252,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return new Response(b);
     }
     if (kind === "gs") return new Response(await (sheet ??= jpeg(drawn(768, 1920, 3))));
+    if (dev.fail === "tiles") return new Response("", { status: 503 });
     if (people) return new Response(await jpeg(peopled(drawn(256, 192, of(rest.at(-1)) % KINDS), rest.at(-1))));
     return new Response(await tile(of(rest.at(-1))));
   };

@@ -758,12 +758,15 @@ export const photos = {
       b.style.width = b.style.height = `${tile}px`;
       return b;
     }
+    const rowsOf = (r) => [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row").map(([, x]) => x);
+    const said = (r) => rowsOf(r).some((x) => x.querySelector(".ph-trouble"));
     // a month that could not be read says so, once, in the first of its rows
     // that is drawn
     function unread(rowEl, r, e) {
-      const of = [...rows].filter(([i]) => layout[i].month === r.month && layout[i].kind === "row");
       rowEl.replaceChildren();
-      if (of.some(([, x]) => x.querySelector(".ph-trouble"))) return;
+      if (said(r)) return;
+      // (a photo alone in its row, whose picture did not come either)
+      for (const x of rowsOf(r)) if (x.lost) x.replaceChildren();
       rowEl.append(trouble(el("div", { className: "ph-trouble", role: "status" }), "These photos could not be read", e, () => {
         for (const [i, x] of [...rows]) if (layout[i].kind === "row" && layout[i].month === r.month) { x.remove(); rows.delete(i); }
         draw();
@@ -794,6 +797,7 @@ export const photos = {
       const part = entries.slice(r.start, r.start + r.n);
       rowEl.tiles = part.map((e) => tileUrl(e.id));
       const own = [];
+      let lost = 0;
       rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
@@ -819,7 +823,14 @@ export const photos = {
         own.push(() => tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
           if (gone()) return;
           for (const c of b.querySelectorAll(".rough, .glance")) c.remove();
-          if (!pic) { none(); return; }
+          if (!pic) {
+            none();
+            // not one of them came though the device has them: it is said once, not a wall of empty tiles
+            if (e.tile === false || ++lost < part.length) return;
+            rowEl.lost = true;
+            if (lost > 1 || said(r)) unread(rowEl, r, new Error(`${lost} small pictures did not come`));
+            return;
+          }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
           b.prepend(pic.isConnected && pic.tagName === "IMG" ? pic.cloneNode() : pic);
