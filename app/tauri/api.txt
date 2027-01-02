@@ -291,6 +291,9 @@ crate::preview: pub fn device(dir: &Path) -> Device
 crate::preview: pub fn fill(app: tauri::AppHandle)
 crate::preview: pub fn isolate()
 crate::preview: pub fn on() -> bool
+crate::preview_family: pub fn device(dir: &Path, pin: &str) -> Result<Device, String>
+crate::preview_family: pub fn here(dir: &Path) -> bool
+crate::preview_family: pub fn share(you: &Device, pin: &str, yours: &[String], hers: &dyn Fn() -> Vec<(String, Vec<u8>, i64)>) -> Result<(), String>
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits

@@ -644,6 +644,7 @@ crate::find: pub fn find(d: &Device, a: Asked) -> Result<Found, String>
 crate::find: pub fn find_with(d: &Device, a: Asked, finder: &dyn Finder) -> Result<Found, String>
 crate::find: pub fn for_program(d: &Device, req: commonty_agent::proto::Request, finder: Option<&dyn Finder>) -> Result<serde_json::Value, String>
 crate::find: pub fn narrowing(total: usize, all: impl Iterator<Item = (&'static str, String)>, kinds: &[&'static str], most: usize, chosen: &[Chip]) -> Vec<Chip>
+crate::find: pub fn ready(d: &Device)
 crate::find: pub struct Ask
 crate::find: pub struct Ask :: pub chips: Vec<Chip>
 crate::find: pub struct Ask :: pub most: usize
@@ -651,6 +652,7 @@ crate::find: pub struct Ask :: pub space: String
 crate::find: pub struct Ask :: pub words: String
 crate::find: pub trait Finder: Sync + Send
 crate::find: pub trait Finder: Sync + Send :: fn find(&self, ask: &Ask) -> Result<Found, String>
+crate::find: pub trait Finder: Sync + Send :: fn ready(&self, _: &Device)
 crate::fonts: impl Device
 crate::fonts: impl Device :: pub fn font_bytes(&self, id: &str, weight: u16) -> Result<Vec<u8>, String>
 crate::fonts: impl Device :: pub fn fonts(&self, action: &Value) -> Result<Value, String>
@@ -1385,6 +1387,7 @@ crate::testing: pub fn let_go(at: &Path) -> usize
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
+crate::testing: pub fn serve_box_at(at: &str, rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: pub fn space_writing(device: &Device, on: bool)
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn that_knows(dir: &Path, how: Known) -> Device

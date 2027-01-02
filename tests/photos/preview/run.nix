@@ -1,7 +1,7 @@
 # The app on a made-up account and made-up photos, to click through what is not
 # merged yet:  nix run .#preview [<folder>]
-# The first run makes the photos (world.py), and is the only one that needs a
-# network: the app itself is started without one. Start afresh by deleting the
+# The first run makes the photos (world.py) and fetches the models (models.py,
+# about 2 GB), and is the only one that needs a network: the app itself is started without one. Start afresh by deleting the
 # folder. The feature `preview` is in this build alone (.github/tests/test_preview.py).
 {
   lib,
@@ -39,6 +39,8 @@ writeShellApplication {
       echo "Making the photos: a few minutes, this once"
       PREVIEW_FONT=${../../../core/fonts/files/Heebo.ttf} python3 ${./.}/world.py "$home"
     fi
+    # without them the rest works: another start tries again
+    python3 ${./.}/models.py "$home" ${../../../core/looks/convert.py} || echo "Some models are missing: search by what a photo shows, People or Portrait may not work"
     COMMONTY_PREVIEW_HOME=$home exec bwrap --dev-bind / / --unshare-net -- ${lib.getExe app} --preview
   '';
 }

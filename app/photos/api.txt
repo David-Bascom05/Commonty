@@ -9,6 +9,7 @@ crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_by_look
 crate: pub mod photos_clean
 crate: pub mod photos_collage
 crate: pub mod photos_compare
@@ -206,6 +207,13 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_by_look: impl Dear
+crate::photos_by_look: impl Heat
+crate::photos_by_look: impl Here
+crate::photos_by_look: impl Learned<'_>
+crate::photos_by_look: impl Part for Here
+crate::photos_by_look: pub const KEY: &str
+crate::photos_by_look: pub fn watch(device: &Device)
 crate::photos_clean: impl<'a> Offer<'a>
 crate::photos_clean: pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &Value) -> Result<Value, String>
 crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn film_with(d: &Device, a: &Value, music: &std::path::Path) -> Result<Vec<u8>, String>
@@ -365,6 +373,7 @@ crate::photos_filters: pub fn make(b: &dyn Blobs, name: &str, of: &Recipe) -> Re
 crate::photos_filters: pub fn of_photo(action: &Value, b: &dyn Blobs, whole: (u32, u32), screen: impl Fn() -> Result<Vec<u8>, String>, others: &dyn Seen) -> Result<Value, String>
 crate::photos_filters: pub fn rename(b: &dyn Blobs, look: &str, name: &str) -> Result<Value, String>
 crate::photos_find: impl Finder for Photos
+crate::photos_find: impl Photos
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -378,6 +387,7 @@ crate::photos_glance: impl Glances
 crate::photos_glance: impl Glances :: pub fn asked(&self)
 crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn quiet(&self)
+crate::photos_glance: impl Glances :: pub fn quiet_for(&self, long: Duration) -> bool
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
 crate::photos_glance: impl crate::photos_parts::Part for Glances
@@ -424,6 +434,7 @@ crate::photos_live: pub fn moment(i: &Item, action: &Value) -> Result<commonty_p
 crate::photos_live: pub fn of(what: &str) -> Option<Out>
 crate::photos_live: pub fn set(lib: &mut Photos, b: &dyn Blobs, id: &[u8; 32], now: i64, asked: &Value) -> Result<Value, String>
 crate::photos_live: pub fn source(lib: &Photos, i: &Item, out: Out, open: bool) -> Result<Option<Source>, String>
+crate::photos_live: pub fn trimmed(tools: &mut serde_json::Map<String, Value>) -> Result<(), String>
 crate::photos_live: pub struct Source
 crate::photos_live: pub struct Source :: pub at: String
 crate::photos_live: pub struct Source :: pub name: String
@@ -488,7 +499,6 @@ crate::photos_memories: pub fn row(device: &Device, today: i64) -> Result<Vec<Me
 crate::photos_memories: pub fn row_of(device: &Device, today: i64, may_see: impl Fn(&[u8; 32]) -> bool) -> Result<Vec<Memory>, String>
 crate::photos_memories: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_memories: pub fn told(m: &Memory, today: i64) -> Value
-crate::photos_many: pub fn many(p: &Shared, b: &dyn Blobs, what: What, ids: &[Id], now: i64, shown: bool) -> Result<Did, String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -584,6 +594,7 @@ crate::photos_search: impl Query :: pub fn finds_or(&self, i: &Item, town: Optio
 crate::photos_search: impl Query :: pub fn names(mut self, given: bool) -> Query
 crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
+crate::photos_search: pub fn days_apart(typed: &str, now: Now) -> (String, Option<Query>)
 crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[Given]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query

@@ -138,6 +138,10 @@ pub fn fill(app: tauri::AppHandle) {
             crate::tell::changed(&app, &["photos"]);
             eprintln!("{FLAG}: {} of {} photos", done.min(list.len()), list.len());
         }
+        // what follows an unlock, once there are photos: they are looked at for search and People, with the models
+        // fetched beforehand (tests/photos/preview/models.py)
+        commonty_app_looks::BY_ITSELF.store(true, std::sync::atomic::Ordering::SeqCst);
+        device.after_unlock();
     });
 }
 

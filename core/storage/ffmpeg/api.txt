@@ -93,4 +93,5 @@ crate::still: pub fn available() -> bool
 crate::still: pub fn frame_of(bytes: Vec<u8>, total: u64) -> Option<Vec<u8>>
 crate::still: pub fn have_ffmpeg() -> bool
 crate::still: pub fn hevc(stream: Vec<u8>, matrix: Option<(u8, bool)>, bytes: usize, contained: bool, wait: Duration) -> Option<Vec<u8>>
+crate::still: pub fn still_at(demux: &str, total: u64, read: serve::Ranges, at_ms: u64) -> Option<Vec<u8>>
 crate::still: pub fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>>

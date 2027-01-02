@@ -11,7 +11,7 @@ use commonty_app_core::commands::SignIn;
 use commonty_app_core::org::Org;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
-use commonty_app_device::testing::{box_gate, first_invite, place_id, runtime, serve_box, ssh_key, Kind};
+use commonty_app_device::testing::{box_gate, first_invite, place_id, runtime, serve_box_at, ssh_key, Kind};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -70,26 +70,33 @@ pub fn device(dir: &Path, pin: &str) -> Result<Device, String> {
             d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() })?;
             d.test_sign_up(typed())?;
         }
-    } else {
-        for d in &both { d.unlock_now(Some(pin), &|_| Ok(()))?; }
+        for (k, d) in both.iter().enumerate() { std::fs::write(root.join(format!("owner{k}")), d.test_storage_root()).map_err(io)?; }
     }
-    // three boxes each, which both know: their ports are others at every start
+    // three boxes each, which both know, at the same address at every start: there before the unlock, which asks for them
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     let rt = RT.get_or_init(runtime);
-    for (k, d) in both.iter().enumerate() {
+    for k in 0..both.len() as u8 {
+        let owner = std::fs::read(root.join(format!("owner{k}"))).map_err(io)?.try_into().map_err(|_| "no box's owner".to_string())?;
         for n in 1..=3u8 {
-            let key = SigningKey::from_bytes(&[20 + 10 * k as u8 + n; 32]);
-            let gate = box_gate(key.verifying_key().to_bytes(), OWNER, Speaker::public(&names()), &url);
-            let place = place_id(&key.verifying_key().to_bytes());
-            let path = serve_box(rt, &root.join(format!("box{k}{n}")), Kind::Plain, d.test_storage_root(), gate, key);
-            for to in &both {
-                to.with_client_mut(|c| { c.know_box(place, &path, &format!("box {k}{n}")).map_err(|e| e.to_string())?; to.net.connect(c); Ok(()) })?;
+            let key = SigningKey::from_bytes(&[20 + 10 * k + n; 32]);
+            let public = key.verifying_key().to_bytes();
+            let gate = box_gate(public, OWNER, Speaker::public(&names()), &url);
+            let path = serve_box_at(&format!("127.0.0.1:{}", 47820 + 10 * u16::from(k) + u16::from(n)), rt, &root.join(format!("box{k}{n}")), Kind::Plain, owner, gate, key);
+            if first {
+                for to in &both {
+                    to.with_client_mut(|c| { c.know_box(place_id(&public), &path, &format!("box {k}{n}")).map_err(|e| e.to_string())?; to.net.connect(c); Ok(()) })?;
+                }
             }
         }
     }
     // (a box takes nothing signed in the second it started)
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    if first { std::fs::write(&made, b"").map_err(io)?; }
+    if first { std::fs::write(&made, b"").map_err(io)?; } else {
+        for d in &both {
+            d.unlock_now(Some(pin), &|_| Ok(()))?;
+            d.with_client_mut(|c| { d.net.connect(c); Ok(()) })?;
+        }
+    }
     let [you, ada] = both;
     let _ = ADA.set(ada);
     Ok(you)

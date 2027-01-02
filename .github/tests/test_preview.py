@@ -28,6 +28,14 @@ class Preview(unittest.TestCase):
             found = [l for l in (ROOT / f).read_text(errors="replace").splitlines() if on.search(l)]
             self.assertEqual(found, [], f)
 
+    def test_its_models_are_the_apps(self):
+        code = "".join((ROOT / f).read_text() for f in ["core/ai/faces/src/models.rs", "core/photos/portrait/src/models.rs", "core/ai/engine/src/sam.rs", "core/looks/src/models.rs"])
+        for line in (ROOT / "tests/photos/preview/models.tsv").read_text().splitlines():
+            folder, sha, size, where = line.split("\t")
+            if folder != "convert":
+                for said in (sha, where, f"{int(size):_}"):
+                    self.assertIn(f'"{said}"' if said != f"{int(size):_}" else said, code)
+
 
 if __name__ == "__main__":
     unittest.main()
