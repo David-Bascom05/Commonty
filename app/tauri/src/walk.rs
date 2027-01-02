@@ -3483,7 +3483,7 @@ fn desktop() -> Vec<Step> {
         // the code shows at once; a device asks; No is the default
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "=document.querySelector('.adding canvas') && document.querySelector('.adding code')?.textContent === 'K7D2-P4X9-M2C8-QRTV' && document.querySelector('c-field#approve-code')"),
         s("AddDeviceAsks", "__w.world({ compared: true })", "=document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No' && document.querySelector('.adding .who')?.textContent.includes('Pixel 9')"),
-        s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
+        s("AddDeviceAdded", "setTimeout(() => { __w.click('.adding c-button button', 'Approve'); window.__atWork = document.querySelector('.adding .two [aria-busy=true]')?.disabled; }, 1100)", "=window.__atWork && document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
         // a TV's code: what it may play is said before the press, and it is

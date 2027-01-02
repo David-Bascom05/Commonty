@@ -519,9 +519,10 @@ impl PieceStore for Reach {
     }
 }
 
-// a Worker being told of the account: done only once it took it
+// a Worker being told of the account: done only once it took this chain. A
+// device added makes another one, which it is told as well
 struct Telling {
-    took: bool,
+    took: Option<[u8; 32]>,
     wait: Duration,
     next: Instant,
 }
@@ -531,14 +532,24 @@ struct Telling {
 // known to it within seconds)
 const TELL_FIRST: Duration = Duration::from_secs(2);
 const TELL_MOST: Duration = Duration::from_secs(300);
+/// as long as a request to the Worker takes at most
+pub(crate) const TELL_WITHIN: Duration = Duration::from_secs(60);
+
+/// A Worker to be told of this account (`Net::to_tell`)
+pub struct ToTell {
+    base: String,
+    signer: Arc<dyn commonty_storage::keys::KeySigner>,
+    account: Vec<u8>,
+    chain: [u8; 32],
+}
 
 type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
 
 #[derive(Default)]
 pub struct Net {
     nearest: Arc<Nearest>,
-    // each relay's Worker the account is given to this run, and whether it
-    // took it yet
+    // each relay's Worker the account is given to this run, and the chain
+    // it took
     told: Mutex<BTreeMap<String, Telling>>,
     /// the first wait before a Worker is told again, in ms (0: TELL_FIRST);
     /// tests shorten it
@@ -904,11 +915,13 @@ impl Net {
             .map(|t| (t.link.clone(), t.boxes.clone()))
     }
 
-    /// The storage Workers of the catalog's boxes given the account, those
-    /// that have not taken it yet and are due. True when one took it now
-    pub fn tell(&self, c: &Client) -> bool {
+    /// The storage Workers of the catalog's boxes that have not taken this
+    /// account's chain: those due, or `now` all of them, whatever wait a
+    /// failure left
+    pub fn to_tell(&self, c: &Client, now: bool) -> Vec<ToTell> {
         let access = c.access();
-        let Some(account) = &access.account else { return false };
+        let Some(account) = access.account else { return vec![] };
+        let chain = *blake3::hash(&account).as_bytes();
         let bases: BTreeSet<String> = c
             .cat
             .boxes
@@ -920,31 +933,52 @@ impl Net {
             0 => TELL_FIRST,
             ms => Duration::from_millis(ms),
         };
-        let mut now_taken = false;
-        for base in bases {
-            {
-                let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
-                let t = told.entry(base.clone()).or_insert(Telling { took: false, wait: Duration::ZERO, next: Instant::now() });
-                if t.took || Instant::now() < t.next {
-                    continue;
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        bases
+            .into_iter()
+            .filter_map(|base| {
+                let t = told.entry(base.clone()).or_insert(Telling { took: None, wait: Duration::ZERO, next: Instant::now() });
+                if t.took == Some(chain) || !now && Instant::now() < t.next {
+                    return None;
                 }
                 // not asked twice while this request is out
                 t.wait = (t.wait * 2).clamp(first, TELL_MOST);
                 t.next = Instant::now() + t.wait;
-            }
-            let (at, signer, bytes) = (base.clone(), access.signer.clone(), account.clone());
-            let told = leaving(move || Worker::new(&at, signer).account(&bytes)).unwrap_or_else(|e| Err(e.to_string()));
-            match told {
+                Some(ToTell { base, signer: access.signer.clone(), account: account.clone(), chain })
+            })
+            .collect()
+    }
+
+    /// Each told, an answer awaited `within` at most. True when one took it
+    /// now; the first that did not, in words
+    pub fn tell_them(&self, all: Vec<ToTell>, within: Duration) -> (bool, Result<(), String>) {
+        let (mut taken, mut done) = (false, Ok(()));
+        for t in all {
+            let (base, chain) = (t.base.clone(), t.chain);
+            let asked = move || {
+                let (say, said) = std::sync::mpsc::channel();
+                std::thread::spawn(move || say.send(Worker::new(&t.base, t.signer).account(&t.account)));
+                said.recv_timeout(within).unwrap_or_else(|_| Err("no answer yet".into()))
+            };
+            match leaving(asked).unwrap_or_else(|e| Err(e.to_string())) {
                 Ok(()) => {
                     if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base) {
-                        t.took = true;
-                        now_taken = true;
+                        (t.took, t.wait) = (Some(chain), Duration::ZERO);
+                        taken = true;
                     }
                 }
-                Err(e) => eprintln!("the Worker did not take the account: {e}"),
+                Err(e) => {
+                    eprintln!("the Worker did not take the account: {e}");
+                    done = done.and(Err(e));
+                }
             }
         }
-        now_taken
+        (taken, done)
+    }
+
+    /// Those due, told. True when one took it now
+    pub fn tell(&self, c: &Client) -> bool {
+        self.tell_them(self.to_tell(c, false), TELL_WITHIN).0
     }
 
     /// Every box in the catalog named by a network address, reached as this

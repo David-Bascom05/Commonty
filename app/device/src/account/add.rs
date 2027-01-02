@@ -5,7 +5,7 @@
 use super::*;
 use commonty_app_core::commands::{Adding, ADD_LINK};
 use commonty_storage::adding::{self, tv, Ask, Asking, Offer};
-use commonty_storage::client::{finish_join_as, join_mailbox_name, join_mailbox_name_for};
+use commonty_storage::client::{finish_join_then, join_mailbox_name, join_mailbox_name_for};
 
 /// How long a code shown on a signed-in device is good for
 pub(super) const CODE_SECS: u64 = 5 * 60;
@@ -263,15 +263,21 @@ impl Device {
             (account, storage) = Self::whose(&st, &name).map(|(a, s)| (Some(a), Some(s)))?;
         }
         let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_as(&self.signin_dir(), device, &mailbox, &connect, storage) {
-            // an approval is only taken once we know whose it must be
+        // an approval is only taken once we know whose it must be
+        let account = account.map(hex::encode);
+        let bound = || account.clone().map(|account| Bound { username: name.clone(), account, joining: false, guest: false }).ok_or("the approval came without its account: start again");
+        // in from there on, whenever the app is closed (set up again beside
+        // the old: only once the new takes its place)
+        let mut joined = || {
+            let b = bound()?;
+            if !again {
+                self.keep_bound(&b)?;
+            }
+            checkpoint("bound")
+        };
+        match finish_join_then(&self.signin_dir(), device, &mailbox, &connect, storage, &mut joined) {
             Ok((client, fingerprint)) => {
-                let account = account.ok_or("the approval came without its account: start again")?;
-                self.signed_in(
-                    client,
-                    Bound { username: name, account: hex::encode(account), joining: false, guest: false },
-                    transport,
-                )?;
+                self.signed_in(client, bound()?, transport)?;
                 *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
                 Ok(Step { done: true, fingerprint: Some(fingerprint), ..Step::default() })
             }
@@ -457,6 +463,7 @@ impl Device {
         let approved = self.with_client_mut(|c| {
             c.approve_only(code, Some(mailbox.clone()), only).map_err(|e| e.to_string())
         })?;
+        self.devices_changed();
         // the users Worker's step: sent now, or with it out of reach kept
         // here and sent once it is back
         let w = Way { key: approved.sign, kind: DEVICE };

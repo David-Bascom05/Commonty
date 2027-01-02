@@ -7860,6 +7860,20 @@ pub fn finish_join_as(
     connect: &Connect<'_>,
     expect: Option<Key>,
 ) -> Result<(Client, String), Error> {
+    finish_join_then(dir, key, mailbox, connect, expect, &mut || Ok(()))
+}
+
+/// The same; `joined` is called once the join is whole on this device's disk,
+/// before the mailbox and the boxes are asked anything more, which may take
+/// its time: the caller notes there that this device is in
+pub fn finish_join_then(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+    expect: Option<Key>,
+    joined: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
     let device = r.u64()?;
@@ -7997,11 +8011,13 @@ pub fn finish_join_as(
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
-    c.save_keys()?;
     for (b, s) in reached {
         c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
     }
     c.save()?;
+    // the account last: with it the device is set up, and knows its boxes
+    c.save_keys()?;
+    joined().map_err(|e| Error::Io(std::io::Error::other(e)))?;
     // the one-time request and answer are spent: cleared from the mailbox
     for n in [
         format!("{jname}.answer"),

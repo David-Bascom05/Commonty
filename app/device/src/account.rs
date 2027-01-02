@@ -665,15 +665,20 @@ impl Device {
         })
     }
 
-    /// The storage Worker told of the account now, and its answer awaited;
-    /// fine when this account reaches no box through it
+    /// The storage Workers told of the account as it is now, and their answer
+    /// awaited; fine when this account reaches no box through one
     fn tell_worker(&self) -> Result<(), String> {
-        let (relay, bytes, signer) = self.with_client(|c| {
-            Ok((crate::net::relay(c), c.account().encode(), c.device_key()))
-        })?;
-        match relay {
-            Some(base) => commonty_storage_net::arbiter::Worker::new(&base, signer).account(&bytes),
-            None => Ok(()),
+        let all = self.with_client(|c| Ok(self.net.to_tell(c, true)))?;
+        self.net.tell_them(all, crate::net::TELL_WITHIN).1
+    }
+
+    /// The account's devices are others now: the Workers told before the
+    /// window says so, as the relay passes on what this account's devices ask
+    /// and nobody else. One that does not answer soon is told by the sender
+    /// (send.rs)
+    fn devices_changed(&self) {
+        if let Ok(all) = self.with_client(|c| Ok(self.net.to_tell(c, true))) {
+            let _ = self.net.tell_them(all, std::time::Duration::from_secs(10));
         }
     }
 
@@ -893,7 +898,7 @@ impl Device {
 
     // asked again before every sensitive action: the PIN where the store
     // wants one, the system's own check of the person where it does not
-    fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
+    pub(crate) fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
         self.store
             .presence("Commonty: confirm it is you")
             .map_err(|e| format!("not confirmed: {e}"))?;
@@ -1815,6 +1820,7 @@ impl Device {
                 // removal: published whether they did or not, or nobody could
                 // write to this member until an unlock
                 self.mail_key_moved();
+                self.devices_changed();
                 if let Some(r) = report? {
                     if !r.pending.is_empty() {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
@@ -2083,6 +2089,7 @@ impl Device {
                 })?;
             }
         }
+        self.devices_changed();
         Ok(step)
     }
 
@@ -2169,6 +2176,16 @@ impl Device {
     /// as if the last sync that took everything in was at `at`
     pub fn test_view_from(&self, at: u64) {
         self.inner().heard = at;
+    }
+
+    /// a box of this account's at the network address `spec`
+    pub fn test_add_box_at(&self, spec: &str) -> Result<(), String> {
+        let (key, _) = parse_spec(spec).ok_or("not an address")?;
+        self.with_client_mut(|c| {
+            c.know_box(commonty_storage_net::config::place_id(&key), spec, "box").map_err(|e| e.to_string())?;
+            self.net.connect(c);
+            c.sync().map(|_| ()).map_err(|e| e.to_string())
+        })
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

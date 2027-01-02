@@ -358,7 +358,7 @@ MAY = {
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",
-        SPENT: "commit_again finish_join_as finish_join_with hand_over_from refresh_account send_catalog sync_take_timed",
+        SPENT: "commit_again finish_join_then finish_join_with hand_over_from refresh_account send_catalog sync_take_timed",
         "the key is saved in its new form": "open",
         "its piece is whole on another box, and the pieces sit apart without this one": "drain_from drop_strays",
         "no record of the stripe puts the piece there, and its box answers now": "clean_strays",

@@ -832,7 +832,7 @@ export const addDevice = {
           el("c-button", { label: "Stop", variant: "secondary", full: true, onclick: deny }));
       } else if (a.state === "ready") {
         const no = el("c-button", { label: "No", full: true, autofocus: true, onclick: deny });
-        const yes = el("c-button", { label: "Approve", variant: "secondary", full: true, disabled: true, onclick: allow });
+        const yes = el("c-button", { label: "Approve", variant: "secondary", full: true, disabled: true, onclick: () => allow(yes, no) });
         shown.replaceChildren(el("div", { className: "asking" },
           el("h2", { text: a.tv ? "Let this TV play your films?" : "Let this device into your account?" }),
           el("p", { className: "who", text: `“${a.name}” (${a.kind})` }),
@@ -850,9 +850,11 @@ export const addDevice = {
           el("c-button", { label: "Make a new code", full: true, onclick: () => { at = ""; start(); } }));
       }
     };
-    const allow = async () => {
+    // at work until it is in: some seconds where a service does not answer
+    const allow = async (yes, no) => {
       problem.hidden = true;
       clearInterval(watching);
+      yes.busy = no.disabled = true;
       try {
         const s = await manage({ do: "allow" });
         shown.replaceChildren(el("c-notice", { tone: "ok", text: s.adding.tv ? `Added “${s.adding.name}”. Your films will appear on it.` : `Added “${s.adding.name}”. It can now open your account.` }),
@@ -861,6 +863,7 @@ export const addDevice = {
         await refresh();
       } catch (e) {
         say(e);
+        yes.busy = no.disabled = false;
         at = "";
         watch();
       }
