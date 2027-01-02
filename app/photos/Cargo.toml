@@ -13,6 +13,7 @@ commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-agent = { path = "../agent" }
 commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-contacts = { path = "../../core/accounts/contacts" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }

@@ -20,6 +20,7 @@ Services                                                    shown only while the
   Photos     [off]      what each program reaches is still chosen when it is allowed (photos.md)
   Movies     [off]
   Computers  [off]
+  Recovery contact [off]  only where there is one to show
   Games      [off]      once the Games app is built
   Sites      [off]      once Sites is built
 Programs                                                    as today: who used what, when, Stop
@@ -96,7 +97,7 @@ Reads: `git.repos`, `git.list`, `git.fetch`, `git.lfsDownload`,
 `git.caches`, `git.actions`, `git.actionUpdates`, `files.list`,
 `files.get`, `mail.list`, `mail.read`, `photos.list`, `photos.get`,
 `photos.export`, `photos.albums`, `computers.list`, `computers.reach`,
-`computers.key`. Everything else is a change.
+`computers.key`, `recovery.list`, `recovery.things`. Everything else is a change.
 
 ## What must allow a request
 
@@ -159,6 +160,7 @@ Files:
 
 ```
 files list [<folder>] | get <name> [<file>|-] | put <file> [<name>] | delete <name> (asks)
+  | keep-back <name>
 + files info <name>           size, changed, versions kept
 + files move <from> <to>      a rename; over an existing name asks
 + --in <organisation> on each: an organisation's shared Files, by the person's own grant there
@@ -176,7 +178,7 @@ mail list | read <id> | send (asks)
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+photos list | get | import | export (--all asks) | albums | album-add | album-remove | album-keep-back | trash (asks)
 ```
 
 Movies (all new; the same rules as the Movies screen: Write to add, rename

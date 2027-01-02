@@ -1,0 +1,23 @@
+[package]
+name = "commonty-accounts-contacts"
+description = "What a recovery contact may one day open: the parts of its key, the lists of things, and the one function that decides what goes in (docs/design/recovery-contacts.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-storage = { path = "../../storage/store" }
+blake3 = "1"
+# the contact's part, sealed to a key only the contact's devices hold
+crypto_box = { version = "0.9", features = ["seal", "std"] }
+ed25519-dalek = "2"
+# the boxes' part, split so that a majority of them is needed (src/split.rs)
+frost-ed25519 = { version = "=3.0.0", default-features = false }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+
+[dev-dependencies]
+commonty-storage-core = { path = "../../storage/core" }

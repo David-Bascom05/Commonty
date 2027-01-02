@@ -309,6 +309,7 @@ impl PhotosAgentExt for Device {
                 album_ok(grant, &album)?;
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
                 let mut lib = p.write();
+                let mut kept_back = false;
                 // only photos it reaches: a program given albums moves only their own
                 for k in &keys {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
@@ -316,8 +317,21 @@ impl PhotosAgentExt for Device {
                 if adding {
                     lib.album(&b, &album, |l| l.album_add(&album, &keys))?;
                 } else {
+                    // out of an album kept back, each stays so
+                    let holds = lib.library().albums.get(&album).map(|a| a.items.clone()).unwrap_or_default();
+                    kept_back = commonty_photos_store::kept_back::hold(&b, &album, &holds, Some(&keys), now)?;
                     lib.album(&b, &album, |l| l.album_remove(&album, &keys))?;
                 }
+                commonty_app_device::hooks::contact_things_changed(self, "photos");
+                Ok(Reply::Json(json!({ "ok": true, "keptBack": kept_back })))
+            }
+            // one way only: what lets a recovery contact open more is the window's
+            Request::PhotosAlbumKeepBack { album } => {
+                write_ok(grant)?;
+                album_ok(grant, &album)?;
+                p.read().library().albums.get(&album).ok_or("no such album")?;
+                commonty_photos_store::kept_back::album(&b, &album, &[], true, now)?;
+                commonty_app_device::hooks::contact_things_changed(self, "photos");
                 Ok(Reply::Json(json!({ "ok": true })))
             }
             Request::PhotosTrash { ids } => {

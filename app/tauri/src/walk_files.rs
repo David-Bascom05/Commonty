@@ -47,7 +47,7 @@ const TABLE: &str = "Month,Food,House\nJanuary,412,1180\nFebruary,388,1180\nMarc
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash
-struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File>, stars: Vec<String> }
+struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File>, stars: Vec<String>, kept_back: Vec<String> }
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn first() -> Kept {
@@ -58,7 +58,7 @@ fn first() -> Kept {
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
-    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()] }
+    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()], kept_back: Vec::new() }
 }
 
 /// Those of the person's own files, as the search over every app lists them
@@ -106,7 +106,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
                 [("photos/state", 900_000u64), ("movies/state", 84_000), ("music/state", 9_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "arranges": true, "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "keptBack": k.kept_back, "token": "walk", "arranges": true, "apps": apps }))
         }
         // as Files' own search answers (app/files/src/search.rs), read with the same reader
         "search" => {
@@ -165,6 +165,12 @@ pub fn files(action: &Value) -> Result<Value, String> {
             let names = texts("names");
             k.stars.retain(|s| !names.contains(s));
             if action["on"] == true { k.stars.extend(names); }
+            Ok(json!({ "names": [] }))
+        }
+        "keepBack" => {
+            let names = texts("names");
+            k.kept_back.retain(|s| !names.contains(s));
+            if action["on"] == true { k.kept_back.extend(names); }
             Ok(json!({ "names": [] }))
         }
         // beside its own, as the device names it

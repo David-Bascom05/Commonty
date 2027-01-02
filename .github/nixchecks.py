@@ -24,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # buckets against the real AWS, rclone, restic and Nix clients
 CHECKS = """
 widths-window
+contacts-window
 merge-queue public-facts fleet-keys storage-alone power-report icon-lines docs-links no-addresses scripts cookies
 bar-end
 image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-video app-errors long-lists app-states arm storage-config

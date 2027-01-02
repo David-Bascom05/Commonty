@@ -24,7 +24,7 @@ pub struct Out {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<String>,
-    /// what goes beside `Say::Servers`. What goes beside `Say::Face` is read
+    /// what goes beside `Say::Servers` and `Say::Contact`. What goes beside `Say::Face` is read
     /// when it is sent (faces.rs)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,

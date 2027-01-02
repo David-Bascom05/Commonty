@@ -183,7 +183,7 @@ fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -240,7 +240,7 @@ fn status_now() -> Value {
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
-        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10, "recoveryTest": w.recovery_test.clone() })),
+        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10, "recoveryTest": w.recovery_test.clone(), "contact": crate::walk_recovery::view() })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| joining(&w)),
         "username": w.set_up.then_some("david"),
@@ -620,6 +620,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "people" => crate::walk_people::people(&args["action"]),
+        "recovery" => crate::walk_recovery::recovery(&args["action"]),
         "ai" => crate::walk_ai::ai(&args["action"]),
         // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
         #[cfg(desktop)]
@@ -1506,6 +1507,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_games::set(&value);
         crate::walk_org::set(&value);
         crate::walk_people::set(&value);
+        crate::walk_recovery::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
         crate::walk_backups::world(&value);
@@ -3841,6 +3843,14 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("ReplaceRecoveryCheck", "__w.click('.flow c-button button', \"I've saved it\")", "c-field#group-4"),
         s("RecoveryReplaced", "__w.type('#group-1 input', 'QW3RT'); __w.type('#group-4 input', 'HJK9L'); __w.click('.flow c-button button', 'Replace')", "=document.querySelector('.c-toast') && document.querySelector('c-sidenav')"),
+        // a recovery contact: nothing of it until the fleet takes them; then chosen with the PIN, and an ask refused from Home
+        s("ContactNot", "", "=document.querySelector('.settings') && ![...document.querySelectorAll('h2')].some((h) => h.textContent === 'Recovery contact' && h.checkVisibility())"),
+        s("ContactShows", "__w.world({ contacts: true }).then(() => dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['recovery'] } })))", "=[...document.querySelectorAll('h2')].some((h) => h.textContent === 'Recovery contact' && h.checkVisibility())"),
+        s("ContactChoose", "__w.click('c-row .act', 'Choose')", "=document.querySelector('.contact-form c-pin') && document.querySelector('[data-app=photos] c-toggle') && !document.querySelector('[data-app=passwords] c-toggle')"),
+        s("ContactChosen", "__w.type('.contact-form #again input', '123456'); __w.click('.contact-form c-button button', 'Choose')", "=!document.querySelector('.contact-form') && document.querySelector('.contacts c-row .title')?.textContent.startsWith('ann') && !document.querySelector('.contacts')?.textContent.includes('CRK1')"),
+        s("ContactAsks", "__w.world({ contactAsks: true }).then(async () => { const a = await import('./app.js'); await a.refresh(); a.go('home'); })", "=document.querySelector('.home-page')?.textContent.includes('asks to open your things')"),
+        s("ContactNo", "__w.click('.home-page c-button button', 'No')", "=!document.querySelector('.home-page')?.textContent.includes('asks to open your things')"),
+        s("ContactGone", "__w.world({ contacts: false }).then(async () => { const a = await import('./app.js'); await a.refresh(); a.go('settings', { tab: 'account' }); })", "=document.querySelector('c-sidenav') && ![...document.querySelectorAll('h2')].some((h) => h.textContent === 'Recovery contact' && h.checkVisibility())"),
         // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
@@ -6472,6 +6482,7 @@ fn photos(action: &Value) -> Result<Value, String> {
                     json!({ "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] })]).collect::<Vec<_>>()))
         }
         d @ ("album" | "albumNew" | "albumEdit" | "albumAdd" | "albumRemove" | "albumDelete" | "albumRestore" | "albumDiscard") => walk_album(d, action),
+        "keepBack" | "contactOriginals" => Ok(json!({ "on": action["on"] == true })),
         d if d.starts_with("shared") => shared_album(action),
         // the map: five photos in Boston, close enough to cluster, and one in London
         "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),

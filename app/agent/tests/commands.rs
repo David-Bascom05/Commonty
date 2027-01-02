@@ -39,7 +39,7 @@ fn the_command_takes_the_tables_verbs_and_no_other() {
         let (_, said) = run(&words);
         assert!(said.matches("commonty ").count() < 4, "{}: {said}", c.line());
     }
-    for (group, verb) in [("git", "clone"), ("files", "rename"), ("mail", "delete"), ("photos", "purge"), ("computer", "create"), ("pr", "close"), ("issue", "merge")] {
+    for (group, verb) in [("git", "clone"), ("files", "rename"), ("mail", "delete"), ("photos", "purge"), ("computer", "create"), ("recovery", "open"), ("recovery", "no"), ("pr", "close"), ("issue", "merge")] {
         assert!(commands::find(group, verb).is_none());
         let (code, said) = run(&[group, verb, "x", "1"]);
         assert_eq!(code, Some(1));
@@ -92,6 +92,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("queue", "") => talk(json!({ "do": "queuePass" })),
         ("files", "list") => json!({ "do": "files.list" }),
         ("files", "get" | "delete") => json!({ "do": format!("files.{verb}"), "name": "a.txt" }),
+        ("files", "keep-back") => json!({ "do": "files.keepBack", "name": "Docs/" }),
         ("files", "put") => json!({ "do": "files.put", "name": "a.txt", "size": 1 }),
         ("mail", "list") => json!({ "do": "mail.list" }),
         ("mail", "read") => json!({ "do": "mail.read", "id": "7f3a91c2e5d84b06" }),
@@ -102,11 +103,15 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "export") => json!({ "do": "photos.export", "album": album }),
         ("photos", "album-add") => json!({ "do": "photos.albumAdd", "album": album, "ids": [photo] }),
         ("photos", "album-remove") => json!({ "do": "photos.albumRemove", "album": album, "ids": [photo] }),
+        ("photos", "album-keep-back") => json!({ "do": "photos.albumKeepBack", "album": album }),
         ("photos", "trash") => json!({ "do": "photos.trash", "ids": [photo] }),
         ("computer", "list") => json!({ "do": "computers.list" }),
         // the login ssh asks the app to sign
         ("computer", "ssh") => json!({ "do": "computers.sign", "data": "00" }),
         ("computer", "connect") => json!({ "do": "computers.connect", "name": "workshop" }),
+        ("recovery", "list") => json!({ "do": "recovery.list" }),
+        ("recovery", "things") => json!({ "do": "recovery.things", "person": "cleo", "app": "photos" }),
+        ("recovery", "save") => json!({ "do": "recovery.save", "person": "cleo", "app": "photos", "things": ["a"] }),
         _ => panic!("{group} {verb}: which request does it make?"),
     }
 }

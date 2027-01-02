@@ -15,6 +15,8 @@ mod e2e_here;
 #[cfg(all(test, unix))]
 mod e2e_albums_saved;
 #[cfg(all(test, unix))]
+mod e2e_contact;
+#[cfg(all(test, unix))]
 mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
@@ -29,6 +31,7 @@ pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+mod photos_contact;
 pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;
@@ -105,6 +108,12 @@ impl Service for Photos {
         if services.contains("photos") {
             photos::read_again(device);
         }
+    }
+    fn contact_app(&self, device: &Device) -> Option<Box<dyn commonty_accounts_contacts::decide::App>> {
+        photos_contact::answers(device)
+    }
+    fn contact_copy(&self, kept: Box<dyn std::io::Read>) -> Result<Box<dyn std::io::Read>, String> {
+        commonty_photos_store::copied::read_kept(kept)
     }
     fn tv_folders(&self) -> &'static [&'static str] {
         &["photos/"]

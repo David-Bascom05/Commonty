@@ -1185,6 +1185,31 @@ impl Net {
         commonty_storage_net::people::leave_again(&reached, link.as_ref(), by, owner, body, had, change)
     }
 
+    /// This person's own boxes, to be asked about their recovery contact
+    /// (docs/design/recovery-contacts.md) as their device
+    pub fn contact_boxes(&self, c: &Client) -> Vec<RemoteStore> {
+        let (reached, link) = self.ways(c);
+        let (signer, via) = (c.access().signer, self.via().unwrap_or_default());
+        reached
+            .into_iter()
+            .map(|mut r| {
+                with_relays(&mut r.routes, &r.key, &via);
+                let s = RemoteStore::new(r.key, signer.clone(), r.routes);
+                match &link {
+                    Some(l) => s.with_link(l.clone()),
+                    None => s,
+                }
+            })
+            .collect()
+    }
+
+    /// The fleet's boxes as the recovery contact of somebody else asks them:
+    /// with this device's own key, and never through the Cloudflare relay
+    pub fn boxes_as_contact(&self, c: &Client) -> Vec<Arc<RemoteStore>> {
+        let (reached, link) = self.ways(c);
+        reached.iter().filter_map(|r| commonty_storage_net::contacts_ask::reach(c.device_key(), r, link.as_ref())).map(Arc::new).collect()
+    }
+
     /// This month's key for stamps, as a box read it
     pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key> {
         let (reached, link) = self.ways(c);

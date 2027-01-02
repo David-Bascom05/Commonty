@@ -194,6 +194,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "moveBack", "names": [[format!("{MARKER}.txt"), "x"]] } })),
         ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
         ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
+        ("files", json!({ "action": { "do": "keepBack", "names": ["notes.txt"], "on": true } })),
         ("files", json!({ "action": { "do": "star", "names": ["notes.txt"], "on": true } })),
         ("files", json!({ "action": { "do": "download", "names": ["notes.txt"] } })),
         ("files", json!({ "action": { "do": "downloadRetry" } })),
@@ -459,7 +460,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("photos", &[
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
-            "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
+            "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "albumKeepBack", "keepBack", "contactOriginals", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
         ]),
@@ -629,6 +630,16 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         .map(String::from),
     );
     all.extend(people.iter().map(|a| ("people", json!({ "action": parsed(a) }))));
+    let recovery = ["list", "shows", "end", "no", "open"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).chain([
+        format!(r#"{{"do":"name","person":"{key}","days":30}}"#),
+        r#"{"do":"switch","on":false}"#.into(),
+        r#"{"do":"app","app":"photos","on":false}"#.into(),
+        one("askThem"),
+        format!(r#"{{"do":"look","person":"{key}","app":"photos"}}"#),
+        format!(r#"{{"do":"thing","person":"{key}","app":"photos","thing":"x"}}"#),
+        format!(r#"{{"do":"save","person":"{key}","app":"photos","things":["x"]}}"#),
+    ]);
+    all.extend(recovery.map(|a| ("recovery", json!({ "action": parsed(&a) }))));
     all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
     all
 }

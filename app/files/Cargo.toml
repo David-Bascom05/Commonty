@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-accounts-contacts = { path = "../../core/accounts/contacts" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-power = { path = "../../core/power" }

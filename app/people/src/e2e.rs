@@ -1240,6 +1240,60 @@ fn what_comes_before_the_yes_it_belongs_to_waits_for_it() {
     assert!(seen(ann).is_empty());
 }
 
+// where a friend's words to another app go (app/recovery in the app)
+struct Takes;
+// (whose device, from whom, the words)
+type Taken = (std::path::PathBuf, [u8; 32], Vec<u8>);
+static TAKEN: Mutex<Vec<Taken>> = Mutex::new(vec![]);
+static REFUSES: AtomicBool = AtomicBool::new(false);
+impl commonty_app_device::hooks::Service for Takes {
+    fn forget(&self, _: &Device, _: u64) {}
+    fn contact_letter(&self, d: &Device, from: &[u8; 32], text: &[u8]) -> Option<Result<(), String>> {
+        if REFUSES.load(Ordering::SeqCst) {
+            return Some(Err("not now".into()));
+        }
+        TAKEN.lock().unwrap().push((d.dir.clone(), *from, text.to_vec()));
+        Some(Ok(()))
+    }
+}
+
+// a recovery contact's invitation (docs/design/recovery-contacts.md)
+#[test]
+fn an_invitation_reaches_a_friend_s_app_once_and_a_stranger_s_never() {
+    use commonty_app_device::hooks;
+    crate::register();
+    hooks::register("takes", &Takes);
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let me = |d: &Device| d.account_key().unwrap();
+    let got = |d: &Device| TAKEN.lock().unwrap().iter().filter(|t| t.0 == d.dir).map(|t| (t.1, t.2.clone())).collect::<Vec<_>>();
+    assert!(hooks::write_friend(ann, &me(ben), "no friend yet").is_err());
+    befriend(&w, ann, ben, &[ann, ben]);
+    assert_eq!(hooks::friends(ann).unwrap(), [me(ben)]);
+    // where it can't be kept it stays in the inbox, and comes again
+    REFUSES.store(true, Ordering::SeqCst);
+    hooks::write_friend(ann, &me(ben), "answer me").unwrap();
+    w.until(&[ann], "it went", || crate::kept::read(ann).unwrap().mine.out.is_empty());
+    rounds(ben);
+    assert_eq!(got(ben), []);
+    REFUSES.store(false, Ordering::SeqCst);
+    w.until(&[ben], "it is there", || !got(ben).is_empty());
+    rounds(ben);
+    assert_eq!(got(ben), [(me(ann), b"answer me".to_vec())]);
+    // whoever is no friend gets nothing in, though they have a pass: an ask gives one
+    cat.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[cat, ben], "the ask comes", || names(ben, "asks") == ["cat"]);
+    let phone = Phone::of(ben, cat);
+    phone.on(ben);
+    let text = b"let me in";
+    let put = w.put(cat, &phone.pass, &"4".repeat(32), &phone.says_with(Say::Contact(*blake3::hash(text).as_bytes()), text));
+    rounds(cat);
+    assert_eq!((w.there(&put), got(cat)), (true, vec![]), "it waits for the yes it may belong to");
+    cat.people(&Ask::Withdraw { person: id(ben) }).unwrap();
+    w.until(&[cat], "it is thrown away", || !w.there(&put));
+    assert_eq!(got(cat), []);
+}
+
 // A JPEG of 96 by 96
 const PICTURE: &str = "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCABgAGADASIAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAAAAIBBf/EABUQAQEAAAAAAAAAAAAAAAAAAAAR/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAQG/8QAFREBAQAAAAAAAAAAAAAAAAAAABL/2gAMAwEAAhEDEQA/AOVSppUkNZSqVNKQUqlTSkFKpU0pBSqVNKQUqlTSkFMpU0quE1qpU0pBaqVNKQWqlTSkFqpU0pBaqVNKQWmlZSq4S02lZSkFNpWUpBTaVlKQU2lZSkFNpWUpBSaVgrhNTaVgQU2lYEFNpWBBTaVgQU2lYEFJpU0qqEtKpU0pBSqVNKQUqlTSkFKpU0pBSqVNKQUylTSq4TUqlTSkFKpU0pBSqVNKQUqlTSkFKpU0pBT/2Q==";
 

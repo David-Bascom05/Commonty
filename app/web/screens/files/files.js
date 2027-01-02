@@ -360,6 +360,7 @@ export const files = {
         l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Number the pages", icon: "file", onpick: () => number(l) } : null,
         l.length > 1 && l.every((t) => !t.folder && /\.pdf$/i.test(t.name)) ? { label: "Change several PDFs", icon: "file", onpick: () => several(l) } : null,
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
+        status.account?.contact && !l.some(store.keptBackIn) ? { label: l.every(store.keptBack) ? "Let recovery contact open it" : "Keep from recovery contact", icon: "lock", onpick: () => { store.keepBack(l, !l.every(store.keptBack)); } } : null,
         ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onpick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
@@ -440,13 +441,15 @@ export const files = {
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
     const starOf = (t) => (mine && view !== "trash" && !t.app && store.starred(t) ? (() => { const i = icon("starred", 14); i.classList.add("star"); return i; })() : null);
+    // what a recovery contact never sees, while there is one
+    const backOf = (t) => (mine && status.account?.contact && view !== "trash" && !t.app && (store.keptBack(t) || store.keptBackIn(t)) ? el("span", { className: "where", text: "Kept back", title: "Kept from your recovery contact" }) : null);
     const markOf = (t) => { const k = keptBy(t); return k ? here.mark(k) : null; };
     const row = (t) => {
       const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name), title: parent(t.name) }) : null;
       const end = view === "trash" ? !adds ? el("span") : small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, t.found ? "fs-row said" : "fs-row"),
         el("span", { className: "face" }, face(t, false)),
-        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
+        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), backOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
         t.found ? lineOf(t.found) : null,
         t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time) : "" }),
         el("span", { className: "sz", text: t.folder && !t.count ? "" : size(t.size) }), end);
@@ -454,7 +457,7 @@ export const files = {
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+        nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), backOf(t), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
       t.found ? lineOf(t.found) : null,
       t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
@@ -462,7 +465,7 @@ export const files = {
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k)), t.found]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), mine && store.keptBack(t), mine && store.keptBackIn(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k)), t.found]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));

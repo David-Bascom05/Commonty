@@ -302,6 +302,7 @@ pub const COMMANDS: &[Command] = &[
         group: "files", verb: "put", usage: "<file> [<name>]", note: "", about: "Puts a file into Commonty, under its own name or as `<name>`. One already there is replaced. A file is at most 4 GiB.", opts: &[], does: Does::Changes, prints: NOTHING,
     },
     Command { group: "files", verb: "delete", usage: "<name> [--dry-run]", note: "", about: "Deletes a file.", opts: &[flag("dry-run", "Say what it would delete, and delete nothing.")], does: Does::Asks, prints: "Nothing. With `--dry-run`, the file it would delete and its size in bytes." },
+    Command { group: "files", verb: "keep-back", usage: "<name>", note: "", about: "Keeps a file from your recovery contact, or a folder with all in it: end its name with a slash. Letting them open it again is done in the app.", opts: &[], does: Does::Changes, prints: NOTHING },
     // mail
     Command {
         group: "mail", verb: "list", usage: "[--unread] [--sent] [--spam] [--label <label>] [--search <text>] [--limit <n>]", note: "", about: "Lists your mail, newest first.",
@@ -368,7 +369,8 @@ pub const COMMANDS: &[Command] = &[
     },
     Command { group: "photos", verb: "albums", usage: "", note: "", about: "Lists your albums.", opts: &[], does: Does::Reads, prints: "One album a line: its id, how many photos it has, and its name." },
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
-    Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
+    Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: "Nothing, or that what you took out of an album kept back is still kept back." },
+    Command { group: "photos", verb: "album-keep-back", usage: "<album>", note: "", about: "Keeps an album from your recovery contact, with every photo in it. Letting them open it again is done in the app.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "trash", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Trash, at most 1,000 at a time.", opts: &[], does: Does::Asks, prints: "How many were moved." },
     // computers
     Command { group: "computer", verb: "list", usage: "", note: "", about: "Lists your computers.", opts: &[], does: Does::Reads, prints: "One computer a line: its name, its state, and the login and address, as `user@address`." },
@@ -380,6 +382,10 @@ pub const COMMANDS: &[Command] = &[
         group: "computer", verb: "connect", usage: "<name>", note: "(for ssh's ProxyCommand)", about: "Carries standard input and output to a computer's SSH port. `ssh` runs it for you when this device is not on your computers' network.",
         opts: &[], does: Does::Changes, prints: "What the computer's SSH server sends.",
     },
+    // recovery contact
+    Command { group: "recovery", verb: "list", usage: "", note: "", about: "Says how your recovery contact stands, and whose contact you are. Choosing one, No, opening and the switches are in the app.", opts: &[], does: Does::Reads, prints: "One person a line: `contact` or `theirs`, their name, how it stands, and since when. Then your apps a contact can open, with how many things are in." },
+    Command { group: "recovery", verb: "things", usage: "<person> <app> [--from <n>]", note: "", about: "Lists what somebody let you open of one app, 200 at a time.", opts: &[opt("from", "<n>", "How many to pass over first.")], does: Does::Reads, prints: "One thing a line: its id, its date, its size in bytes, and its name." },
+    Command { group: "recovery", verb: "save", usage: "<person> <app> <id>...", note: "", about: "Saves copies of their things among your own files, at most 200 at a time.", opts: &[], does: Does::Changes, prints: "One line a copy: its name in your files." },
 ];
 
 /// The command of these words, or none
@@ -425,6 +431,6 @@ pub fn usage() -> String {
     format!(
         "{}\ncommonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)\n{}\n  dates are YYYY-MM-DD",
         help(&["git"]),
-        help(&["files", "mail", "photos", "computer"])
+        help(&["files", "mail", "photos", "computer", "recovery"])
     )
 }

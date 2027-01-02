@@ -8,6 +8,7 @@
 // only invites. The rules let it invite only before the first account.
 
 use crate::closing;
+use crate::recovery_contacts as contacts;
 use crate::sshsig;
 use commonty_accounts_core::policy;
 use commonty_accounts_core::log::{Action, Entry, Key};
@@ -65,6 +66,15 @@ pub enum Kind {
     CloseAccount,
     RestoreAccount,
     ExpireAccount,
+    // recovery contacts (recovery_contacts.rs)
+    NameContact,
+    AcceptContact,
+    EndContact,
+    AskContact,
+    RefuseContact,
+    OpenContact,
+    TakeContact,
+    CloseContact,
     // the fleet's signed accounts.json (declared.rs)
     Declare,
 }
@@ -98,6 +108,14 @@ pub const KINDS: &[Kind] = &[
     Kind::CloseAccount,
     Kind::RestoreAccount,
     Kind::ExpireAccount,
+    Kind::NameContact,
+    Kind::AcceptContact,
+    Kind::EndContact,
+    Kind::AskContact,
+    Kind::RefuseContact,
+    Kind::OpenContact,
+    Kind::TakeContact,
+    Kind::CloseContact,
     Kind::Declare,
 ];
 
@@ -138,6 +156,14 @@ impl Kind {
             Kind::CloseAccount => "close-account",
             Kind::RestoreAccount => "restore-account",
             Kind::ExpireAccount => "expire-account",
+            Kind::NameContact => "name-contact",
+            Kind::AcceptContact => "accept-contact",
+            Kind::EndContact => "end-contact",
+            Kind::AskContact => "ask-contact",
+            Kind::RefuseContact => "refuse-contact",
+            Kind::OpenContact => "open-contact",
+            Kind::TakeContact => "take-contact",
+            Kind::CloseContact => "close-contact",
             Kind::Declare => "declare",
         }
     }
@@ -176,6 +202,14 @@ impl Kind {
             Kind::RestoreAccount => 44,
             Kind::ExpireAccount => 45,
             Kind::Declare => 50,
+            Kind::NameContact => 51,
+            Kind::AcceptContact => 52,
+            Kind::EndContact => 53,
+            Kind::AskContact => 54,
+            Kind::RefuseContact => 55,
+            Kind::OpenContact => 56,
+            Kind::TakeContact => 57,
+            Kind::CloseContact => 58,
         }
     }
 
@@ -190,6 +224,16 @@ impl Kind {
                 closing::Change::Close => Kind::CloseAccount,
                 closing::Change::Restore => Kind::RestoreAccount,
                 closing::Change::Expire => Kind::ExpireAccount,
+            },
+            Act::Contact(e) => match e.change {
+                contacts::Change::Name { .. } => Kind::NameContact,
+                contacts::Change::Accept { .. } => Kind::AcceptContact,
+                contacts::Change::End => Kind::EndContact,
+                contacts::Change::Ask => Kind::AskContact,
+                contacts::Change::No => Kind::RefuseContact,
+                contacts::Change::Open => Kind::OpenContact,
+                contacts::Change::Take => Kind::TakeContact,
+                contacts::Change::Close => Kind::CloseContact,
             },
             Act::Declare(_) => Kind::Declare,
             Act::Names(e) => match &e.action {
@@ -229,6 +273,7 @@ impl Kind {
 pub enum Act {
     Policy(policy::Entry),
     Closing(closing::Entry),
+    Contact(contacts::Entry),
     Names(Entry),
     SignIn(Step),
     Declare(Declaration),
@@ -250,6 +295,7 @@ impl Act {
         match self {
             Act::Policy(e) => e.signer,
             Act::Closing(e) => e.account,
+            Act::Contact(e) => e.account,
             Act::Names(e) => e.signer,
             Act::SignIn(s) => s.account,
             Act::Declare(d) => d.signer,
@@ -260,6 +306,7 @@ impl Act {
         match self {
             Act::Policy(e) => e.seq,
             Act::Closing(e) => e.seq,
+            Act::Contact(e) => e.seq,
             Act::Names(e) => e.seq,
             Act::SignIn(s) => s.seq,
             Act::Declare(d) => d.file.serial,
@@ -301,6 +348,12 @@ pub struct Signed {
     // fleet/accounts.json's text, for declare
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declaration: Option<String>,
+    // a recovery contact's: the hash of their account (name), or the key
+    // their part is sealed to (accept), and the wait in days (name)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u16>,
     #[serde(default)]
     pub signature: String,
 }
@@ -409,7 +462,36 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     let mut proven = true;
     if !matches!(kind, Kind::Ban | Kind::ExtendExport | Kind::Purge) { none(&s.policy_time)?; }
     if kind != Kind::Declare { none(&s.declaration)?; }
+    if !matches!(kind, Kind::NameContact | Kind::AcceptContact) { none(&s.contact)?; }
+    if kind != Kind::NameContact { none(&s.days)?; }
     let act = match kind {
+        Kind::NameContact => {
+            none(&s.name)?;
+            let change = contacts::Change::Name { key: key(&s.key)?, who: key(&s.contact)?, days: s.days.ok_or(Malformed::Action)? };
+            Act::Contact(contacts::Entry { account: signer, by, seq: s.seq, change, at })
+        }
+        Kind::AcceptContact => {
+            none(&s.name)?;
+            let (own, seal) = (key(&s.key)?, key(&s.contact)?);
+            // the contact's own key signs too: bound to this account and step
+            let p = way_proof.ok_or(Malformed::Signature)?;
+            proofs.push((own, accept_contact_bytes(owner, &signer, &by, &own, &seal, s.seq), p));
+            let change = contacts::Change::Accept { key: own, seal };
+            Act::Contact(contacts::Entry { account: signer, by, seq: s.seq, change, at })
+        }
+        Kind::EndContact | Kind::AskContact | Kind::RefuseContact | Kind::OpenContact | Kind::TakeContact | Kind::CloseContact => {
+            none(&s.name)?;
+            none(&s.key)?;
+            let change = match kind {
+                Kind::EndContact => contacts::Change::End,
+                Kind::AskContact => contacts::Change::Ask,
+                Kind::RefuseContact => contacts::Change::No,
+                Kind::OpenContact => contacts::Change::Open,
+                Kind::TakeContact => contacts::Change::Take,
+                _ => contacts::Change::Close,
+            };
+            Act::Contact(contacts::Entry { account: signer, by, seq: s.seq, change, at })
+        }
         Kind::Declare => {
             none(&s.name)?;
             none(&s.key)?;
@@ -689,7 +771,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         none(&s.root)?;
         none(&s.root_proof)?;
     }
-    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot) {
+    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot | Kind::AcceptContact) {
         none(&s.proof)?;
     }
     Ok(Parsed {
@@ -719,6 +801,18 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
         }
         // the header says it all: the account, who signs, the number, the kind
         Act::Closing(_) => {}
+        Act::Contact(e) => match &e.change {
+            contacts::Change::Name { key, who, days } => {
+                b.extend_from_slice(key);
+                b.extend_from_slice(who);
+                b.extend_from_slice(&days.to_be_bytes());
+            }
+            contacts::Change::Accept { key, seal } => {
+                b.extend_from_slice(key);
+                b.extend_from_slice(seal);
+            }
+            _ => {}
+        },
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 b.push(n.bytes().len() as u8);
@@ -811,6 +905,21 @@ pub fn ask_root_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, seq: u64
     b
 }
 
+pub const ACCEPT_CONTACT_DOMAIN: &[u8] = b"commonty-accounts-accept-contact/v1\0";
+
+// what a recovery contact's own key signs when it accepts with the one-off
+// key `by`: this account, the key its part is sealed to and the step's number
+pub fn accept_contact_bytes(owner: &Key, account: &Key, by: &Key, key: &Key, seal: &Key, seq: u64) -> Vec<u8> {
+    let mut b = ACCEPT_CONTACT_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(key);
+    b.extend_from_slice(seal);
+    b.extend_from_slice(&seq.to_be_bytes());
+    b
+}
+
 pub const REGISTER_DOMAIN: &[u8] = b"commonty-accounts-password-register/v1\0";
 
 // what a way signs to register a password for its account: bound to the
@@ -898,6 +1007,18 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             s.policy_time = Some(match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline });
         }
         Act::Closing(_) => {}
+        Act::Contact(e) => match &e.change {
+            contacts::Change::Name { key, who, days } => {
+                s.key = Some(hex::encode(key));
+                s.contact = Some(hex::encode(who));
+                s.days = Some(*days);
+            }
+            contacts::Change::Accept { key, seal } => {
+                s.key = Some(hex::encode(key));
+                s.contact = Some(hex::encode(seal));
+            }
+            _ => {}
+        },
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned())
@@ -1025,6 +1146,11 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
         Act::Declare(d) => d.file.accounts.iter().map(|a| a.key).collect(),
         Act::Policy(e) => vec![e.target],
         Act::Closing(_) => vec![],
+        Act::Contact(e) => match &e.change {
+            contacts::Change::Name { key, .. } => vec![*key],
+            contacts::Change::Accept { key, .. } => vec![*key],
+            _ => vec![],
+        },
         Act::Names(e) => match &e.action {
             Action::Invite(k)
             | Action::RequestInvite(k)
