@@ -2,7 +2,8 @@
 // pressed (on a phone at the bottom of the window):
 //   picker(button, { label: "Status", items, value, onpick: (value) => ... });
 // An item: { value, label, icon, mark, hint, key, group, disabled } (`mark`:
-// makes what stands before the label where an icon is not enough; `group`: the
+// makes what stands before the label where an icon is not enough; `drawn`: is given
+// the element of its words once the line is in view; `group`: the
 // heading over it and those like it that follow; `key`: the digit that picks it
 // while nothing is typed, said at its end).
 // `items` can be a promise, or be asked for with what is typed: (text) => items.
@@ -97,7 +98,9 @@ export function picker(anchor, { label, items, value = null, many = false, some 
     const mark = l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : part ? icon("minus") : null;
     if (l.make || many) e.append(el("span", { className: l.make ? "pick-tick" : "pick-box" }, mark));
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
-    e.append(el("span", { className: "pick-words", text: words, title: words }));
+    const said = el("span", { className: "pick-words", text: words, title: words });
+    e.append(said);
+    o?.drawn?.(said);
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
     if (!l.make && !many) e.append(el("span", { className: "pick-tick" }, mark));
     // on a touch screen there is no digit to press beside the list

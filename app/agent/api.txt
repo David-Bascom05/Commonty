@@ -248,6 +248,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: FilesGet { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: FilesList { prefix: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: FilesPut { name: String, size: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: FontsList
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitActionAdd { repo: String, uses: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitActionUpdate { repo: String, uses: String, to: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitActionUpdates { repo: String }
