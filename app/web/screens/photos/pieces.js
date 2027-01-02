@@ -11,6 +11,7 @@ import "../../kit/toggle.js";
 import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import { iconButton } from "../../shared/photo/parts.js";
+import { pen } from "./pen.js";
 
 // read when one is opened: no first screen has one
 export const popover = async (...all) => (await import("../../kit/popover.js")).popover(...all);
@@ -222,7 +223,7 @@ async function emojiPicture(e) {
   for (let i = 3; i < d.length; i += 4) if (d[i] > 8) { const x = ((i - 3) / 4) % 640, y = Math.floor(i / 2560); l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
   if (r <= l || b <= t) throw new Error("This device cannot draw that emoji.");
   const out = el("canvas", { width: r - l + 1, height: b - t + 1 });
-  out.getContext("2d").drawImage(c, -l, -t);
+  pen(out).drawImage(c, -l, -t);
   return out;
 }
 // one of the person's own emoji, kept as a picture: a photo or a collage given to
@@ -234,13 +235,13 @@ async function ownPicture(id) {
   const img = el("img", { alt: "", src });
   await img.decode();
   const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight)), c = el("canvas", { width: Math.max(1, Math.round(img.naturalWidth * k)), height: Math.max(1, Math.round(img.naturalHeight * k)) });
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  pen(c).drawImage(img, 0, 0, c.width, c.height);
   return c;
 }
 async function filePicture(f) {
   const img = await createImageBitmap(f).catch(() => { throw new Error("This picture cannot be read."); });
   const k = Math.min(1, 1024 / Math.max(img.width, img.height)), c = el("canvas", { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) });
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  pen(c).drawImage(img, 0, 0, c.width, c.height);
   img.close();
   return c;
 }

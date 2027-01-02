@@ -14,7 +14,7 @@ import { others } from "./behind.js";
 import { lend } from "./lent.js";
 import { month, noted, notMontys } from "./photos.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
-import { penOf } from "./phone.js";
+import { pen } from "./pen.js";
 
 const TOOLS = [["spot", "Spot", "spot"], ["tap", "Tap", "select"], ["circle", "Circle", "lasso"], ["outline", "Outline", "pen"], ["brush", "Brush", "highlighter"], ["box", "Box", "rect"]];
 const READY = [["subject", "Subject"], ["background", "Background"], ["people", "People"], ["behind", "People behind"], ["sky", "Sky"]];
@@ -56,11 +56,11 @@ export function remove(ed) {
   // read at each tap, so kept out of the GPU, whose canvas Android's web view may leave unpainted
   async function canvas(mask, edged) {
     const on = el("canvas", { width: mask.w, height: mask.h });
-    penOf(on).putImageData(new ImageData(tinted(mask, await unpacked(mask), edged), mask.w, mask.h), 0, 0);
+    pen(on).putImageData(new ImageData(tinted(mask, await unpacked(mask), edged), mask.w, mask.h), 0, 0);
     return on;
   }
   // whether a place of the photo is selected
-  const on = (p) => penOf(now.mask).getImageData(Math.min(now.mask.width - 1, Math.floor(p.x * now.mask.width)), Math.min(now.mask.height - 1, Math.floor(p.y * now.mask.height)), 1, 1).data[3] > 0;
+  const on = (p) => pen(now.mask).getImageData(Math.min(now.mask.width - 1, Math.floor(p.x * now.mask.width)), Math.min(now.mask.height - 1, Math.floor(p.y * now.mask.height)), 1, 1).data[3] > 0;
   const select = (what) => work("Selecting", async () => {
     const off = taking || (now?.many && what.point && on(what.point)), named = what.words ?? what.ready;
     const got = await ask({ do: "select", ask: what, selection: now?.id, how: now ? (off ? "take" : "add") : "new" });

@@ -3,7 +3,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
-import { penOf } from "./phone.js";
+import { pen } from "./pen.js";
 
 // Words on a photo drawn by this device's renderer (photos-render, layer),
 // the one its export uses, so the editor shows exactly what saving makes on
@@ -37,7 +37,7 @@ export function wordsLayer(who, { text, x, y, px, color, wide, many }, then) {
   return { canvas: l.canvas, x: x + (l.left - l.x) * by, y: y + (l.top - l.y) * by, w: l.canvas.width * by, h: l.canvas.height * by };
 }
 function paint(l, color) {
-  const g = penOf(l.canvas);
+  const g = pen(l.canvas);
   g.globalCompositeOperation = "source-in";
   g.fillStyle = l.color = color;
   g.fillRect(0, 0, l.canvas.width, l.canvas.height);
@@ -58,7 +58,7 @@ function ask(who, key, at, color, then) {
       const d = new ImageData(l.width, l.height);
       for (let i = 0; i < cover.length; i++) { d.data[4 * i] = r; d.data[4 * i + 1] = g; d.data[4 * i + 2] = b; d.data[4 * i + 3] = cover[i]; }
       made.canvas = el("canvas", { width: l.width, height: l.height });
-      penOf(made.canvas).putImageData(d, 0, 0);
+      pen(made.canvas).putImageData(d, 0, 0);
     }
     held.set(who, made);
     then();

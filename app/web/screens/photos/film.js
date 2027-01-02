@@ -10,6 +10,7 @@ import { fail, invoke, toast } from "../../app.js";
 import { play, release } from "../../shared/video/video.js";
 import { film, settled } from "./moment.js";
 import { tileUrl, videoUrl } from "./photos.js";
+import { pen } from "./pen.js";
 
 adopt("ph-film-set", `
 .ph-film-set { display: grid; gap: 16px; }
@@ -61,7 +62,7 @@ export async function gif(id, how) {
   try {
     const { from, to } = settled(how, v.duration), apart = Math.max(1 / 12, (to - from) / 60);
     const k = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
-    const c = el("canvas", { width: Math.round(v.videoWidth * k), height: Math.round(v.videoHeight * k) }), g = c.getContext("2d"), all = [];
+    const c = el("canvas", { width: Math.round(v.videoWidth * k), height: Math.round(v.videoHeight * k) }), g = pen(c), all = [];
     await through(v, from, to, apart, () => { g.drawImage(v, 0, 0, c.width, c.height); all.push(c.toDataURL("image/jpeg", 0.92).split(",")[1]); });
     if (!all.length) throw "This film can't be played here";
     const back = how.effect === "bounce" ? all.slice(1, -1).reverse() : [];
@@ -89,7 +90,7 @@ export async function moment({ id, entry }) {
   const drawn = async () => {
     const { v, close } = await opened(id);
     try {
-      const c = el("canvas", { width: v.videoWidth, height: v.videoHeight }), g = c.getContext("2d");
+      const c = el("canvas", { width: v.videoWidth, height: v.videoHeight }), g = pen(c);
       const from = small[0].t, to = small.at(-1).t;
       if (way === "one") {
         const want = small[at.value].t;
@@ -120,7 +121,7 @@ export async function moment({ id, entry }) {
       await through(v, from, to, Math.max(1 / 30, (to - from) / 90), (t) => {
         if (over) return;
         const c = some();
-        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        pen(c).drawImage(v, 0, 0, c.width, c.height);
         small.push({ t, c });
         all.add(c);
       });

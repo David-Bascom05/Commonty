@@ -30,7 +30,7 @@ globalThis.ImageData = class { constructor(w, h) { this.data = new Uint8ClampedA
 // the device: a layer as large as the words, answered when the test lets it
 let waits = [], asked = [], picked = 0, stopped = 0;
 globalThis.page = {
-  penOf: (canvas) => canvas.getContext("2d"),
+  pen: (canvas) => canvas.getContext("2d"),
   ...frame, ...marks, ...put, ...colours,
   // the pictures and the row of putbar.js: what it is asked is kept
   putRow: (it) => { page.it = it; return { row: el("div"), draw() {} }; }, paintPut() {}, paintCovers() {}, letPutGo() {}, another: (m) => structuredClone(m),

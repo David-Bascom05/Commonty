@@ -229,7 +229,8 @@ window.__hands = (() => {
     // in two halves, each a step: 1 the viewer, 2 the editor and the caption
     async list(half) {
       await place();
-      const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
+      // (what went wrong by then is said too, where the step's time runs out)
+      const wrong = (this.wrong = []), must = (ok, what) => { if (!ok) wrong.push(what); };
       // (one part that cannot be played says so, and what went wrong before it)
       try { await this[half === 1 ? "listed" : "editorListed"](wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
       return wrong;

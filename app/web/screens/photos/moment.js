@@ -9,6 +9,7 @@ import { fail, invoke, toast } from "../../app.js";
 import { play, release } from "../../shared/video/video.js";
 import { addViewAct, drawAgain, onShown } from "./one.js";
 import { videoUrl } from "./photos.js";
+import { pen } from "./pen.js";
 
 let sound = false; // for as long as the app is open
 
@@ -92,7 +93,7 @@ function backwards(v) {
       all.sort((a, b) => a[0] - b[0]);
       c.style.cssText = v.style.cssText;
       [c.width, c.height] = [all[0][1].width, all[0][1].height];
-      const g = c.getContext("2d"), end = all.at(-1)[0], began = performance.now();
+      const g = pen(c), end = all.at(-1)[0], began = performance.now();
       let at = all.length - 1;
       const draw = () => {
         if (over) return;
