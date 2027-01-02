@@ -18,7 +18,7 @@ adopt("photos-rail", `
 .ph-hand { position: absolute; top: 0; right: 2px; width: 4px; height: 32px; border-radius: 2px; background: var(--navy-2); will-change: transform; }
 .ph-rail-says { position: absolute; top: 0; right: 52px; padding: 6px 10px; margin-top: -14px; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-size: var(--t-sm); font-weight: 600; line-height: 16px; white-space: nowrap; pointer-events: none; }
 @media (max-width: 720px) { .ph-rail { bottom: 0; } }
-@media (max-width: 720px) and (pointer: coarse) {
+@media (pointer: coarse) and (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .ph-rail { width: 44px; pointer-events: none; opacity: 0; transition: opacity .2s; }
   .ph-rail.on { opacity: 1; }
   .ph-rail.on .ph-hand { pointer-events: auto; }

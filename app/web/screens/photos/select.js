@@ -42,7 +42,7 @@ adopt("photos-select", `
 .ph-selecting .ph-tile.picked { background: var(--picked); }
 .ph-selecting .ph-tile.picked > :is(canvas, img) { transform: scale(.88); border-radius: 4px; }
 @media (max-width: 720px) { .ph-main .ph-many.ph-head { margin-right: 0; flex-wrap: wrap; } }
-@media (max-width: 720px) and (pointer: coarse) {
+@media (pointer: coarse) and (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
   .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 60px; } /* the page itself ends above the safe area */
 }

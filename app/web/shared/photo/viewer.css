@@ -66,7 +66,7 @@
 .ph-left > .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; }
 .ph-left > .ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
 .ph-info { position: relative; z-index: 3; margin-top: calc(-1 * var(--under, 0px)); min-height: 45%; background: var(--paper); color: var(--ink); }
-@media (max-width: 720px) and (pointer: coarse) {
+@media (pointer: coarse) and (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .ph-viewer { --ph-shade: rgba(0, 0, 0, .6); --acts: calc(64px + env(safe-area-inset-bottom, 0px)); background: #000; } /* black: on a phone's screen the photo's edge and the glass are one */
   .ph-left > .ph-bar { inset: 0; align-items: flex-start; gap: 4px; padding-inline: 4px; background: linear-gradient(var(--ph-shade), transparent 96px); }
   .ph-when { min-height: 44px; justify-content: center; }
