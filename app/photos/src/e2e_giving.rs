@@ -143,7 +143,7 @@ fn a_copy_that_was_never_marked_goes_into_no_family_library_and_asking_marks_not
     ann.photos(&json!({ "do": "emptyTrash" })).unwrap();
     let start = Instant::now();
     while !ann.photos(&json!({ "do": "edits", "id": hex::encode(copy) })).unwrap()["of"].is_null() {
-        copies::write_out_all(&p, &b, 9);
+        copies::write_out_all(&p, &b, &commonty_photos_pieces::Bare, 9);
         assert!(start.elapsed() < Duration::from_secs(30), "not written out");
         std::thread::sleep(Duration::from_millis(50));
     }
