@@ -2487,8 +2487,8 @@ pub(crate) mod tests {
             c.save().map_err(|e| e.to_string())
         }).unwrap();
         d.lock(Why::Asked);
-        d.unlock(Some("654321")).unwrap();
-        // no after_unlock: nothing behind Home has run yet
+        // what the window calls: nothing behind Home has run yet
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
         assert!(d.read_copy().unwrap().store(place).is_some());
     }
 
