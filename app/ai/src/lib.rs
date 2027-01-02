@@ -882,8 +882,10 @@ impl AiDevice for Device {
             Some("delete") => {
                 let id = action["chat"].as_str().filter(|i| chat::id_ok(i)).ok_or("which chat")?;
                 stop_answers(|w| w.chat == id);
-                purge_mark(self, id)?;
+                self.ai_write(&format!("{}{id}", chat::GONE), b"{}")?;
+                // before its files are cleared: let go after that, it stays until the next sync
                 let_go(self, &draft_name(id).ok_or("which chat")?)?;
+                self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
             Some("addApp") => {
