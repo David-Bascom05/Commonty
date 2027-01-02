@@ -63,6 +63,19 @@ jobs:
       # (docs/design/ci.md, Caches from main). nixpkgs comes from
       # cache.nixos.org; our own outputs are built here
       #
+      # the Maven files as main fetched them, by store path (kept.yml); only
+      # one that changed is downloaded
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: startsWith(inputs.check, 'android')
+        with:
+          path: ${{ runner.temp }}/kept
+          key: nix-maven-
+          restore-keys: nix-maven-
+      - run: |
+          [ -e "$RUNNER_TEMP/kept/nix-cache-info" ] || exit 0
+          mkdir -p ~/.config/nix
+          echo "extra-substituters = file://$RUNNER_TEMP/kept?trusted=true" >> ~/.config/nix/nix.conf
+          echo "$(find "$RUNNER_TEMP/kept" -name '*.narinfo' | wc -l) paths from main"
       # a test whose box is a container runs its driver as root, as vm.yml does
       - id: kind
         env:
