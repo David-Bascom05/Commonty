@@ -960,7 +960,7 @@ impl PieceStore for DirStore {
             for digest in &pins {crate::retention::check(&self.root,name,&hex::encode(digest))?;}
             let current=crate::retention::digest_file(&self.root.join(name))?;
             if !pins.iter().any(|digest|hex::encode(digest)==current) {
-                let bytes=self.read_retained(name,&hex::encode(pins.iter().next().expect("nonempty pins")))?;
+                let bytes=self.read_retained(name,&hex::encode(pins.first().expect("nonempty pins")))?;
                 let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
                 crate::retention::publish(&self.root,name,&object,self.faults.as_deref())?;
                 crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(&bytes).to_hex().as_str())?;
