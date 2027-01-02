@@ -155,7 +155,7 @@ mod tests {
             h.d.photos(&json!({ "do": "albumNew", "album": a, "name": "A" })).unwrap();
             h.d.photos(&json!({ "do": "albumAdd", "album": a, "ids": ids })).unwrap();
         }
-        let given = |a: &String| Grant { write: false, albums: Some(vec![a.clone()]) };
+        let given = |a: &String| Grant { albums: Some(vec![a.clone()]), ..Grant::read_only() };
         let g = ask(&given(&two));
         assert!(g[0]["photos"].as_array().unwrap().len() == 2 && !g.to_string().contains(&h.ids[2]), "{g}");
         assert_eq!(ask(&given(&alone)), json!([]));

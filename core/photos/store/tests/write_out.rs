@@ -3,6 +3,7 @@
 //! or photo is lost, and nothing stays stored that no photo needs.
 use commonty_photos_core::pack::Size;
 use commonty_photos_core::{copies, library::Item, recipe::{Recipe, Rect}};
+use commonty_photos_pieces::Bare;
 use commonty_photos_store::copies::{drawn, write_out, write_out_all};
 use commonty_photos_store::library::{make, read_original, Upload};
 use commonty_photos_store::{joined, Added, Blobs, Photos, Shared};
@@ -44,7 +45,7 @@ fn entry(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 fn size(j: &[u8]) -> (u32, u32) { let i = image::load_from_memory(j).unwrap(); (i.width(), i.height()) }
 // what a person sees of it, at full size
 fn shown(b: &Mem, p: &Photos, id: &[u8; 32]) -> (u32, u32) {
-    match drawn(b, p.get(id, true).unwrap()).unwrap() { Some(d) => size(&d.file), None => size(&p.original(b, id, true).unwrap()) }
+    match drawn(b, &Bare, p.get(id, true).unwrap()).unwrap() { Some(d) => size(&d.file), None => size(&p.original(b, id, true).unwrap()) }
 }
 fn freed(b: &Mem) -> Photos { let mut q = fresh(b); for d in [T + LATER, T + 2 * LATER] { q.gc(b, d).unwrap(); } q }
 
@@ -67,7 +68,7 @@ fn an_edit_from_another_device_is_written_out_and_not_the_one_before_it() {
         fresh(&b).edit(&b, &id, T + 50, Some(crop(0.9))).unwrap();
         let p = Shared::new(p);
         // this device has not read its library again
-        if all { assert_eq!(write_out_all(&p, &b, T + 100), 1); } else { assert_eq!(write_out(&p, &b, &id, T + 100), Ok(true)); }
+        if all { assert_eq!(write_out_all(&p, &b, &Bare, T + 100), 1); } else { assert_eq!(write_out(&p, &b, &Bare, &id, T + 100), Ok(true)); }
         let q = fresh(&b);
         assert!(q.get(&id, true).unwrap().edits.is_none());
         assert_eq!(size(&q.original(&b, &id, true).unwrap()), (360, 200));
@@ -81,7 +82,7 @@ fn an_edit_is_drawn_once_whoever_wrote_the_copy_out() {
         let (p, _, id) = orphan(&b);
         let before = b.get(&entry(&id)).unwrap();
         let p = Shared::new(p);
-        assert_eq!(write_out(&p, &b, &id, T + 100), Ok(true));
+        assert_eq!(write_out(&p, &b, &Bare, &id, T + 100), Ok(true));
         let mut theirs: Item = serde_json::from_slice(&before).unwrap();
         match what { "favourite" => theirs.favourite = true, "trash" => theirs.trashed = Some(at), _ => theirs.edits = Some(crop(0.25)) }
         theirs.changed = at;
@@ -96,7 +97,7 @@ fn an_edit_is_drawn_once_whoever_wrote_the_copy_out() {
         assert_eq!((shown(&b, &q, &id), i.favourite, i.trashed.is_some()), (want, what == "favourite", what == "trash"), "{what} {at}");
         // and as a file of its own, with only that stored in the end
         let q = Shared::new(q);
-        write_out_all(&q, &b, T + 300);
+        write_out_all(&q, &b, &Bare, T + 300);
         let r = freed(&b);
         let i = r.get(&id, true).unwrap();
         assert!(i.edits.is_none() && copies::original_of(i).is_none() && copies::beside(i).is_empty(), "{what} {at}");
@@ -112,7 +113,7 @@ fn an_edit_of_a_file_that_is_freed_leaves_the_photo_there_is() {
     let b = Mem::default();
     let (p, _, id) = orphan(&b);
     let before = b.get(&entry(&id)).unwrap();
-    write_out(&Shared::new(p), &b, &id, T + 100).unwrap();
+    write_out(&Shared::new(p), &b, &Bare, &id, T + 100).unwrap();
     freed(&b);
     assert_eq!(b.count("photos/o/"), 1);
     let mut theirs: Item = serde_json::from_slice(&before).unwrap();
@@ -121,7 +122,7 @@ fn an_edit_of_a_file_that_is_freed_leaves_the_photo_there_is() {
     b.put(&entry(&id), &one).unwrap();
     // a pass that comes first frees nothing of it either
     let q = Shared::new(freed(&b));
-    write_out_all(&q, &b, T + 3 * LATER);
+    write_out_all(&q, &b, &Bare, T + 3 * LATER);
     let r = freed(&b);
     assert_eq!((size(&r.original(&b, &id, true).unwrap()), r.get(&id, true).unwrap().edits.is_none()), ((200, 200), true));
 }
@@ -136,7 +137,7 @@ fn a_file_brought_in_again_gets_an_entry_of_its_own_beside_a_copy() {
     let p = Shared::new(p);
     let ready = commonty_photos_store::library::store(&b, m, placed).unwrap();
     let Added::Entry { id: new, .. } = p.finish(&b, vec![ready], T + 9).unwrap()[0] else { panic!() };
-    assert_eq!(write_out(&p, &b, &id, T + 10), Ok(true));
+    assert_eq!(write_out(&p, &b, &Bare, &id, T + 10), Ok(true));
     let q = freed(&b);
     assert_eq!((q.original(&b, &new, true).unwrap(), b.count("photos/o/")), (photo(), 2));
 }
@@ -154,8 +155,8 @@ fn an_original_that_did_not_come_is_not_taken_for_gone() {
     // the app starts again and does not know that something was not read
     let q = Shared::new(open(&there));
     assert!(!q.read().orphans().is_empty());
-    assert_eq!(write_out(&q, &b, &id, T + 10), Ok(false));
-    assert_eq!(write_out_all(&q, &b, T + 10), 0);
+    assert_eq!(write_out(&q, &b, &Bare, &id, T + 10), Ok(false));
+    assert_eq!(write_out_all(&q, &b, &Bare, T + 10), 0);
     assert!(b.count("photos/gone/") == 0 && fresh(&b.back()).get(&id, true).unwrap().edits.is_some());
 }
 impl Mem { fn back(&self) -> Mem { Mem { files: Mutex::new(self.files.lock().unwrap().clone()), ..Mem::default() } } }
@@ -167,10 +168,10 @@ fn a_write_out_cut_off_leaves_nothing_behind_and_shows_the_edit_once() {
         let (p, _, id) = orphan(&b);
         let p = Shared::new(p);
         *b.left.lock().unwrap() = Some(steps);
-        let first = write_out(&p, &b, &id, T + 8);
+        let first = write_out(&p, &b, &Bare, &id, T + 8);
         *b.left.lock().unwrap() = None;
         let q = Shared::new(fresh(&b));
-        write_out_all(&q, &b, T + 9);
+        write_out_all(&q, &b, &Bare, T + 9);
         let r = freed(&b);
         assert_eq!((shown(&b, &r, &id), size(&r.original(&b, &id, true).unwrap())), ((200, 200), (200, 200)), "{steps}");
         assert_eq!((b.count("photos/o/"), b.count("photos/gone/")), (1, 0), "{steps}");
@@ -196,7 +197,7 @@ fn a_write_out_that_is_refused_puts_the_pictures_back() {
     let b = Mem::default();
     let (p, _, id) = orphan(&b);
     let b = Once(b, Mutex::new(true));
-    assert!(write_out(&Shared::new(p), &b, &id, T + 8).is_err());
+    assert!(write_out(&Shared::new(p), &b, &Bare, &id, T + 8).is_err());
     let q = fresh(&b.0);
     assert!(q.get(&id, true).unwrap().edits.is_some());
     assert_eq!(size(&q.image(&b, Size::Screen, &id, true).unwrap()), (400, 200));
@@ -207,13 +208,13 @@ fn two_devices_that_write_it_out_at_once_leave_one_file() {
     let b = Mem::default();
     let (p, _, id) = orphan(&b);
     let before = b.get(&entry(&id)).unwrap();
-    assert_eq!(write_out(&Shared::new(p), &b, &id, T + 100), Ok(true));
+    assert_eq!(write_out(&Shared::new(p), &b, &Bare, &id, T + 100), Ok(true));
     // the other's, as if neither had heard of it
     let mine = std::mem::replace(b.files.lock().unwrap().get_mut(&entry(&id)).unwrap(), before.clone());
-    assert_eq!(write_out(&Shared::new(fresh(&b)), &b, &id, T + 100), Ok(true));
+    assert_eq!(write_out(&Shared::new(fresh(&b)), &b, &Bare, &id, T + 100), Ok(true));
     let theirs = b.get(&entry(&id)).unwrap();
     b.put(&entry(&id), &joined::entry(Some(&before), &mine, &theirs).unwrap()).unwrap();
-    write_out_all(&Shared::new(fresh(&b)), &b, T + 101);
+    write_out_all(&Shared::new(fresh(&b)), &b, &Bare, T + 101);
     let r = freed(&b);
     assert_eq!((size(&r.original(&b, &id, true).unwrap()), b.count("photos/o/"), b.count("photos/gone/")), ((200, 200), 1, 0));
     assert!(b.list("photos/o/").unwrap().iter().all(|(n, _)| read_original(&b, n).is_ok()));

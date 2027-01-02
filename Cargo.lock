@@ -2236,6 +2236,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-ai-device",
+ "commonty-ai-engine",
  "commonty-ai-faces",
  "commonty-ai-reading",
  "commonty-ai-runtime",

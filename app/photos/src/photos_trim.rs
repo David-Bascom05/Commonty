@@ -151,9 +151,9 @@ mod tests {
             v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             match d.photos_agent(parse(&serde_json::to_vec(&v).unwrap())?, "test", g, None, &mut |_| panic!("one is not asked about"))? { Reply::Json(v) => Ok(v), _ => panic!("another answer") }
         };
-        let may = Grant { write: false, edit: true, albums: None };
+        let may = Grant { write: false, edit: true, people: false, albums: None };
         let trim = json!({ "trim": { "from": 0.9, "to": 1.2 } });
-        for g in [Grant::read_only(), Grant { write: true, edit: false, albums: None }, Grant { write: false, edit: true, albums: Some(vec!["ab".repeat(16)]) }] { assert!(send(trim.clone(), &g).is_err(), "{g:?}"); }
+        for g in [Grant::read_only(), Grant { write: true, edit: false, people: false, albums: None }, Grant { write: false, edit: true, people: false, albums: Some(vec!["ab".repeat(16)]) }] { assert!(send(trim.clone(), &g).is_err(), "{g:?}"); }
         for bad in [json!({ "adjust": { "exposure": 1 } }), json!({ "trim": { "from": 0 }, "adjust": {} }), json!({ "preview": true, "trim": { "from": 0 } }), json!({ "trim": { "from": 1.3, "to": 1.2 } })] { assert!(send(bad.clone(), &may).is_err(), "{bad}"); }
         // into an album only with the right to add to it
         let album = "cd".repeat(16);
@@ -162,7 +162,7 @@ mod tests {
         assert!(send(to.clone(), &may).is_err());
         let count = || library_of(&d).unwrap().read().library().items.len();
         assert_eq!(count(), 2, "nothing was made so far");
-        let said = send(to, &Grant { write: true, edit: true, albums: None }).unwrap();
+        let said = send(to, &Grant { write: true, edit: true, people: false, albums: None }).unwrap();
         assert!(said["from"] == 800 && said["to"] == 1200 && said["unfiled"].is_null(), "{said}");
         let new = commonty_photos_core::fingerprint::parse(said["id"].as_str().unwrap()).unwrap();
         assert!(count() == 3 && library_of(&d).unwrap().read().library().albums[&album].items.contains(&new));

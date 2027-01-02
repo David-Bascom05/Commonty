@@ -48,7 +48,6 @@ zeroize = { version = "1", features = ["serde"] }
 
 # the model that finds things in a photo: on computers, where the engine is
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
-commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-look = { path = "../../core/photos/look" }
 
 # People's model in a process of its own: Linux first
@@ -67,5 +66,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # the pinned test models and the process they run in (core/ai/engine/tests/common)
 commonty-ai-device = { path = "../../core/ai/device", features = ["testing"] }
+commonty-ai-engine = { path = "../../core/ai/engine" }
 sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }

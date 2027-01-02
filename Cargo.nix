@@ -9296,11 +9296,6 @@ rec {
             packageId = "commonty-ai-runtime";
           }
           {
-            name = "commonty-ai-runtime";
-            packageId = "commonty-ai-runtime";
-            target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
-          }
-          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -9422,6 +9417,11 @@ rec {
             packageId = "commonty-ai-device";
             target = { target, features }: ("linux" == target."os" or null);
             features = [ "testing" ];
+          }
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "commonty-app-authn";
