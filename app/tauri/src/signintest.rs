@@ -197,7 +197,12 @@ fn while_locked(w: &WebviewWindow, device: &Device) -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(4));
     println!("signin: asks for the person");
     until(w, "Home, unlocked again", "says('Files') && says('Photos') && says('Mail')")?;
-    ask(w, "(import('./app.js').then((m) => m.go('photos')), true)");
+    // filed in behind Home; then the page, as an open one is not told of it
+    wait("the photo sent while locked, in the library", &|| {
+        commonty_app_photos::photos::library_of(device).is_ok_and(|l| l.read().library().items.len() == before + 1)
+    })?;
+    println!("signin: the photo sent while locked is in the library");
+    ask(w, "(import('./app.js').then((m) => { m.go('home'); setTimeout(() => m.go('photos'), 500); }), true)");
     until(w, "the photo sent while locked, on the page", &format!("says('{} photos')", before + 1))?;
     shot("signin-11-sent-while-locked");
     println!("signin: the photo sent while locked is in Photos");
