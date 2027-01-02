@@ -298,6 +298,12 @@ MAY = {
         ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
+    "core/looks/src/index.rs": {
+        # the numbers of what pictures show, made again from the pictures; no picture is touched
+        "made again: rows are written into a new file first, and its old one goes after": "anew",
+        "made again: a file that was read whole and is damaged; one not read stays": "tidy",
+        "made again: the switch off, or a model no longer used": "away",
+    },
     "core/photos/store/src/library.rs": {
         ASKED: "album",
         OWN: "write_packs",
