@@ -19,6 +19,6 @@ pub fn times(bold: bool, italic: bool) -> &'static [u8] {
     }
 }
 
-/// Public Sans, the stand-in for Helvetica and Arial and, until a mono font is in the tree, for Courier. It is the
-/// file the photo renderer carries (same licence, OFL, listed in the notices); one copy in the repository.
-pub const PUBLIC_SANS: &[u8] = include_bytes!("../../photos/render/fonts/PublicSans.ttf");
+/// Public Sans, the stand-in for Helvetica and Arial and, until a mono font is in the tree, for Courier. One copy in
+/// the repository, among the shared fonts (core/fonts).
+pub const PUBLIC_SANS: &[u8] = commonty_fonts::PUBLIC_SANS;

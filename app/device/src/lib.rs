@@ -24,6 +24,7 @@ pub mod devkey;
 #[cfg(target_os = "linux")]
 pub mod desktop_env;
 pub mod emoji;
+pub mod fonts;
 pub mod feed;
 pub mod downloads;
 pub mod files;
