@@ -456,6 +456,7 @@ crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value
 crate::emoji: impl Device :: pub fn emoji_picture(&self, id: &str) -> Result<(String, Vec<u8>), String>
 crate::emoji: impl Device :: pub fn own_emoji(&self) -> Result<List, String>
 crate::emoji: impl Mergeable for Record
+crate::emoji: impl OfSitting for Fetching
 crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>
 crate::feed: #[derive(Default)] pub struct Feed
 crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending

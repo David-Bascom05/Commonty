@@ -85,9 +85,9 @@ impl Client {
         self.put_at(usable_name(path)?, data, Base::On(base))
     }
 
-    // a change made on `base`, for the next join to find: what was made from
-    // the same save since may have taken it off again, so that is no answer
-    pub(crate) fn put_beside(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
+    /// A change made on `base`, for the next join to find: what was made from
+    /// the same save since may have taken it off again, so that is no answer
+    pub fn put_beside(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_at(usable_name(path)?, data, Base::Beside(base))
     }
 
