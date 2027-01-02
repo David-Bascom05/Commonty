@@ -57,13 +57,39 @@ pub struct Look {
     pub hairy: f32,
     /// straight lines behind: a door's frame, tiles, a horizon
     pub lined: bool,
+    /// all of somebody standing, in a shirt and trousers, and not the head and
+    /// shoulders alone; and how far apart their knees are, in centimetres
+    pub body: bool,
+    pub knees: f32,
 }
 
 impl Default for Look {
     fn default() -> Self {
         Look { tone: 5, width: 640, height: 800, scale: 20.0, at: At { x: 0.5, y: 0.45 }, turn: 0.0, lean: 0.0, spots: 0.0, moles: 0.0, lines: 0.0, circles: 0.0, shine: 0.3, pores: 1.0, uneven: 0.0, open: 0.0, yellow: 0.0, veins: 0.0,
-            red: false, glasses: false, beard: false, hair: [46, 32, 24], strays: 0.0, roots: 0.0, parting: 0.0, hairy: 0.0, lined: true }
+            red: false, glasses: false, beard: false, hair: [46, 32, 24], strays: 0.0, roots: 0.0, parting: 0.0, hairy: 0.0, lined: true, body: false, knees: 0.0 }
     }
+}
+
+// a limb: from where to where, how wide at each end, whether it is in cloth; in
+// centimetres from the head's middle, x for the one on the picture's right
+type Limb = ([f32; 2], [f32; 2], f32, f32, bool);
+fn limbs(l: &Look) -> [Limb; 6] {
+    let j = joints(l);
+    let at = |i: usize| j[i];
+    [(at(11), at(13), 5.2, 4.3, true), (at(13), at(15), 4.0, 2.8, false), (at(15), [at(15)[0] + 0.6, at(15)[1] - 9.0], 3.0, 2.6, false),
+        (at(23), at(25), 8.6, 6.0, true), (at(25), at(27), 5.8, 3.8, true), (at(27), [at(27)[0] + 2.0, at(27)[1] - 6.0], 3.6, 3.8, false)]
+}
+// where the joints of the side on the picture's right are, by their number
+fn joints(l: &Look) -> [[f32; 2]; JOINTS] {
+    let mut j = [[0.0; 2]; JOINTS];
+    for (i, x, y) in [(11, 16.5, -20.5), (13, 24.5, -48.0), (15, 28.0, -73.0), (23, 8.5, -74.0), (25, 9.5 + l.knees / 2.0, -115.0), (27, 10.0, -154.0), (29, 9.5, -158.0), (31, 12.0, -160.0)] { j[i] = [x, y]; }
+    j
+}
+// half the trunk's width at a height
+fn trunk(v: f32) -> f32 {
+    let w = [(-15.0f32, 4.0f32), (-18.5, 15.0), (-24.0, 17.0), (-34.0, 15.8), (-54.0, 12.6), (-70.0, 16.6), (-80.0, 17.0), (-82.0, 16.0)];
+    for p in w.windows(2) { if v <= p[0].0 && v > p[1].0 { let t = (p[0].0 - v) / (p[0].0 - p[1].0); let t = t * t * (3.0 - 2.0 * t); return p[0].1 + (p[1].1 - p[0].1) * t; } }
+    0.0
 }
 
 /// One drawn: its pixels in sRGB, and what is truly where.
@@ -251,8 +277,25 @@ pub fn make(l: &Look) -> Made {
         *which = 5;
         // shoulders, neck, the hair behind
         let chest = ((u / 15.0).powi(4) + ((v + 27.0) / 13.5).powi(4)) < 1.0;
-        let neck = u.abs() < 4.3 + rise(-8.0, -14.0, v) * 2.0 && v < -2.0 && v > -16.5;
+        let neck = u.abs() < 4.3 + rise(-8.0, -14.0, v) * 2.0 && v < -2.0 && v > if l.body { -19.0 } else { -16.5 };
         let lit = |n: [f32; 3]| 0.30 + 0.75 * (n[0] * -0.35 + n[1] * -0.45 + n[2] * 0.82).max(0.0);
+        if l.body {
+            let cloth = |c: [f32; 3], n: u32| c.map(|v| v * (1.0 + 0.1 * noise(px * 0.9, py * 0.9, n) + 0.10 * noise(u * 0.5, v * 0.16, n + 30)));
+            let round = |t: f32| lit([t.clamp(-0.95, 0.95), 0.0, (1.0 - t * t).max(0.08).sqrt()]);
+            let (shirt, trousers) = ([0.07, 0.12, 0.22], [0.20, 0.19, 0.17]);
+            let side = if u < 0.0 { -1.0 } else { 1.0 };
+            let a = [u * side, v];
+            for (i, (p, q, r0, r1, covered)) in limbs(l).into_iter().enumerate().rev() {
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let t = (((a[0] - p[0]) * dx + (a[1] - p[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let (ox, oy) = (a[0] - p[0] - t * dx, a[1] - p[1] - t * dy);
+                let r = r0 + (r1 - r0) * t;
+                if ox.hypot(oy) < r { let s = round(ox * side / r); c = if covered { cloth(if i > 2 { trousers } else { shirt }, 4) } else { skin }.map(|v| v * s); *which = if covered { 3 } else { 1 }; }
+            }
+            let w = trunk(v);
+            if a[0] < w { let s = round(u / w); c = cloth(if v < -66.0 { trousers } else { shirt }, 4).map(|v| v * s); *which = 3; }
+        }
+        let chest = chest && !l.body;
         if chest { c = [0.07, 0.12, 0.22].map(|v| v * (1.0 + 0.1 * noise(px * 0.9, py * 0.9, 4))); *which = 3; }
         if neck { let s = lit([(u / 5.5).clamp(-0.9, 0.9), 0.0, (1.0 - (u / 5.5).powi(2)).max(0.1).sqrt()]) * (0.55 + 0.35 * rise(-8.5, -12.0, v)); c = skin.map(|v| v * s); *which = 1;
             if l.hairy > 0.0 { for i in 0..44 { let n = |k: u32| hash(i, 3, k); let d = off(u, v, (-4.0 + 8.0 * n(1), -9.0 - 6.5 * n(2)), 4.0 + 1.6 * n(3), 0.5 + 0.6 * n(4)); c = c.map(|v| v * (1.0 - 0.6 * l.hairy * rise(0.05, 0.015, d))); } }
@@ -371,8 +414,10 @@ fn truth(l: &Look, d: &Drawn, parts: &[u8], w: usize) -> Found {
     };
     let mid = (l.at.x * pw, l.at.y * ph);
     // a body to its hips, as far as it is drawn
+    let (ls, lc) = l.lean.to_radians().sin_cos();
+    let whole: Vec<(usize, f32, f32)> = joints(l).iter().enumerate().filter(|(_, p)| p[1] != 0.0).flat_map(|(i, p)| [(i, p[0], p[1]), (i + 1, -p[0], p[1])]).chain([(0, 0.0, 0.0), (7, 7.5, 1.0), (8, -7.5, 1.0)]).collect();
     let mut joints = vec![At::default(); JOINTS];
     let mut seen = vec![0.0; JOINTS];
-    for (i, x, y) in [(0, 0.0, 0.0), (11, 9.5, -15.0), (12, -9.5, -15.0), (23, 6.0, -52.0), (24, -6.0, -52.0)] { joints[i] = At { x: step((mid.0 + x * l.scale) / pw), y: step((mid.1 - y * l.scale) / ph) }; seen[i] = 0.9; }
+    for (i, x, y) in if l.body { whole } else { vec![(0, 0.0, 0.0), (11, 9.5, -15.0), (12, -9.5, -15.0), (23, 6.0, -52.0), (24, -6.0, -52.0)] } { let (x, y) = (x * lc + y * ls, y * lc - x * ls); joints[i] = At { x: step((mid.0 + x * l.scale) / pw), y: step((mid.1 - y * l.scale) / ph) }; seen[i] = 0.9; }
     Found { v: 1, people: vec![Person { face: Some(Face { at: points, round: area((mid.0, mid.1 - 1.0 * l.scale), 17.0 * l.scale) }), body: Some(Body { at: joints, seen, round: area((pw / 2.0, ph / 2.0), pw.max(ph) / 2.0) }) }] }
 }

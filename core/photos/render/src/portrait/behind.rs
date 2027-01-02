@@ -6,6 +6,8 @@
 
 // half a patch, in cells
 const HALF: i32 = 6;
+// how near the hole a trace of the person may be, in cells
+const TRACE: i32 = 1;
 // how far a patch is looked for, in cells
 const FAR: i32 = 110;
 
@@ -27,6 +29,9 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
         at(x + HALF + 1, y + HALF + 1) + at(x - HALF, y - HALF) - at(x - HALF, y + HALF + 1) - at(x + HALF + 1, y - HALF) == ((2 * HALF + 1) * (2 * HALF + 1)) as u32
     };
     let cell = |x: i32, y: i32| (x >= 0 && y >= 0 && x < wi && y < hi).then(|| (y * wi + x) as usize);
+    // right beside the hole a trace of the person is left: hardly gone by
+    let mut rim = vec![false; hole.len()];
+    for (i, _) in hole.iter().enumerate().filter(|h| *h.1) { let (x, y) = (i as i32 % wi, i as i32 / wi); for b in -TRACE..=TRACE { for a in -TRACE..=TRACE { if let Some(j) = cell(x + a, y + b) { rim[j] |= known[j]; } } } }
     let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     let edge = |i: usize, known: &[bool]| hole[i] && !known[i] && { let (x, y) = (i as i32 % wi, i as i32 / wi); sides.iter().any(|(a, b)| cell(x + a, y + b).is_some_and(|j| known[j])) };
     // which comes first: where much is known round it, and a line runs in
@@ -48,11 +53,11 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     while let Some(&(i, _)) = front.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
         let (x, y) = (i as i32 % wi, i as i32 / wi);
         let mut best = ((0, 0), f32::MAX);
-        let ours: Vec<(i32, i32, [f32; 3], f32)> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter_map(|(a, b)| cell(x + a, y + b).filter(|&j| known[j]).map(|j| (a, b, look[j], 0.3 + 0.7 * sure[j]))).collect();
+        let ours: Vec<(i32, i32, [f32; 3], f32)> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter_map(|(a, b)| cell(x + a, y + b).filter(|&j| known[j]).map(|j| (a, b, look[j], if rim[j] { 0.1 } else { 0.3 + 0.7 * sure[j] }))).collect();
         let n: f32 = ours.iter().map(|o| o.3).sum::<f32>().max(0.1);
         // each that is to be filled, with what is known nearest to it
         let asked: Vec<(i32, i32, [f32; 3])> = (-HALF..=HALF).flat_map(|b| (-HALF..=HALF).map(move |a| (a, b))).filter(|(a, b)| cell(x + a, y + b).is_some_and(|j| hole[j] && !known[j]))
-            .filter_map(|(a, b)| ours.iter().min_by_key(|o| (o.0 - a).pow(2) + (o.1 - b).pow(2)).map(|o| (a, b, o.2))).collect();
+            .filter_map(|(a, b)| ours.iter().min_by_key(|o| (o.0 - a).pow(2) + (o.1 - b).pow(2) + if o.3 < 0.2 { 1000 } else { 0 }).map(|o| (a, b, o.2))).collect();
         let take = |off: (i32, i32), best: &mut ((i32, i32), f32), look: &[[f32; 3]]| {
             if !whole(x + off.0, y + off.1) { return; }
             // of two alike the nearer
@@ -65,7 +70,7 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
             // and none that brings in an edge nothing known asks for
             for (a, b, p) in &asked {
                 let q = look[((y + off.1 + b) * wi + x + off.0 + a) as usize];
-                d += 0.0002 * ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2));
+                d += 0.002 * ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2));
             }
             if d < best.1 { *best = (off, d); }
         };
@@ -100,7 +105,7 @@ pub fn behind(look: &mut [[f32; 3]], (w, h): (usize, usize), hole: &[bool], free
     }
     out
 }
-fn sure_of(ours: &[(i32, i32, [f32; 3], f32)]) -> f32 { ours.iter().map(|o| (o.3 - 0.3) / 0.7).sum::<f32>() / ((2 * HALF + 1) * (2 * HALF + 1)) as f32 }
+fn sure_of(ours: &[(i32, i32, [f32; 3], f32)]) -> f32 { ours.iter().map(|o| ((o.3 - 0.3) / 0.7).max(0.0)).sum::<f32>() / ((2 * HALF + 1) * (2 * HALF + 1)) as f32 }
 
 #[cfg(test)]
 mod tests {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, lookOf, nearest, put, thinned, valueOf, wear } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
+const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, lookOf, nearest, put, shape, shapeOf, thinned, valueOf, wear } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
 const rust = read("core/photos/core/src/portrait.rs");
 const here = [{ person: 1, found: { face: 1 }, marks: [[0.1, 0.1, 0.01, 1]] }, { person: 2, found: { face: 2 }, marks: [] }];
 const USUAL = { skin: { smooth: 30, blemishes: 50, shine: 30 }, eyes: { iris: 15 } };
@@ -48,6 +48,17 @@ test("Auto's strength is the device's sum, and is read back", () => {
   assert.equal(autoOf(changed(null, here, [1], (p) => put(p, "skin", "smooth", 30)), [1], USUAL), 0);
 });
 
+test("a ready shape is known by its sliders, as the device rounds them", () => {
+  const shapes = [{ name: "Slim", of: "body", set: { waist: -55, legs: 25 } }, { name: "Long", of: "body", set: { waist: 0, legs: 70 } }, { name: "Oval", of: "face", set: { width: -20 } }];
+  const set = changed(null, here, [1], (p) => shape(p, shapes[0], 50));
+  // -27.5 is -28, as Rust's round
+  assert.deepEqual(set.people[0].body, { waist: -28, legs: 13 });
+  assert.match(read("core/photos/core/src/portrait_shapes.rs"), /\(v\.as_f64\(\)\.unwrap_or\(0\.0\) \* much \/ 100\.0\)\.round\(\)/);
+  assert.deepEqual([shapeOf(set, [1], shapes, "body"), shapeOf(set, [1], shapes, "face")], [{ name: "Slim", much: 50 }, null]);
+  assert.equal(shapeOf(changed(set, here, [1], (p) => put(p, "body", "waist", 3)), [1], shapes, "body"), null);
+  assert.equal(changed(set, here, [1], (p) => shape(p, shapes[0], 0)), null);
+});
+
 test("a brush line has as many places as it needs", () => {
   const line = thinned(Array.from({ length: 101 }, (_, i) => [i / 1000, 0.5]), 0.04, 1);
   assert.ok(line.length > 8 && line.length < 12, String(line.length));
@@ -64,7 +75,7 @@ test("a face's place is read from its points, and a press is the nearest one's",
 
 test("every slider the device has is named in the tab", () => {
   const table = rust.match(/pub const SLIDERS[^=]*= &\[\n([\s\S]*?)\n\];/)[1], page = read("app/web/screens/photos/portrait.js");
-  const groups = [...page.matchAll(/^ {2}\["[\w ]+", "(\w+)", \{(.*)\}\],$/gm)].flatMap(([, g, names]) => [...names.matchAll(/(\w+): "/g)].map(([, n]) => `${g}.${n}`));
+  const groups = [...page.matchAll(/^ {2}\["[\w, ]+", "(\w+)", \{(.*)\}\],$/gm)].flatMap(([, g, names]) => [...names.matchAll(/(\w+): "/g)].map(([, n]) => `${g}.${n}`));
   const device = [...table.matchAll(/(?:to|both)\("(\w+)", "(\w+)"\)/g)].map(([, g, n]) => `${g}.${n}`);
   assert.ok(device.length > 20);
   assert.deepEqual([...groups].sort(), [...device].sort());

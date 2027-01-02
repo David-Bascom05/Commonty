@@ -50,3 +50,16 @@ fn what_cannot_be_done_is_refused_and_changes_nothing() {
     let nobody = Photo { people: vec![], ..photo() };
     assert!(asked(&mut Recipe::default(), &nobody, json!([{ "person": "all", "auto": 50 }])).unwrap_err().contains("nobody"));
 }
+
+// a ready shape is its sliders, what is named beside it counts over it, and a
+// push is a list as the other brushes are
+#[test]
+fn a_ready_shape_and_a_push_are_asked_for() {
+    let (p, mut r) = (photo(), Recipe::default());
+    let said = asked(&mut r, &p, json!([{ "person": 1, "shape": { "name": "slim", "much": 50 }, "body": { "waist": -5 }, "push": [{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]] }] }])).unwrap();
+    assert_eq!((&said[0]["body"]["waist"], &said[0]["body"]["arms"], said[0]["push"][0]["at"].as_array().map(Vec::len), said[0].get("shape")), (&json!(-5), &json!(-25), Some(2), None));
+    assert!(asked(&mut r, &p, json!([{ "person": 1, "shape": "tall" }])).is_err());
+    let said = asked(&mut r, &p, json!([{ "person": 1, "shape": "none", "push": [] }])).unwrap();
+    assert_eq!(said, json!([]));
+    assert!(r.is_empty());
+}

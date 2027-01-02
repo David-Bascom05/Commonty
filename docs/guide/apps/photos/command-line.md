@@ -19,6 +19,7 @@ commonty photos edit <id> --person 1 --smooth 30 --eyes under=40
 commonty photos edit <id> --person 1 --makeup lips=40/#a8323e/matt,blush=20 --hair strays=60,colour=50/#8a4a2a/tips
 commonty photos edit <id> --person 2 --face-look evening/70
 commonty photos edit <id> --person 1 --face width=-20,jaw=-15 --nose wings=-20 --eyes size=10
+commonty photos edit <id> --person 1 --ready-shape natural/60 --body legs=20
 commonty photos trash <id>
 ```
 
