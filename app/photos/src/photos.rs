@@ -1139,7 +1139,7 @@ impl PhotosExt for Device {
                 let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
                 // `seen`: every edit the editor has shown; `instead`: those of
                 // another device this one was chosen over
-                let with = |r| said.as_ref().map_or_else(|| None, |f| f(r));
+                let with = |r| said.as_ref().and_then(|f| f(r));
                 let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().filter_map(with).collect()) };
                 if let Some(asked) = lib.edit_over(&b, &i, now, with(r.clone()), with(recipe(&action["over"])?), &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
                 // saved: its draft that cannot be taken away now is offered again, no more
