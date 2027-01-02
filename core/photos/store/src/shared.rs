@@ -5,7 +5,7 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{pack_month, Freed, INDEX, LATER};
+use crate::library::{pack_month, Freed, INDEX, LATER, NO_INDEX};
 use crate::{Blobs, Photos};
 use commonty_storage::boxes::quickly;
 use commonty_storage::merged;
@@ -20,6 +20,8 @@ pub struct Shared {
     now: RwLock<Arc<Photos>>,
     changing: Mutex<()>,
     refreshing: Mutex<()>,
+    // INDEX's stamp, and how many refreshes in a row it alone did not come for
+    no_index: Mutex<(String, usize)>,
 }
 
 /// One change under way: the only one, put in place as it is let go.
@@ -31,7 +33,7 @@ pub struct Change<'a> {
 }
 
 impl Shared {
-    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default() } }
+    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default(), no_index: Mutex::default() } }
 
     pub fn read(&self) -> Arc<Photos> { self.now.read().unwrap_or_else(|e| e.into_inner()).clone() }
 
@@ -50,16 +52,28 @@ impl Shared {
     /// read by then, the change waiting for no box; the rest stays as last
     /// seen, for the next refresh. Much to read comes in portions, each put in
     /// place and kept on the disk before the next is asked for; what the quick
-    /// tries do not bring comes last, one after another (`Read::portion`).
+    /// tries do not bring comes last, one after another (`Read::portion`). An
+    /// INDEX that does not come is an error, and asked for again by the next
+    /// refresh; the library is read entry by entry only once INDEX alone, as
+    /// it stands, did not come `INDEX_TRIES` times.
     pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        let read = Read { b, had: Mutex::default(), behind: Mutex::default(), quick: AtomicBool::new(true), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
+        let stamp = b.list(INDEX)?.pop().map_or_else(String::new, |(_, s)| s);
+        let tries = || self.no_index.lock().unwrap_or_else(|e| e.into_inner());
+        if tries().0 != stamp { *tries() = (stamp, 0); }
+        let anyway = tries().1 >= INDEX_TRIES;
+        let read = Read { b, anyway, had: Mutex::default(), behind: Mutex::default(), quick: AtomicBool::new(true), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
         let mut tried = 0;
         loop {
             let held = (tried == TRIES).then(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
             read.closed.store(held.is_some(), Relaxed);
             let before = self.read();
-            let more = held.is_none() && read.portion(&before)?;
+            let more = held.is_none() && match read.portion(&before) {
+                // no box in reach, or the relay's requests used up, says nothing of INDEX
+                Err(e) if e == NO_INDEX => { if read.answers(&before) { tries().1 += 1; } return Err(e); }
+                more => more?,
+            };
+            if !anyway { tries().1 = 0; }
             let mut next = before.as_ref().clone();
             next.turn += 1;
             next.take_in(&read)?;
@@ -70,7 +84,7 @@ impl Shared {
             // on the disk before the next change is, never over it
             next.save()?;
             drop(change);
-            if !more { return Ok(()); }
+            if !more { tries().1 = 0; return Ok(()); }
             tried = 0;
         }
     }
@@ -92,6 +106,9 @@ impl Shared {
     }
 }
 
+// how many refreshes ask for INDEX before one asks for the entries, a request
+// or two each
+const INDEX_TRIES: usize = 6;
 // how often a refresh reads what changes meanwhile left to read
 const TRIES: usize = 2;
 // how many entries a refresh reads before it shows them, how many into a
@@ -103,8 +120,9 @@ const AT_ONCE: usize = 8;
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more; `later`, for no entry or
 // pack beyond the portion read; `quick`, entries and packs by the quick tries
-// alone, those that did not come so being `behind` the others
-pub(crate) struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, behind: Mutex<BTreeSet<String>>, quick: AtomicBool, closed: AtomicBool, later: AtomicBool }
+// alone, those that did not come so being `behind` the others; `anyway`, the
+// entries without INDEX
+pub(crate) struct Read<'a> { b: &'a dyn Blobs, anyway: bool, had: Mutex<BTreeMap<String, Had>>, behind: Mutex<BTreeSet<String>>, quick: AtomicBool, closed: AtomicBool, later: AtomicBool }
 struct Had { stamp: String, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
 
 impl Read<'_> {
@@ -122,6 +140,9 @@ impl Read<'_> {
         got
     }
 
+    // whether the boxes give anything: one entry that `lib` has not
+    fn answers(&self, lib: &Photos) -> bool { lib.an_unread(self).is_some_and(|n| self.get(&n).is_ok()) }
+
     fn behind(&self) -> MutexGuard<'_, BTreeSet<String>> { self.behind.lock().unwrap_or_else(|e| e.into_inner()) }
 
     // the bytes of it that came already
@@ -135,8 +156,7 @@ impl Read<'_> {
     // it the patient way, and more is to come
     fn portion(&self, lib: &Photos) -> Result<bool, String> {
         self.later.store(false, Relaxed);
-        if let Some(h) = self.had.lock().unwrap_or_else(|e| e.into_inner()).get_mut(INDEX) { h.parts.retain(|_, got| got.is_ok()); }
-        let mut want = lib.wanted(self)?;
+        let mut want = lib.wanted(self, self.anyway)?;
         {
             let had = self.had.lock().unwrap_or_else(|e| e.into_inner());
             let behind = self.behind();
