@@ -140,6 +140,8 @@ MAY = {
     "app/passwords/src/passwords.rs": {
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
+    "app/photos/src/photos_agent.rs": {"a look of the person's own, by a program they let edit photos": "photos_agent_served"},
+    "app/photos/src/photos_filters.rs": {ASKED: "general"},
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
