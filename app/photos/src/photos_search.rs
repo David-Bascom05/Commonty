@@ -297,8 +297,8 @@ mod tests {
         assert_eq!(of("2024"), (String::new(), Some("2024".into())));
         assert_eq!(of("dog last summer"), ("dog".into(), Some("last summer".into())));
         assert_eq!(of("snow winter 2023"), ("snow".into(), Some("winter 2023".into())));
-        // a season alone is something a picture shows
-        assert_eq!(of("summer dress"), ("summer dress".into(), None));
+        // a season is a date, as it is where no picture is looked at
+        assert_eq!(of("summer dress"), ("dress".into(), Some("summer".into())));
     }
 
     #[test]

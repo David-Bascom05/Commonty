@@ -578,7 +578,7 @@ impl PhotosAgentExt for Device {
                 if !e.ids.is_empty() && e.tools.contains_key("motion") { return Err("how a film plays is set for one photo at a time".into()); }
                 if !e.ids.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
-                if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
+                if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) && !e.tools.contains_key("portrait") {
                     if e.preview { return Err("a video has no preview here".into()); }
                     let (from, to) = crate::photos_trim::asked(&e.tools)?;
                     edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
@@ -604,7 +604,7 @@ impl PhotosAgentExt for Device {
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
                     let may = || reached(&p.read(), grant, &i).map(|_| ()).ok_or("no such photo".to_string());
-                    let (Some(set), 1) = (e.tools.get("portrait"), e.tools.len()) else { return Err("of a video only portrait can be set".into()) };
+                    let (Some(set), 1) = (e.tools.get("portrait"), e.tools.len()) else { return Err("a video is trimmed or has portrait set, one at a time".into()) };
                     let lib = p.read();
                     let others = Screen::of(&lib, Store(self), grant, i);
                     if e.preview {
