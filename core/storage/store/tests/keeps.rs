@@ -20,6 +20,7 @@ struct Slow {
     stripes: AtomicUsize,
     puts: AtomicUsize,
     hook: Mutex<Option<Hook>>,
+    hook_put: Mutex<Option<Hook>>,
 }
 
 impl Slow {
@@ -37,6 +38,10 @@ impl Slow {
     fn hook(&self, h: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
         *self.hook.lock().unwrap() = Some(Arc::new(h));
     }
+    /// The same, before it takes what is put
+    fn hook_put(&self, h: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
+        *self.hook_put.lock().unwrap() = Some(Arc::new(h));
+    }
 }
 
 impl PieceStore for Slow {
@@ -45,6 +50,10 @@ impl PieceStore for Slow {
             self.puts.fetch_add(1, SeqCst);
         }
         let to = self.ask("")?;
+        let hook = self.hook_put.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h(n)?;
+        }
         // as a box does: never over a higher revision, whoever signed that
         let rev = |b: &[u8]| Keep::decode(b).ok().map(|k| k.rev);
         if n.starts_with("keep/") && to.get(n).ok().and_then(|o| rev(&o)) > rev(b) {
@@ -174,6 +183,33 @@ fn a_sync_leaves_them_and_a_pass_ends_soon() {
     run(&due, 8);
     assert_eq!((due.done(), due.signed()), (300, 300));
     assert_eq!(w.c.read_copy().keeps_due().due(), 0);
+}
+
+/// A box that is slow to take the catalog keeps no other waiting for it
+#[test]
+fn every_box_is_told_while_one_is_slow() {
+    let mut w = world(3, 3);
+    w.c.put("new", b"new").unwrap();
+    w.c.flush().unwrap();
+    let told = Arc::new((Mutex::new(0), std::sync::Condvar::new()));
+    let alone = Arc::new(AtomicUsize::new(0));
+    for b in &w.boxes {
+        let (told, alone) = (told.clone(), alone.clone());
+        // each answers only once all three are being told
+        b.hook_put(move |name| {
+            if name.starts_with("index/") && !name.contains('.') {
+                let (n, all) = &*told;
+                let mut n = n.lock().unwrap();
+                *n += 1;
+                all.notify_all();
+                let (_n, late) = all.wait_timeout_while(n, Duration::from_secs(10), |n| *n < 3).unwrap();
+                alone.fetch_add(late.timed_out() as usize, SeqCst);
+            }
+            Ok(())
+        });
+    }
+    assert_eq!(w.c.sync().unwrap().published, 3);
+    assert_eq!(alone.load(SeqCst), 0, "told one after another");
 }
 
 #[test]

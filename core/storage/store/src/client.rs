@@ -6676,9 +6676,8 @@ impl Client {
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
-        let mut sealed = None;
         let mut have = 0;
-        let mut told = Vec::new();
+        let mut to = Vec::new();
         let mut said = None;
         let mut quiet = Vec::new();
         for (place, s) in &self.stores {
@@ -6727,19 +6726,6 @@ impl Client {
                 self.refused.remove(place);
                 continue;
             }
-            if sealed.is_none() {
-                sealed = Some(seal(&self.ring.current().1.index, name.as_bytes(), &self.cat.encode(true))?);
-            }
-            let Some(b) = &sealed else { continue };
-            // never an older catalog over the newer client's
-            if self.replaced() {
-                return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
-            }
-            if let Err(e) = s.put(&name, b).and_then(|()| s.put(&mark, b"1")) {
-                self.refused.insert(*place, e.to_string());
-                continue;
-            }
-            self.refused.remove(place);
             // the older marks, from the list already read: a box lists only
             // whole folders ("index/"), so a list of "index/<device>." was
             // refused and old marks were never taken away (found by the
@@ -6748,15 +6734,52 @@ impl Client {
             // predates (a sync tells before and after taking others in)
             let old = format!("{MARKS}{:016x}.", self.cat.device);
             let earlier = self.told.get(place).map(|(k, _)| format!("{old}{k}"));
-            let mut gone: Vec<&str> = listed.get(place).into_iter().flatten().map(String::as_str).filter(|n| n.starts_with(&old)).collect();
-            gone.extend(earlier.as_deref());
+            let mut gone: Vec<String> = names.iter().filter(|n| n.starts_with(&old)).cloned().collect();
+            gone.extend(earlier);
             gone.sort();
             gone.dedup();
-            for n in gone.into_iter().filter(|n| *n != mark) {
-                let _ = s.delete(n);
+            gone.retain(|n| *n != mark);
+            to.push((*place, s.clone(), gone));
+        }
+        let mut told = Vec::new();
+        if !to.is_empty() {
+            let sealed = seal(&self.ring.current().1.index, name.as_bytes(), &self.cat.encode(true))?;
+            // never an older catalog over the newer client's
+            if self.replaced() {
+                return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
             }
-            told.push(*place);
-            have += 1;
+            // side by side: the catalog of a large account takes a slow box a
+            // minute, and the others had to wait for it
+            let way = crate::boxes::carried();
+            let (name, mark, sealed, way) = (&name, &mark, &sealed, &way);
+            let done: Vec<(u64, std::io::Result<()>)> = std::thread::scope(|scope| {
+                let asked: Vec<_> = to
+                    .iter()
+                    .map(|(place, s, gone)| {
+                        let tell = move || {
+                            s.put(name, sealed).and_then(|()| s.put(mark, b"1"))?;
+                            for n in gone {
+                                let _ = s.delete(n);
+                            }
+                            Ok(())
+                        };
+                        (*place, scope.spawn(move || crate::boxes::carry_on(way, tell)))
+                    })
+                    .collect();
+                asked.into_iter().map(|(place, t)| (place, t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))).collect()
+            });
+            for (place, r) in done {
+                match r {
+                    Ok(()) => {
+                        self.refused.remove(&place);
+                        told.push(place);
+                        have += 1;
+                    }
+                    Err(e) => {
+                        self.refused.insert(place, e.to_string());
+                    }
+                }
+            }
         }
         self.quiet_for.extend(quiet);
         for place in told {
