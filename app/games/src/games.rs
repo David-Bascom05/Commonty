@@ -72,6 +72,16 @@ pub struct Invited {
     pub place: Place,
 }
 
+/// One server for the one search (find.rs)
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct There {
+    pub id: String,
+    pub name: String,
+    pub game: String,
+    /// none: one's own
+    pub owner: Option<String>,
+}
+
 /// Where the screen's words come from
 pub trait Source: Send + Sync {
     /// the member signed in here: their name and account
@@ -835,6 +845,22 @@ impl Games {
             h.worlds = self.worlds_of(src, id).unwrap_or(Value::Null);
         }
         Some(h)
+    }
+
+    /// The servers this member has or is on, as last heard: for the one search,
+    /// which asks neither the controller nor a box. Those in Trash are not in
+    /// it, nor what was not said yes to, nor those of somebody blocked, whose
+    /// servers are never joined
+    pub(crate) fn there(&'static self, src: &Arc<dyn Source>) -> Result<Vec<There>, String> {
+        self.load(src, &src.me()?.0);
+        let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_string();
+        let mut all: Vec<There> = self.at(&**src, |st| st.games())?.iter().filter(|c| c["trashed"].as_u64().unwrap_or(0) == 0)
+            .map(|c| There { id: text(c, "id"), name: text(c, "name"), game: text(c, "game"), owner: None }).collect();
+        for i in src.invited() {
+            let game = self.at(&**src, |st| st.game_heard(&i.node))?;
+            all.push(There { id: i.node, name: i.name, game, owner: Some(i.owner) });
+        }
+        Ok(all)
     }
 
     /// My servers: the member's own and those they are invited to
@@ -2596,6 +2622,25 @@ mod tests {
         assert!(r.is_err() && sent == 0);
         let (r, sent) = put(json!({ "mods": [], "pieces": true }), "a.zip");
         assert!(r.unwrap_err().contains("its Mods tab says how") && sent == 0);
+    }
+
+    // The threats: a search asks a box or the controller, and finds a server
+    // that is in Trash or that nobody said yes to
+    #[test]
+    fn servers_are_found_as_last_heard_and_nobody_is_asked() {
+        let (g, f, src) = fake(1);
+        let own = |id: &str, name: &str, trashed: u64| json!({ "id": id, "name": name, "game": "minecraft", "trashed": trashed });
+        g.load(&src, "ann");
+        g.list_heard(&*src, Ok(json!({ "games": [own("a1", "lake", 0), own("a2", "lakehouse", 0), own("a3", "old lake", 9)] })));
+        let of = |name: &str| Invited { node: format!("{name}.sam"), name: name.into(), owner: "sam".into(), owner_key: [3; 32], carrier: [2; 32], thing: commonty_accounts_guests::game_thing(&[3; 32], name), place: Place::Player };
+        *f.invites_me.lock().unwrap() = vec![of("lake")];
+        *f.offered.lock().unwrap() = vec![of("lake two")];
+        f.did.lock().unwrap().clear();
+        let found = |w: &str| crate::find::named(g.there(&src).unwrap(), w).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(found("lake"), ["a1", "lake.sam", "a2"]);
+        assert_eq!(found("sam"), ["lake.sam"]);
+        assert_eq!(found("minecraft lakeh"), ["a2"]);
+        assert!(f.did.lock().unwrap().is_empty(), "{:?}", f.did.lock().unwrap());
     }
 
     #[test]

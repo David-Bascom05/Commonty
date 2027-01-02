@@ -3,7 +3,7 @@ use crate::walk::answer;
 use commonty_app_device::find::{Asked, Found, Hit, How, Line};
 use serde_json::{json, Value};
 
-pub(crate) const APPS: &[&str] = &["files", "mail", "photos", "pages", "people"];
+pub(crate) const APPS: &[&str] = &["files", "mail", "photos", "pages", "people", "games"];
 
 pub(crate) fn find(args: &Value) -> Result<Value, String> {
     let a: Asked = serde_json::from_value(args["asked"].clone()).map_err(|e| e.to_string())?;
@@ -56,6 +56,14 @@ pub(crate) fn find(args: &Value) -> Result<Value, String> {
                 all.push(hit(&p, "Add as a friend"));
             }
             all
+        }
+        "games" => {
+            let l = answer("games", &json!({ "action": { "do": "servers" } }))?;
+            let mine = l["mine"].as_array().into_iter().flatten().chain(l["invited"].as_array().into_iter().flatten());
+            mine.filter(|g| s(g, "name").to_lowercase().contains(&a.words.to_lowercase())).map(|g| Hit {
+                id: s(g, "id"), title: s(g, "name"), under: if g["owner"].is_null() { "Your server".into() } else { format!("{}'s server", s(g, "owner")) },
+                at: None, how: How::Named, line: None, picture: None, open: ("gameServer".into(), json!({ "id": g["id"] })),
+            }).collect()
         }
         _ => return Err("nothing is found in this app".into()),
     };

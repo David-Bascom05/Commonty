@@ -7,6 +7,7 @@ crate: pub mod games_mods
 crate: pub mod games_worlds
 crate: pub mod guests
 crate: pub mod prelude
+crate::find: impl Finder for Finds
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub at: u64
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub backups: Value

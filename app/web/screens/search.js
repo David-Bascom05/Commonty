@@ -42,10 +42,6 @@ const appOf = (key) => (key === "people" ? PEOPLE : byKey(key));
 // The apps that have no Finder yet, asked as they were: each gives the same.
 // `entered`: asked at Enter alone, as it asks a box
 const older = {
-  games: { all: true, async find(q) {
-    const f = await (await import("./games/games.js")).find(q);
-    return [...f.servers, ...f.games].map((r) => ({ title: r.title, under: r.sub, how: "named", open: r.to }));
-  } },
   git: { entered: true, async find(q, space) {
     const r = await invoke("git", { space: space.id ?? "", action: { do: "search", q } });
     return (r.hits ?? []).map((h) => ({ title: h.name, under: h.description, at: h.updated, how: "named", open: ["git", { to: `/${encodeURIComponent(h.owner)}/${encodeURIComponent(h.name)}` }] }));
