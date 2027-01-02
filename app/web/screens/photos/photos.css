@@ -103,6 +103,25 @@
 .ph-ed-strip { width: max-content; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: calc(100% - 176px); padding: 6px 8px; border-radius: var(--r-lg); background: var(--paper); box-shadow: var(--shadow-pop); }
 /* its width leaves Monty's corner free, the same on both sides */
 .ph-ed-strip:empty { display: none; }
+/* Adjust: its groups, the group's tools, and what the picked one needs */
+.ph-adjust { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
+.ph-adjust .ph-groups { width: auto; gap: 20px; border: 0; }
+.ph-adjusts, .ph-dots { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
+.ph-curves { display: flex; align-items: center; gap: 12px; padding: 4px 0 8px; } .ph-curves .ph-dots { flex-direction: column; }
+.ph-dot i { display: block; width: 18px; height: 18px; margin: auto; border-radius: 50%; background: var(--c); }
+.ph-edit .ph-dot[aria-pressed="true"] { background: transparent; } .ph-dot[aria-pressed="true"] i { outline: 2px solid var(--ink); outline-offset: 3px; }
+.ph-dot.light { --c: #fff; } .ph-dot.red { --c: #e5484d; } .ph-dot.orange { --c: #f08c3a; } .ph-dot.yellow { --c: #e8c93a; } .ph-dot.green { --c: #43b05c; } .ph-dot.aqua { --c: #3bb8c0; } .ph-dot.blue { --c: #4a7df0; } .ph-dot.purple { --c: #9260e0; } .ph-dot.magenta { --c: #d84fb0; } /* the colours of the photo they change */
+.ph-curve { position: relative; flex: none; width: 192px; height: 192px; margin: 8px; border: 1px solid var(--line); color: var(--ink); cursor: crosshair; touch-action: none; }
+.ph-curve canvas { display: block; width: 190px; height: 190px; }
+.ph-curve[data-of="red"] { color: #e5484d; } .ph-curve[data-of="green"] { color: #43b05c; } .ph-curve[data-of="blue"] { color: #4a7df0; } /* the same */
+.ph-curve button { position: absolute; width: 14px; height: 14px; margin: -7px; padding: 0; border: 2px solid currentColor; border-radius: 50%; background: var(--paper); color: inherit; cursor: grab; }
+.ph-curve button::after { content: ""; position: absolute; inset: -10px; }
+.ph-mixer { display: flex; flex-direction: column; align-items: center; max-width: 100%; } .ph-three { display: flex; flex-wrap: wrap; justify-content: center; }
+.ph-ed-strip .ph-three c-slider { width: 200px; }
+.ph-masks { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; } .ph-edit .ph-masks c-slider { width: 170px; }
+.ph-graph { padding: 4px 8px; } .ph-graph canvas { display: block; width: 256px; height: 88px; border-bottom: 1px solid var(--line); }
+.ph-lost { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 36px; font-size: var(--t-xs); color: var(--amber); } .ph-lost .bright { text-align: right; }
+.ph-edit .ph-compare { position: absolute; top: 8px; right: 12px; background: var(--paper); touch-action: none; -webkit-touch-callout: none; } .ph-compare[hidden] { display: none; }
 .ph-ed-line { width: 1px; height: 28px; margin: 0 6px; background: var(--line); flex: none; }
 .ph-ed-strip c-slider { width: 260px; flex: none; padding: 0 10px; }
 .ph-angle { display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: var(--t-sm); color: var(--ink-3); }
@@ -153,7 +172,13 @@
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
-@media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
+@media (max-width: 1080px) {
+  .ph-ed-strip .ph-ed-line { display: none; }
+  /* the tabs are a row of their own, moved sideways where they don't fit */
+  .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
+  .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; width: 100%; min-width: 0; gap: 0; }
+  .ph-ed-parts button { flex: 1 0 auto; padding-inline: 5px; }
+}
 @media (max-width: 720px) {
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
@@ -168,12 +193,11 @@
   .ph-timeline .ph-main { height: auto; padding-right: 4px; }
   .ph-timeline .ph-head { padding-right: 0; }
   .ph-timeline .ph-sizer { margin-right: 0; }
-  .ph-ed-top { grid-template-columns: auto 1fr; height: auto; padding: 8px; gap: 4px; }
-  .ph-ed-top .ph-ed-parts { order: 9; grid-column: 1 / -1; gap: 0; }
-  .ph-ed-parts button { flex: 1; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
   .ph-dial { width: 140px; }
+  .ph-mixer .ph-act { width: 32px; }
+  .ph-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; } .ph-ed-strip .ph-three c-slider { width: auto; padding: 0 6px; }
   .ph-angle { gap: 8px; padding: 0 4px; }
   .ph-angle > span:first-child { display: none; }
   .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }

@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{PhotosEdit, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -804,6 +804,27 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, where it has the same name
+const EDITS: &[(&str, &str)] = &[
+    ("exposure", "adjust"), ("auto", "adjust"),
+    ("contrast", "adjust"),
+    ("highlights", "adjust"),
+    ("shadows", "adjust"),
+    ("whites", "adjust"),
+    ("blacks", "adjust"),
+    ("temperature", "adjust"),
+    ("tint", "adjust"),
+    ("vibrance", "adjust"),
+    ("saturation", "adjust"),
+    ("clarity", "adjust"),
+    ("dehaze", "adjust"),
+    ("sharpen", "adjust"),
+    ("noise", "adjust"),
+];
+// those that are more than a number, as JSON
+const SHAPES: &[(&str, &str)] = &[("curves", "adjust"), ("mixer", "adjust"), ("masks", "adjust")];
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -928,6 +949,36 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
+        }
+        "edit" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut tools = serde_json::Map::new();
+            for (option, tool) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+            }
+            for (option, tool) in SHAPES {
+                let Some(v) = named.get(*option) else { continue };
+                let v: serde_json::Value = serde_json::from_str(v).map_err(|_| format!("--{option} takes JSON"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v;
+            }
+            if let Some(like) = named.get("like") { tools.insert("like".into(), like.clone().into()); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), also: plain[1..].to_vec(), tools });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            let size = v["size"].as_u64().unwrap_or(0);
+            if dest == "-" {
+                let mut out = Bytes::new();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
         }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
