@@ -5840,7 +5840,7 @@ const MANY_OPEN: &str = r#"(async () => {
     window.__open20 = out;
 })().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
-const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
+const HELD: &str = "=(window.__note = window.__h ? window.__h.join('; ') : `still at it: ${window.__at ?? ''}`) === ''";
 #[cfg(target_os = "linux")]
 const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
 // `filled`: the share of the screen's places with something in them while it is

@@ -197,6 +197,11 @@
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }
   .ph-dial { width: 140px; }
   .ph-angle { gap: 8px; padding: 0 4px; }
+  /* Crop's first row is one on a phone: the dial has what its buttons leave */
+  .ph-ed-strip:has(> .ph-angle) { column-gap: 0; }
+  .ph-ed-strip:has(> .ph-angle) > .ph-act { width: 40px; }
+  .ph-ed-strip > .ph-angle { flex: 1 1 126px; max-width: 222px; }
+  .ph-angle .ph-dial { flex: 1; width: auto; min-width: 0; }
   .ph-angle > span:first-child { display: none; }
   .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
 }
