@@ -77,7 +77,8 @@ fn what_is_behind_does_not_flicker() {
             let (sx, sy) = (12.0 + hand * 9.0 * (t * 3.0).sin(), 12.0 + hand * 7.0 * (t * 4.0).cos());
             let cut = |i: &RgbImage| RgbImage::from_fn(w, h, |x, y| { let (fx, fy) = (x as f32 + sx, y as f32 + sy); let (a, b) = (fx.fract(), fy.fract()); let p = |i2: u32, j: u32| i.get_pixel(fx as u32 + i2, fy as u32 + j).0; image::Rgb([0, 1, 2].map(|c| (f32::from(p(0, 0)[c]) * (1.0 - a) * (1.0 - b) + f32::from(p(1, 0)[c]) * a * (1.0 - b) + f32::from(p(0, 1)[c]) * (1.0 - a) * b + f32::from(p(1, 1)[c]) * a * b).round() as u8)) });
             let to = |a: &mut At| { a.x = (a.x * (w + more) as f32 - sx) / w as f32; a.y = (a.y * (h + more) as f32 - sy) / h as f32; };
-            for p in &mut found.people { if let Some(f) = &mut p.face { f.at.iter_mut().for_each(to); to(&mut f.round.mid); f.round.half *= (w + more) as f32 / w as f32; } if let Some(b) = &mut p.body { b.at.iter_mut().for_each(to); to(&mut b.round.mid); b.round.half *= (w + more) as f32 / w as f32; } }
+            for p in &mut found.people { if let Some(f) = &mut p.face { f.at.iter_mut().for_each(to); to(&mut f.round.mid); f.round.half *= (w + more) as f32 / w as f32; }
+                if let Some(b) = &mut p.body { b.at.iter_mut().for_each(to); to(&mut b.round.mid); b.round.half *= (w + more) as f32 / w as f32; } }
             (cut(&img), cut(&wall), found, cut(&plain), cut(&bare))
         }).collect();
         let set = json!([{ "person": 1, "face": { "width": -60, "head": -40 } }]);
@@ -95,7 +96,8 @@ fn what_is_behind_does_not_flicker() {
                 free.iter().zip(wall.pixels().zip(now.pixels())).map(|(f, (b, c))| f.then(|| apart(c, b))).collect()
             }).collect();
             let (mut wrong, mut n, mut jumps, mut m) = (0, 0, 0, 0);
-            for (i, o) in off.iter().enumerate().skip(3) { for (a, was) in o.iter().zip(&off[i - 1]) { if let Some(a) = a { n += 1; if *a > 24 { wrong += 1; } if let Some(was) = was { m += 1; if (a - was).abs() > 24 { jumps += 1; } } } } }
+            for (i, o) in off.iter().enumerate().skip(3) { for (a, was) in o.iter().zip(&off[i - 1]) { if let Some(a) = a { n += 1; if *a > 24 { wrong += 1; }
+                if let Some(was) = was { m += 1; if (a - was).abs() > 24 { jumps += 1; } } } } }
             (wrong as f32 * 100.0 / n as f32, jumps as f32 * 100.0 / m as f32)
         };
         let (alone, kept) = (run(false), run(true));
