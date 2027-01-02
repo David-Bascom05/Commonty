@@ -52,23 +52,27 @@ impl Service {
 pub use commonty_accounts_limited::level::Level;
 
 /// What a program may do in Photos, as the person chose it when allowing
-/// it (photos.md, Programs and services): add as well as read, and the
+/// it (photos.md, Programs and services): add and edit as well as read, and the
 /// whole library or only some albums. Other services are not scoped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
-    /// import, add to and take out of albums, move to Trash
+    /// import, add to and take out of albums, favourite, hide, move to Trash
     pub write: bool,
+    /// change how photos look (photos.edit). Not one a program is given with
+    /// `write`: a choice kept before it was there is without it
+    #[serde(default)]
+    pub edit: bool,
     /// only these albums' photos (their ids); None is the whole library
     pub albums: Option<Vec<String>>,
 }
 
 impl Grant {
     pub fn all() -> Grant {
-        Grant { write: true, albums: None }
+        Grant { write: true, edit: true, albums: None }
     }
     pub fn read_only() -> Grant {
-        Grant { write: false, albums: None }
+        Grant { write: false, edit: false, albums: None }
     }
     pub fn check(&self) -> Result<(), String> {
         if let Some(a) = &self.albums {
@@ -80,7 +84,7 @@ impl Grant {
     }
     /// What the question and the programs list say of it
     pub fn words(&self) -> String {
-        let what = if self.write { "read and add" } else { "read only" };
+        let what = match (self.write, self.edit) { (true, true) => "read, add and edit", (true, false) => "read and add", (false, true) => "read and edit", _ => "read only" };
         match &self.albums {
             None => format!("{what}, the whole library"),
             Some(a) if a.len() == 1 => format!("{what}, 1 album"),
@@ -126,6 +130,51 @@ pub const MOST_WAIT: u32 = 600;
 pub enum Details {
     Card,
     Address,
+}
+
+/// `photos.edit`: the photo, and each tool under its own name with what is
+/// asked of it. Which tools there are, and what each takes, is the editor's
+/// (photos-render, ask.rs): a name it does not know is refused there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotosEdit {
+    pub id: String,
+    /// the number of the edit it is made on, as photos.list gives it, 0 for a
+    /// photo as it was taken: refused where that is not what is saved now
+    #[serde(default)]
+    pub was: Option<i64>,
+    /// the picture is given back, and nothing saved
+    #[serde(default)]
+    pub preview: bool,
+    /// where a copy is saved: "library", which it is when not said, or
+    /// "album:<id>", which is in the library too
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// a copy changed again is saved as one more
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub another: bool,
+    /// other photos the same is done to, each saved as a new copy
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    #[serde(flatten)]
+    pub tools: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What `photos.looks` may change: the person's own looks alone. `look` is an
+/// id or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum LookChange {
+    /// the light and colours of this photo's edit, under a name
+    Make { name: String, photo: String },
+    /// one of Lightroom's presets, the file's text
+    Import { #[serde(default)] name: Option<String>, preset: String },
+    Rename { look: String, name: String },
+    Delete { look: String },
+}
+
+impl PhotosEdit {
+    /// The album it is saved into, none for the library alone
+    pub fn album(&self) -> Option<&str> { self.to.as_deref().and_then(|t| t.strip_prefix("album:")) }
 }
 
 /// Every request there is. Nothing else parses
@@ -421,6 +470,24 @@ pub enum Request {
     /// to Trash (asked every time)
     #[serde(rename = "photos.trash")]
     PhotosTrash { ids: Vec<String> },
+    /// one photo's edit changed by the tools named in it
+    #[serde(rename = "photos.edit")]
+    PhotosEdit(PhotosEdit),
+    /// the looks there are, the person's own among them, and a change to those
+    #[serde(rename = "photos.looks")]
+    PhotosLooks {
+        #[serde(default)]
+        change: Option<LookChange>,
+    },
+    /// out of Trash again: only what this program itself moved there since
+    /// the app was unlocked
+    #[serde(rename = "photos.restore")]
+    PhotosRestore { ids: Vec<String> },
+    #[serde(rename = "photos.favourite")]
+    PhotosFavourite { ids: Vec<String>, on: bool },
+    /// to Hidden, where no program reaches them (asked every time)
+    #[serde(rename = "photos.hide")]
+    PhotosHide { ids: Vec<String> },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -667,10 +734,13 @@ pub enum Risk {
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
     TrashPhotos { count: u64 },
+    HidePhotos { count: u64 },
     /// every photo the grant reaches
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
+    /// this many photos edited in one sitting, past the first thousand
+    EditPhotos { count: u64 },
     /// a browser asks about more different sites in a minute than a person opens
     ManySites { most: u64 },
     /// a browser fills more different logins in an hour than a person does
@@ -782,8 +852,10 @@ impl Risk {
             Risk::SendMail { to, subject, reaching: Some(who) } => {
                 format!("send mail to {to} (reaching {who}): \u{201c}{subject}\u{201d}")
             }
+            Risk::HidePhotos { count } => format!("hide {count} photo{}", if *count == 1 { "" } else { "s" }),
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
+            Risk::EditPhotos { count } => format!("edit {count} more photos"),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
@@ -987,7 +1059,8 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { .. }
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1005,14 +1078,14 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | PhotosLooks { change: None } | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosHide { .. }
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1074,6 +1147,11 @@ impl Request {
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
+            PhotosEdit(_) => "photos.edit",
+            PhotosLooks { .. } => "photos.looks",
+            PhotosRestore { .. } => "photos.restore",
+            PhotosFavourite { .. } => "photos.favourite",
+            PhotosHide { .. } => "photos.hide",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1138,6 +1216,7 @@ impl Request {
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
+            Request::PhotosHide { ids } => Some(Risk::HidePhotos { count: ids.len() as u64 }),
             Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
             Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
             // an alias's member, as the program said it: the app sends only
@@ -1439,7 +1518,34 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
-            PhotosTrash { ids } => photo_ids(ids),
+            PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosHide { ids } => photo_ids(ids),
+            PhotosEdit(e) => {
+                photo_ids(std::slice::from_ref(&e.id))?;
+                if e.tools.is_empty() { return Err("say what to edit".into()); }
+                if !e.also.is_empty() {
+                    photo_ids(&e.also)?;
+                    if e.was.is_some() || e.preview { return Err("an edit it is made on, or a preview, is of one photo".into()); }
+                }
+                match (e.to.as_deref(), e.album()) {
+                    (None | Some("library"), _) => {}
+                    (_, Some(a)) => photo_choice(Some(a), None, None, None)?,
+                    _ => return Err("saved to library, or album:<id>".into()),
+                }
+                Ok(())
+            }
+            PhotosLooks { change } => {
+                let word = |s: &str| if s.trim().is_empty() || s.len() > 400 || s.chars().any(char::is_control) { Err("a look has a name".to_string()) } else { Ok(()) };
+                match change {
+                    None => Ok(()),
+                    Some(LookChange::Make { name, photo }) => { word(name)?; photo_ids(std::slice::from_ref(photo)) }
+                    Some(LookChange::Import { name, preset }) => {
+                        name.as_deref().map_or(Ok(()), word)?;
+                        if preset.is_empty() || preset.len() > MOST_BODY { Err("a preset's text, at most 200 KB".into()) } else { Ok(()) }
+                    }
+                    Some(LookChange::Rename { look, name }) => { word(look)?; word(name) }
+                    Some(LookChange::Delete { look }) => word(look),
+                }
+            }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
@@ -1774,10 +1880,52 @@ mod tests {
         assert!(p(json!({ "do": "photos.trash", "ids": vec![id.clone(); 1001] })).is_err());
         let trash = p(json!({ "do": "photos.trash", "ids": [id] })).unwrap();
         assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
+        assert_eq!(p(json!({ "do": "photos.hide", "ids": [id] })).unwrap().risk().unwrap().words(), "hide 1 photo");
+        for what in [json!({ "do": "photos.restore", "ids": [id] }), json!({ "do": "photos.favourite", "ids": [id], "on": false })] {
+            let r = p(what).unwrap();
+            assert!(r.writes() && r.risk().is_none(), "{}", r.name());
+        }
+        for what in ["photos.restore", "photos.hide", "photos.favourite"] { assert!(p(json!({ "do": what, "on": true, "ids": vec![id.clone(); 1001] })).is_err(), "{what}"); }
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
-        assert!(Grant { write: false, albums: Some(vec![]) }.check().is_err());
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
+    }
+
+    // a tool by its name beside the photo's id; a permission of its own
+    #[test]
+    fn looks_are_listed_and_the_persons_own_changed() {
+        let id = "ab".repeat(32);
+        assert!(!p(json!({ "do": "photos.looks" })).unwrap().writes());
+        for good in [json!({ "make": { "name": "Sun", "photo": id } }), json!({ "import": { "preset": "<x/>" } }), json!({ "rename": { "look": "Sun", "name": "Sea" } }), json!({ "delete": { "look": "Sun" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": good })).unwrap().writes(), "{good}");
+        }
+        for bad in [json!({ "make": { "name": "Sun", "photo": "x" } }), json!({ "make": { "name": " ", "photo": id } }), json!({ "delete": {} }), json!({ "other": {} }), json!("make"), json!({ "delete": { "look": "a\nb" } }), json!({ "import": { "preset": "" } })] {
+            assert!(p(json!({ "do": "photos.looks", "change": bad })).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn a_photos_edit_names_its_tools() {
+        let id = "ab".repeat(32);
+        let sent = json!({ "do": "photos.edit", "id": id, "was": 7, "preview": false, "adjust": { "exposure": 0.5 } });
+        let r = p(sent.clone()).unwrap();
+        let Request::PhotosEdit(e) = &r else { panic!("{r:?}") };
+        assert!(e.was == Some(7) && e.tools.len() == 1 && e.tools["adjust"]["exposure"] == 0.5);
+        assert_eq!(serde_json::to_value(&r).unwrap(), sent);
+        assert!(r.writes() && r.name() == "photos.edit" && r.service() == Service::Photos);
+        assert!(p(json!({ "do": "photos.edit", "id": id })).is_err(), "nothing to do");
+        let to = |to: &str| p(json!({ "do": "photos.edit", "id": id, "to": to, "another": true, "adjust": {} }));
+        assert!(matches!(to(&format!("album:{}", "ab".repeat(16))), Ok(Request::PhotosEdit(e)) if e.another && e.album() == Some(&*"ab".repeat(16)) && e.tools.len() == 1));
+        let many = |also: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "id": id, "also": also, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
+        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.also.len() == 1 && e.tools.len() == 1));
+        assert!(many(json!(["../x"]), json!({})).is_err() && many(json!([id]), json!({ "preview": true })).is_err() && many(json!([id]), json!({ "was": 0 })).is_err() && many(json!(vec![id.clone(); 1001]), json!({})).is_err());
+        assert!(to("library").is_ok() && to("album:../x").is_err() && to("everyone").is_err());
+        assert!(p(json!({ "do": "photos.edit", "id": "../x", "adjust": {} })).is_err());
+        assert!(p(json!({ "do": "photos.edit", "id": id, "was": "x", "adjust": {} })).is_err());
+        assert!(Grant::all().edit && !Grant::read_only().edit);
+        let before: Grant = serde_json::from_value(json!({ "write": true, "albums": null })).unwrap();
+        assert!(!before.edit && before.words() == "read and add, the whole library", "one kept from before may not edit");
+        assert_eq!(Grant { write: false, edit: true, albums: None }.words(), "read and edit, the whole library");
     }
 
     #[test]

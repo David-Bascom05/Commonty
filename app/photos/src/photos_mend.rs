@@ -169,7 +169,7 @@ impl PhotosMendExt for Device {
 
 // a frame the shape of the whole picture: never one tile of a HEIC's grid
 // when the entry says how large it is
-fn shaped_like(jpeg: &[u8], want: (u32, u32)) -> bool {
+pub(crate) fn shaped_like(jpeg: &[u8], want: (u32, u32)) -> bool {
     if want.0 == 0 || want.1 == 0 { return true; }
     let Some((w, h)) = jpeg_size(jpeg) else { return false };
     let (w, h) = (f64::from(w), f64::from(h));
