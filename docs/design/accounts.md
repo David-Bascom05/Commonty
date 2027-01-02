@@ -363,10 +363,22 @@ The 0.12 app, for one release:
   the recovery key. A new device key under a new PIN and new storage are
   made beside the old ones and take their place only once that sign-in
   succeeds; what was saved while locked comes along (it is sealed to the
-  account, not the device), and the old key is cut off at the boxes and its
-  removal asked as any device's. Nothing resets or wipes a device without a
+  account, not the device), and the old entry stays in Devices, where the
+  person removes it as any device's. The app may stop at any point: the next
+  start goes on, and what was replaced stays in `again/old` until every save
+  in it is in the new storage (`app/device/src/again.rs`); setting up once
+  more carries it along. Files saved while unlocked and not yet uploaded open
+  with the old key alone and are lost: the screen says how many before the
+  person signs in, from a number storage keeps beside its catalog
+  (`core/storage/store/src/unsent.rs`). Nothing resets or wipes a device without a
   sign-in. Tested end to end with real boxes, the Worker's code and a
   software TPM (`app/tauri/src/e2e_recovery.rs`).
+- A new PIN (Settings, This device): every key kept under the PIN goes under
+  the new one, the device's own last, and the spare ones a setting up again
+  left go. Stopped before that, the PIN it had still opens the device; the
+  next unlock takes away what is under any other (`app/device/src/devkey.rs`).
+  Passwords' keys stay while an unfinished entry or a password made lately is
+  sealed with them
 - Passkeys all lost: a device already signed in can register new ones.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
@@ -426,6 +438,19 @@ The 0.12 app, for one release:
   discovery, publishing one's own packages and rejoin requests use use.
   Clients also check pending-removal restrictions when replaying access
   history; private email holds are enforced by the users Worker.
+  The controller (computers, game servers, jobs, boxes) asks the same: from
+  the ask on, whoever asked, the device lists what the account has, stops
+  computers and game servers, pauses a box and stops or cancels jobs. It
+  starts, makes, changes, deletes, restores and grants nothing, and is told
+  why; an operation has its place by name (`authority::stays_open`), and one
+  without a place is not open. Once removed it asks nothing. What runs goes
+  on, the account's other devices ask as before, and a removal called off or
+  contested gives the device all of it back.
+  Before the controller's release of 26 December 2026, it did not look
+  whether a removal was waiting: a device asked to be removed could go on
+  making, changing and deleting computers and games, sending jobs and adding
+  boxes until its removal was finished. A device already removed could still
+  read, and cancel, the jobs it had sent itself. Both are mended since then.
 
   ```
   state of the way             use  sign-in  contest  dispute  remove  grant  redirect  witness
@@ -615,6 +640,24 @@ which lend part of a person's rung and never more (limited-keys.md).
 - Git adds rules of its own on top of the ladder later (per-folder write
   rules, branch protection); they only ever narrow what a rung allows.
 
+Kinds of things: Files, Git, Photos and Movies have names in a record; any
+other kind has a number (`kind-4` to `kind-15`), and every version folds it the
+same way: its grants, key sets and epochs count, so all keys come out alike on
+every device, box and Worker. A version with no place for a kind does not show
+its things, and that is all: a new kind needs no step of its own before it is
+used. Versions from before this rule refuse a record that holds such a kind, so
+nobody makes the first one while any of them is in use: an app says how many
+kinds it knows when it reads a record, the users service keeps that for each
+device (written when it changes and once a week, gone with the device) and
+answers with the least among the apps of the record's people. A device it has
+not heard from counts as an old app for the first 37 days it asks (30, and the
+week a kept answer may be old), as it may only have been off; after that only
+those heard from count. A box says it in what it tells of itself. A screen offers a new kind once all of them know it
+(`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
+one that takes somebody out: a device leaves that record alone and goes on with
+the others, and a box gives nobody anything by it, rather than by the record as
+it was before.
+
 ### Keys follow grants
 
 - An organisation's read keys come one set per service, and one per thing
@@ -755,6 +798,15 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
+- An organisation is joined by the person's own yes: until then their devices
+  take no part in its private network, and its game servers are asked about as
+  anybody's (games.md). Everything else of it is theirs as before. Home says
+  that it waits, and Settings, Organisations asks once: Accept, or Leave. Its
+  founder is not asked, nor is someone with grants to parts of it only, who is
+  on no network of it. The yes is in the person's sealed Friends file
+  (`agreed`, people.md), for all their devices, and ends when they leave or a
+  device of theirs sees them out of it: added again, they are asked again.
+  Test: `an_organisation_is_joined_by_the_persons_own_yes`.
 - Settings has one Organisations tab: every organisation the person
   belongs to (its name, its icon, their role), in two groups, Family and
   Organisations (work), each with its own heading and its own New; a group

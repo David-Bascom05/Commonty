@@ -2,7 +2,7 @@ use crate::wire::Key;
 use crate::wire::{hex, now};
 use commonty_storage::keys::KeySigner;
 use commonty_storage::locate::{Named, Seen};
-use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
+use commonty_storage::repair::{Arbiter, Claim, Lease, Receipt, Report};
 use serde_json::{json, Value};
 use commonty_transport::RelaySpec;
 use std::sync::Arc;
@@ -263,7 +263,7 @@ impl Worker {
 // the box by the key that signed, and keeps its own clock. When the Worker
 // cannot be reached nothing is granted: a rebuild waits rather than risk two.
 impl Arbiter for Worker {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, _now: u64) -> Claim {
         // `by` is which of the box's disks claims: the one keeping the record
         let ask = |name: String| {
             self.call(
@@ -281,14 +281,18 @@ impl Arbiter for Worker {
             stripes = true;
             answer = ask(stripe_lease_name(lease));
         }
-        let granted = answer.is_ok_and(|v| v["granted"] == json!(true));
+        // counted by the stripe's name, it says nothing of rebuilds by the id
+        let said = match answer {
+            Ok(v) if v["granted"] == json!(true) => Claim::Granted(v["gen"].as_u64().filter(|_| !stripes)),
+            _ => Claim::Refused,
+        };
         let mut held = self.by_stripe.lock().unwrap_or_else(|e| e.into_inner());
-        if granted && stripes {
+        if said.granted() && stripes {
             held.insert(*lease);
         } else {
             held.remove(lease);
         }
-        granted
+        said
     }
 
     fn commit(&self, lease: &Lease, _by: u64, _now: u64) -> Option<Receipt> {
@@ -834,10 +838,10 @@ mod lease_tests {
         let name = by_stripe.clone();
         let (w, asked) = worker(move |op, asked| match (op, asked == name) {
             (_, false) => (400, json!("not a lease")),
-            ("claim", _) => (200, json!({ "granted": true })),
+            ("claim", _) => (200, json!({ "granted": true, "gen": 0 })),
             _ => (200, json!({ "committed": true, "receipt": signed(&lease(), true) })),
         });
-        assert!(w.claim(&l, 1, 7, 0, 0));
+        assert_eq!(w.claim(&l, 1, 7, 0, 0), Claim::Granted(None));
         let r = w.commit(&l, 1, 0).expect("the released Worker's receipt");
         assert!(r.matches(&l) && r.stripe.is_some() && w.trusts(&r));
         // on disk and back, as the box keeps it; another piece's it is not
@@ -853,15 +857,15 @@ mod lease_tests {
     fn a_worker_of_this_release_never_hears_the_stripe() {
         let l = lease();
         let (w, asked) = worker(|op, _| match op {
-            "claim" => (200, json!({ "granted": true })),
+            "claim" => (200, json!({ "granted": true, "gen": 3 })),
             _ => (200, json!({ "committed": true, "receipt": signed(&lease(), false) })),
         });
-        assert!(w.claim(&l, 1, 7, 0, 0));
+        assert_eq!(w.claim(&l, 1, 7, 0, 0), Claim::Granted(Some(3)));
         assert!(w.commit(&l, 1, 0).is_some_and(|r| r.stripe.is_none()));
         assert!(asked.lock().unwrap().iter().all(|a| a.ends_with(&lease_name(&l))));
         for (status, body) in [(200, json!({ "granted": false })), (429, json!("busy")), (500, json!("not a lease")), (403, json!("no")), (400, json!("bad message"))] {
             let (w, asked) = worker(move |_, _| (status, body.clone()));
-            assert!(!w.claim(&l, 1, 7, 0, 0));
+            assert_eq!(w.claim(&l, 1, 7, 0, 0), Claim::Refused);
             assert_eq!(*asked.lock().unwrap(), vec![format!("claim {}", lease_name(&l))], "HTTP {status}");
         }
     }

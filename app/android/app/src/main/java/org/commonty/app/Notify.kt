@@ -41,6 +41,11 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 object Notify {
+    // a mail's notice: its message's id, and what was pressed
+    const val ID = "org.commonty.app.mail"
+    const val ACT = "org.commonty.app.act"
+    private const val MAIL_NOTE = 5
+    private val MAIL = Regex("[0-9a-f]{32}")
     private const val ALIAS = "commonty-notify"
     private const val FILE = "notify.bin"
     private const val ID_LEN = 8
@@ -188,7 +193,7 @@ object Notify {
         val note = try { JSONObject(String(plain)) } catch (e: Exception) { return false }
         if (note.optString("service") != "mail") return false
         val (title, text) = words(note, null, "") ?: return false
-        show(context, "mail", "New mail", title, text, "New mail")
+        show(context, "mail", "New mail", title, text, "New mail", note.optString("id").takeIf { MAIL.matches(it) }?.let { Mail(it, note.optBoolean("reply"), false) })
         android.util.Log.i("Commonty", "notify: a mail preview said")
         return true
     }
@@ -221,14 +226,43 @@ object Notify {
         return false
     }
 
+    // A mail its notice can act on: whether it can be answered, and whether
+    // the app is unlocked and archives it with no window
+    private class Mail(val id: String, val reply: Boolean, val here: Boolean)
+
+    // One mail that came while the app is unlocked off the screen
+    fun unlocked(context: Context, id: String, who: String, subject: String, reply: Boolean) =
+        show(context, "mail", "New mail", "New mail from $who", subject, "New mail", Mail(id, reply, true))
+
+    // its notice goes
+    fun done(context: Context, id: String) = NotificationManagerCompat.from(context).cancel(id, MAIL_NOTE)
+
+    fun unlockFirst(context: Context, id: String) =
+        show(context, "mail", "New mail", "Unlock Commonty to archive this email", "", "New mail", Mail(id, false, false))
+
+    // What a notice's button does. Unlocked off the screen Archive needs no
+    // window; everything else opens the app, which asks who it is first
+    private fun act(context: Context, id: String, act: String, here: Boolean): PendingIntent {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        // (extras do not tell two intents apart: the data does)
+        val at = android.net.Uri.parse("commonty://mail/$act/$id")
+        if (here) return PendingIntent.getBroadcast(context, 0, Intent(context, Phone.NoteArchive::class.java).setData(at).putExtra(ID, id).putExtra(ACT, act), flags)
+        val open = Intent(context, MainActivity::class.java).setData(at).putExtra(ID, id).putExtra(ACT, act)
+        return PendingIntent.getActivity(context, 0, open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+    }
+
+    // the phone asks to be unlocked before either
+    private fun button(context: Context, words: String, id: String, act: String, here: Boolean): NotificationCompat.Action =
+        NotificationCompat.Action.Builder(0, words, act(context, id, act, here)).setAuthenticationRequired(true).build()
+
     // The words, private on the lock screen where the person asked the
     // phone to hide what notifications say; their public version is the topic
-    private fun show(context: Context, channel: String, channelName: String, title: String, text: String, public: String) {
+    private fun show(context: Context, channel: String, channelName: String, title: String, text: String, public: String, mail: Mail? = null) {
         if (Build.VERSION.SDK_INT >= 26) {
             val c = NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT)
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(c)
         }
-        val open = PendingIntent.getActivity(
+        val open = if (mail != null) act(context, mail.id, "open", false) else PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -247,7 +281,15 @@ object Notify {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNote)
         if (text.isNotEmpty()) b.setContentText(text)
+        if (mail != null) {
+            b.addAction(button(context, "Archive", mail.id, "archive", mail.here))
+            if (mail.reply) b.addAction(button(context, "Reply", mail.id, "reply", false))
+        }
         try {
+            if (mail != null) {
+                NotificationManagerCompat.from(context).notify(mail.id, MAIL_NOTE, b.build())
+                return
+            }
             // one notification a preview: a later one does not take an earlier's place
             val id = 1000 + (MessageDigest.getInstance("SHA-256").digest((title + text).toByteArray())[0].toInt() and 0xff)
             NotificationManagerCompat.from(context).notify(id, b.build())

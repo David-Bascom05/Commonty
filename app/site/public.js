@@ -9,7 +9,7 @@ import "../kit/button.js";
 import "../kit/diff.js";
 import { popup } from "../kit/popup.js";
 import "../kit/search.js";
-import { ago, avatar, btn, copyButton, httpsOf, lang, linkBtn, loading, nothing, plural, problem, repoPage, short, to, wrong } from "../screens/git/git.js";
+import { ago, avatar, btn, copyButton, httpsOf, lang, linkBtn, loading, nothing, plural, problem, repoPage, short, starCount, to, wrong } from "../screens/git/git.js";
 
 const APP = "https://commonty.org/download/";
 const getApp = (cls = "") => el("a", { className: `gbtn ${cls}`, href: APP, text: "Get the app" });
@@ -65,10 +65,16 @@ const THEN = {
   issue: "Choose Issues, then New issue.",
   pull: "Choose Fork and push your branch to your fork. Then choose New pull request in the fork.",
   fork: "Choose Fork.",
+  star: "Choose Star. Stars are public.",
   watch: "Choose what you want to hear about, beside Fork.",
 };
 
 // ---- the front page
+
+const few = (r) => el("article", {},
+  link(to.repo(r.owner, r.name), { className: "rname", text: `${r.owner}/${r.name}` }),
+  r.description ? el("p", { text: r.description }) : null,
+  el("div", { className: "meta" }, lang(r.language), starCount(r), r.updated ? el("span", { text: ago(r.updated) }) : null));
 
 function home(p, host, root) {
   const find = el("c-search", { label: "Search repositories and code" });
@@ -92,11 +98,9 @@ function home(p, host, root) {
     chosen.replaceChildren(
       el("section", {},
         el("div", { className: "head" }, el("h2", { text: "Changed lately" }), link(to.search(""), { className: "all", text: h.total === 1 ? "The one public repository" : `All ${h.total.toLocaleString("en-US")} repositories` })),
-        el("div", { className: "card few" }, h.recent.length ? h.recent.map((r) => el("article", {},
-          link(to.repo(r.owner, r.name), { className: "rname", text: `${r.owner}/${r.name}` }),
-          r.description ? el("p", { text: r.description }) : null,
-          el("div", { className: "meta" }, lang(r.language), r.updated ? el("span", { text: ago(r.updated) }) : null)))
-          : nothing("Nothing pushed yet"))),
+        el("div", { className: "card few" }, h.recent.length ? h.recent.map(few) : nothing("Nothing pushed yet")),
+        h.starred?.length ? el("div", { className: "head" }, el("h2", { text: "Most starred" }), link(to.search("", "repos", { sort: "stars" }), { className: "all", text: "All by stars" })) : null,
+        h.starred?.length ? el("div", { className: "card few" }, h.starred.map(few)) : null),
       el("aside", {},
         h.topics.length ? el("h2", { text: "Topics" }) : null,
         h.topics.length ? el("div", { className: "topics" }, h.topics.map((t) => link(to.search(t.name), { className: "glabel", text: t.name, title: plural(t.repos, "repository", "repositories") }))) : null,
@@ -106,6 +110,14 @@ function home(p, host, root) {
 }
 
 // ---- beside a repository's code
+
+function star(p, repo) {
+  const n = repo.stars ?? 0;
+  const b = need("Star", "star", "Star this repository", `${p.owner}/${repo.name}`, THEN.star, "star");
+  b.append(el("span", { className: "n", text: n.toLocaleString("en-US") }));
+  b.title = plural(n, "star");
+  return b;
+}
 
 const TAKES = {
   members: "Any Commonty member may open issues and pull requests here.",
@@ -221,7 +233,7 @@ export function siteHost(base) {
   host = {
     ...base,
     screens: { home, contributors, blame, newIssue: needs("Open an issue", THEN.issue), newPull: needs("Open a pull request", THEN.pull) },
-    beside, cloneMore, threadEnd, threadSide, threadBelow,
+    beside, star, cloneMore, threadEnd, threadSide, threadBelow,
     imageHref: (o, r, ref, path) => `/api/v1/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}/image?${new URLSearchParams({ ref, path })}`,
   };
   return host;

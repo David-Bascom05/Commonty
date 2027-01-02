@@ -43,6 +43,11 @@
     "ShooterGame/Saved"
    ]
   },
+  "astroneer": {
+   "world": [
+    "Astro/Saved/SaveGames"
+   ]
+  },
   "barotrauma": {
    "memory_mib": 2048
   },
@@ -154,6 +159,7 @@
    "memory_mib": 2048,
    "mods": {
     "folder": "mods",
+    "players": "same",
     "source": "files"
    },
    "ports": {
@@ -428,6 +434,7 @@
    "mods": {
     "folder": "plugins",
     "loader": "paper",
+    "players": "none",
     "source": "modrinth"
    },
    "name": "Minecraft: Paper",
@@ -462,6 +469,11 @@
   "pavlov-vr": {
    "game": 555160
   },
+  "portal-knights": {
+   "world": [
+    "dedicated_server/savedata"
+   ]
+  },
   "project-zomboid": {
    "memory_mib": 6144,
    "ports": {
@@ -469,8 +481,9 @@
     "STEAM_PORT": 16262
    },
    "world": [
-    "Zomboid/Saves",
-    "Zomboid/db"
+    ".cache/Saves",
+    ".cache/db",
+    ".cache/Server"
    ]
   },
   "puck": {
@@ -521,6 +534,12 @@
    "cores": 4,
    "join": "In Satisfactory, open the Server Manager, choose Add Server, and paste the address with port 7777. The first to join claims the server.",
    "memory_mib": 12288,
+   "mods": {
+    "build": "Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version",
+    "folder": "FactoryGame/Mods",
+    "players": "same",
+    "source": "ficsit"
+   },
    "ports": {
     "RELIABLE_PORT": 8888,
     "SERVER_PORT": 7777
@@ -628,6 +647,11 @@
     "SERVER_PORT": 8766
    }
   },
+  "the-lord-of-the-rings-return-to-moria": {
+   "world": [
+    "Moria/Saved/SaveGamesDedicated"
+   ]
+  },
   "tmodloader": {
    "commands": {
     "ban": "ban {name}",
@@ -658,17 +682,18 @@
    },
    "game": 105600,
    "id": "terraria-tshock",
-   "startup": "./TShock.Server -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -world saves/Worlds/{{WORLD_NAME}}.wld -autocreate {{WORLD_SIZE}}",
    "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
    "memory_mib": 1024,
    "mods": {
     "folder": "ServerPlugins",
+    "players": "none",
     "source": "files"
    },
    "name": "Terraria: TShock",
    "ports": {
     "SERVER_PORT": 7777
    },
+   "startup": "./TShock.Server -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} -world saves/Worlds/{{WORLD_NAME}}.wld -autocreate {{WORLD_SIZE}}",
    "world": [
     "saves/Worlds"
    ]
@@ -680,7 +705,10 @@
    "memory_mib": 4096,
    "ports": {
     "SERVER_PORT": 9876
-   }
+   },
+   "world": [
+    "save-data/Saves"
+   ]
   },
   "v-rising-bepinex": {
    "game": 1604030,
@@ -693,7 +721,10 @@
    "name": "V Rising (BepInEx)",
    "ports": {
     "SERVER_PORT": 9876
-   }
+   },
+   "world": [
+    "save-data/Saves"
+   ]
   },
   "valheim": {
    "implicit_ports": {

@@ -74,8 +74,9 @@ people's homes, so private things open only in code installed on the device.
   sync moves no catalog when nothing changed: each device's catalog has a
   mark beside it naming what it holds (`index/<device>.<change key>`), one
   list reads the marks, and only a catalog whose mark moved is read; a
-  device's own is sent only when it changed, or an hour on (storage's
-  client.rs). Still to come: a box's hint over a socket, so a change shows
+  device's own is sent only when it changed, or an hour on, and not to a
+  box where another device's catalog says the same already, so one change
+  is written once however many devices take it in (storage's client.rs). Still to come: a box's hint over a socket, so a change shows
   sooner.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
@@ -167,8 +168,15 @@ Decided 2026-12-08 (David): most people will not want every app.
   the person takes the emoji out of the list.
 - A version from before this shows the name and keeps the mark when it saves the
   page; the record and the pictures are not its files, and it leaves them alone.
-- Not yet: a family's or an organisation's own; in the icon of a page, in
-  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+- In a text kept as Markdown (`shared/editor/text.js`) it is a picture with that
+  name, `![:party_cat:](its place)`. The copy goes where the text's pictures go,
+  so whoever reads the text sees it. An app that gives the editor a place for
+  pictures (`attach` and `image`) has them; any other offers letters alone.
+- **In a mail** the text and the draft keep the name alone. Sending puts each
+  picture the text names inside the message, as a part of its own beside the text
+  as HTML, so any mail program shows it; Commonty draws it in the text. A picture
+  that cannot be read then stays a name: no mail waits for it.
+- Not yet: a family's or an organisation's own.
 
 ## The editor
 

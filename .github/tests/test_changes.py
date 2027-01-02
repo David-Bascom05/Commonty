@@ -24,7 +24,7 @@ def run(number, sha=THEN, title="", branch="main", repo=1):
 
 
 class Case(unittest.TestCase):
-    def plan(self, workflow, files=None, runs=(), jobs=None, since=(), before=None, ref=MAIN, event="workflow_dispatch"):
+    def plan(self, workflow, files=None, runs=(), jobs=None, since=(), before=None, ref=MAIN, event="workflow_dispatch", only=""):
         """A run of NOW: a complete one, or of a change to files; runs is
         GitHub's record, jobs each run's {name: conclusion}, since what
         differs from THEN, before what THEN's own run was of"""
@@ -40,7 +40,7 @@ class Case(unittest.TestCase):
         with mock.patch.object(changes, "between", between), mock.patch.object(changes, "gh", gh), \
                 mock.patch.object(changes, "units_of", units_of), mock.patch.object(changes, "git", lambda *a: ""):
             base = BASE if files is not None else ""
-            return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" else ref)
+            return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" and not only else ref, only)
 
 
 class Desktop(unittest.TestCase):
@@ -113,7 +113,7 @@ class Shared(unittest.TestCase):
 
     def test_every_job_of_the_workflow_is_known(self):
         jobs = set(re.findall(r"(?m)^  ([\w-]+):$", there(changes.APP_YML).partition("\njobs:\n")[2]))
-        self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches"})
+        self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches", "mac"})
 
     def test_a_step_of_the_walk_walks_its_section(self):
         rs = changes.WALK_RS
@@ -157,7 +157,7 @@ class Shared(unittest.TestCase):
 
     def test_what_a_desktop_system_runs_starts_them(self):
         for f in ("app/tauri/tauri.conf.json", "app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/capabilities/main.json"):
-            self.assertEqual(len(self.app({}, [f])["platforms"]), 2, f)
+            self.assertEqual([p["os"] for p in self.app({}, [f])["platforms"]], ["windows-latest"], f)
 
 
 class Asked(Case):
@@ -174,7 +174,6 @@ class Asked(Case):
         vm = self.plan("vm")
         asked = [t["check"] for t in json.loads(vm["vm"])]
         self.assertEqual(sorted(set(asked)), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
-        self.assertEqual(asked[0], "storage-mixed")
 
     def test_the_full_image_is_tested_for_what_it_is_made_from_alone(self):
         def asked(*files):
@@ -211,6 +210,50 @@ class Asked(Case):
     def test_a_file_no_area_names_starts_every_vm_test_but_the_long(self):
         asked = {t["check"] for t in json.loads(self.plan("vm", ["flake.lock"])["vm"])}
         self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - {*changes.LONG, changes.IMAGE})
+
+    def test_a_moved_pin_starts_the_vm_tests_that_read_it(self):
+        """A plain source's pin (flake.nix, flake.lock) counts by the Nix files that name it"""
+        def read(f):
+            with open(os.path.join(changes.ROOT, f)) as t:
+                return t.read()
+
+        real, there = changes.git, {f: read(f) for f in ("flake.nix", "flake.lock")}
+
+        def asked(name, also=lambda f, text: text):
+            pin = json.loads(there["flake.lock"])["nodes"][name]["locked"]["rev"]
+
+            # this input alone: another may be at the same commit
+            def moved(f, text):
+                if f == "flake.nix":
+                    return re.sub(rf'(?m)^( *{name}\.url = .*){pin}', rf"\g<1>{'0' * 40}", text)
+                lock = json.loads(text)
+                lock["nodes"][name] = json.loads(json.dumps(lock["nodes"][name]).replace(pin, "0" * 40))
+                return json.dumps(lock, indent=2) + "\n"
+
+            def git(*args):
+                if args[0] == "ls-tree":
+                    return real("ls-files")
+                commit, _, f = args[-1].partition(":")
+                if args[0] != "show" or commit not in (BASE, NOW):
+                    return real(*args)
+                text = there.get(f) or read(f)
+                return text if commit == BASE else also(f, moved(f, text) if f in there else text)
+
+            with mock.patch.object(changes, "git", git), mock.patch.object(changes, "gh", lambda path, key: []), \
+                    mock.patch.object(changes, "between", lambda a, b: ["flake.nix", "flake.lock"]):
+                return {t["check"] for t in json.loads(changes.vm(BASE, NOW)["vm"])}
+
+        self.assertEqual(asked("controller"), set())
+        folders = changes.tests()
+        self.assertEqual({folders[t] for t in asked("released")}, {"storage", "network", "control"})
+        # another input, or anything else of the flake's: all
+        self.assertGreater(len(asked("nixpkgs")), 40)
+        self.assertGreater(len(asked("controller", lambda f, text: text + "\n# more\n" if f == "flake.nix" else text)), 40)
+        # tests/default.nix itself gives none to a VM test
+        shared, _, own = re.sub(r"(?m)#.*$", "", read("tests/default.nix")).partition("\nin\n{\n")
+        self.assertNotRegex(shared, r"inputs\.(controller|released)")
+        readers = [d for d in re.split(r"(?m)^  (?=[\w-]+ =)", own) if re.search(r"inputs\.(controller|released)|\(inputs\) released", d)]
+        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back"])
 
     def test_a_screen_starts_no_vm_test(self):
         for f in ("app/web/screens/music/music.js", "app/music/src/music.rs", "core/music/core/src/archive.rs", "core/photos/render/src/edit.rs",
@@ -312,24 +355,38 @@ class Asked(Case):
         # not where how a test runs changed
         self.assertEqual(json.loads(self.plan("vm", [".github/vm-plan.py"])["vm"])[0]["same"], [])
 
-    def test_a_test_in_parts_is_a_job_a_part(self):
+    def test_a_test_in_parts_runs_part_by_part(self):
         text = open(os.path.join(changes.ROOT, "tests/updates/releases-switch.py")).read()
         parts = re.findall(r'"([\w-]+)": ', text[text.index("run_parts({"):])
-        got = changes.jobs_of([{"check": "releases-switch", "same": []}, {"check": "git-vm", "same": [BASE]}], changes.tests())
-        self.assertEqual(got, [{"check": "releases-switch", "same": [], "part": p} for p in parts] + [{"check": "git-vm", "same": [BASE], "part": ""}])
+        got = changes.parts_of(["releases-switch", "git-vm"], changes.tests())
+        self.assertEqual(got, [{"name": f"releases-switch ({p})", "check": "releases-switch", "part": p} for p in parts]
+                         + [{"name": "git-vm", "check": "git-vm", "part": ""}])
+
+    def test_a_crate_only_its_package_names_is_in_a_box(self):
+        # core/accounts/package.nix has it, asked for as the flake's `accounts`
+        self.assertIn("core/accounts/mailtest", changes.boxes()[0])
+        self.assertNotIn("app/tauri", changes.boxes()[0])
+
+    def test_what_no_vm_test_is_made_from(self):
+        out = ["app/web/screens/music/music.js", "app/music/src/music.rs", "app/tauri/src/walk.rs", "core/music/core/src/archive.rs",
+               "docs/design/ci.md", ".github/workflows/app.yml", "proofs/README.md"]
+        made = ["app/web/screens/git/git.js", "app/web/kit/tip.js", "app/site/index.html", "app/web/app.css", "app/tauri/Cargo.toml", "app/git-site.nix",
+                "core/git/src/lib.rs", "core/storage/store/src/lib.rs", "flake.lock", "Cargo.lock", "Cargo.nix", "tests/git/git-vm.py",
+                "tests/lib/installed.py", "os/base/access/default.nix", "fleet/fleet.json", *changes.VM_JOB, "a/new/folder.rs"]
+        self.assertEqual(changes.unread(out + made), out)
 
     def test_every_area_is_a_folder_of_tests(self):
         for path, areas in changes.AREAS.items():
             self.assertTrue(os.path.exists(os.path.join(changes.ROOT, path)), path)
             self.assertLessEqual(set(areas), set(changes.tests().values()), path)
-        self.assertLessEqual(set(changes.LONG + changes.NEXT), set(changes.tests()))
+        self.assertLessEqual(set(changes.LONG), set(changes.tests()))
 
     def test_main_builds_caches_and_tests_nothing(self):
         for kw in ({"event": "push"}, {"event": "schedule"}):
             app = self.plan("app", **kw)
             self.assertEqual((app["mode"], app["walk"], app["lint"]), ("cache", "[]", ""))
         self.assertNotIn("macos", self.plan("app", event="push")["platforms"])
-        self.assertIn("macos-15-intel", self.plan("app", event="schedule")["platforms"])
+        self.assertEqual([p["os"] for p in json.loads(self.plan("app", event="schedule")["platforms"])], ["macos-15-intel"])
         # the queue's dispatch after a merge says a base; a complete run none
         self.assertEqual(changes.plan("storage", BASE, NOW, ref=MAIN)["mode"], "cache")
         self.assertEqual(self.plan("storage")["mode"], "test")
@@ -406,60 +463,116 @@ class Passed(Case):
         # how a machine is set up is read by every job
         self.assertEqual(len(json.loads(self.plan("app", since=[".github/apt-install.sh"], **kw)["platforms"])), 3)
 
-    def test_a_vm_test_that_passed_is_compared_there(self):
-        kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm)": "success", "vm (mail-vm)": "failure"}}}
-        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
-        self.assertEqual((bases["git-vm"], bases["mail-vm"], bases["games-vm"]), ([THEN], [], []))
-        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["docs/design/ci.md"], **kw)["vm"])}
-        self.assertNotIn("git-vm", bases)
-        self.assertIn("mail-vm", bases)
-        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=[".github/vm-plan.py"], **kw)["vm"])}
-        self.assertEqual(bases["git-vm"], [])
+    def vm(self, runs, since=("core/git/src/lib.rs",), titles=None, **kw):
+        """What is asked for after runs of THEN, each {test: (hash, how its step ended)}: name -> the hashes that passed"""
+        def jobs(steps):
+            # beside steps that are no test's
+            return [{"name": "vm (some)", "conclusion": "failure", "steps": [
+                {"name": "What its tests need, built", "conclusion": "success"}, {"name": "", "conclusion": "skipped"},
+                *({"name": f"{n} {h * 32}", "conclusion": c} for n, (h, c) in steps.items())]}]
+        by_id = {n + 1: jobs(steps) for n, steps in enumerate(runs)}
+        with mock.patch.object(changes.Run, "jobs", property(lambda r: by_id[r.id])):
+            asked = self.plan("vm", since=since, runs=[run(n, title=(titles or {}).get(n, "")) for n in by_id], **kw)["vm"]
+        return {t["name"]: [h[0] for h in t["passed"]] for t in json.loads(asked)}
 
-    def test_a_vm_test_left_out_for_its_machines_did_not_pass(self):
-        for ran, base in (("success", [THEN]), ("skipped", [])):
-            with mock.patch.object(changes.Run, "jobs", [{"name": "vm (git-vm)", "conclusion": "success", "steps": [{"name": "The test", "conclusion": ran}]}]):
-                bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], runs=[run(1)])["vm"])}
-            self.assertEqual(bases["git-vm"], base, ran)
-        with open(os.path.join(changes.ROOT, ".github/workflows/vm.yml")) as f:
-            self.assertIn("- name: The test\n        if: steps.make.outputs.run\n", f.read())
+    def test_a_vm_test_that_passed_is_compared_by_its_machines(self):
+        ran = {"git-vm": ("1", "success"), "mail-vm": ("2", "failure"), "games-vm": ("3", "skipped"), "access": ("4", "cancelled")}
+        asked = self.vm([ran])
+        self.assertEqual([asked[n] for n in ("git-vm", "mail-vm", "games-vm", "access", "unlock")], [["1"], [], [], [], []])
+        # how a test runs changed: no pass counts
+        self.assertEqual(self.vm([ran], since=[".github/vm-plan.py"])["git-vm"], [])
+        self.assertEqual(self.vm([ran], since=None)["git-vm"], [])
 
-    def test_a_part_that_failed_before_its_test_is_a_failure(self):
-        """red though another part is green: broken as it was built is no test left out"""
-        def job(part, ended, ran):
-            return {"name": f"vm (git-vm) ({part})", "conclusion": ended, "steps": [{"name": "The test", "conclusion": ran}]}
-        for ended, ran, said in (("failure", "skipped", False), ("timed_out", "skipped", False), ("cancelled", "skipped", None),
-                                 ("success", "skipped", None), ("success", "success", True)):
-            r = changes.Run(run(1), "vm")
-            r.jobs = [job("a", "success", "success"), job("b", ended, ran)]
-            self.assertIs(r.said("vm (git-vm)"), said, (ended, ran))
+    def test_a_vm_test_is_not_asked_for_when_nothing_it_could_read_changed(self):
+        ran = {"git-vm": ("1", "success"), "mail-vm": ("2", "failure"), "releases-switch (flat)": ("5", "success")}
+        for since in ((), ("docs/design/ci.md",), ("app/music/src/music.rs", "core/git/README.md", ".github/changes.py")):
+            asked = self.vm([ran], since=since)
+            self.assertNotIn("git-vm", asked, since)
+            self.assertNotIn("releases-switch (flat)", asked, since)
+            self.assertIn("releases-switch (signed)", asked, since)
+            self.assertIn("mail-vm", asked, since)
+        for since in (("app/web/screens/git/git.js",), ("Cargo.lock",), ("docs/design/ci.md", "os/base/access/default.nix")):
+            self.assertIn("git-vm", self.vm([ran], since=since), since)
 
-    def test_a_test_in_parts_passed_only_if_each_did(self):
-        for last, base in (("success", [THEN]), ("failure", [])):
-            kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm) (a)": "success", "vm (git-vm) (b)": last}}}
-            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
-            self.assertEqual(bases.get("git-vm"), base, last)
+    def test_the_newest_result_of_a_vm_test_decides(self):
+        good, bad, other = {"git-vm": ("1", "success")}, {"git-vm": ("1", "failure")}, {"git-vm": ("6", "failure")}
+        self.assertEqual(self.vm([good, bad])["git-vm"], [])
+        self.assertIn("git-vm", self.vm([good, bad], since=()))
+        self.assertEqual(self.vm([bad, good])["git-vm"], ["1"])
+        # other machines that failed since say nothing of these, but Git alone no longer answers
+        self.assertEqual(self.vm([good, other], since=())["git-vm"], ["1"])
+        # a run that left it out says nothing
+        self.assertNotIn("git-vm", self.vm([good, {}], since=()))
 
     def test_a_run_of_one_vm_test_by_hand_passes_that_test_alone(self):
-        for said, same in (("success", [THEN]), ("failure", [])):
-            kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": said, "vm (mail-vm)": "success"}}}
-            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
-            self.assertEqual((bases["git-vm"], bases["mail-vm"]), (same, []))
+        ran = {"git-vm": ("1", "success"), "mail-vm": ("2", "success")}
+        asked = self.vm([ran], titles={1: "vm by hand git-vm"})
+        self.assertEqual((asked["git-vm"], asked["mail-vm"]), (["1"], []))
         # and nothing of another workflow
         self.assertFalse(changes.Run(run(1, title="vm by hand git-vm"), "app").counts)
 
-    def test_a_vm_test_s_pass_outlives_a_change_to_the_plan(self):
-        """compared by its machines' hash, never left out unseen"""
-        kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm)": "success"}}}
-        for since in ([".github/units.py"], [".github/changes.py", "core/git/src/lib.rs"]):
-            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=since, **kw)["vm"])}
-            self.assertEqual(bases["git-vm"], [THEN], since)
+    def test_main_s_mac_tests_the_newest_tip(self):
+        title = {"title": changes.MAC}
+        mac = self.plan("app", only="mac")
+        self.assertEqual({k: v for k, v in mac.items() if k != "platforms"},
+                         {"mode": "test", "linux": "", "app_build": "false", "walk": "[]", "lint": "", "android": "false"})
+        self.assertEqual(json.loads(mac["platforms"]), [{"os": "macos-latest", "units": " ".join(changes.DESKTOP)}])
+        # its own pass is the next one's and the complete run's, for that job and no other
+        green = {"runs": [run(1, **title)], "jobs": {1: {"platforms (macos-latest)": "success", "linux": "skipped", "platforms-lint": "skipped"}}}
+        self.assertEqual(self.plan("app", only="mac", **green)["platforms"], "[]")
+        whole = self.plan("app", **green)
+        self.assertEqual([p["os"] for p in json.loads(whole["platforms"])], ["windows-latest", "macos-15-intel"])
+        self.assertTrue(whole["linux"] and whole["lint"] and whole["walk"] != "[]")
+        some = json.loads(self.plan("app", only="mac", since=["core/photos/core/src/lib.rs"], **green)["platforms"])[0]["units"].split()
+        self.assertIn("commonty-app-photos", some)
+        self.assertNotIn("commonty-app-mail", some)
+        # red, or never given a machine: again
+        for ended in ("failure", "cancelled"):
+            kw = {"runs": [run(1, **title)], "jobs": {1: {"platforms (macos-latest)": ended}}}
+            self.assertEqual(len(json.loads(self.plan("app", only="mac", **kw)["platforms"])[0]["units"].split()), len(changes.DESKTOP))
+
+    def test_a_change_starts_a_mac_for_a_mac_s_code_alone(self):
+        def changed(f, was, now):
+            with mock.patch.object(changes, "git", lambda _, what: was if what.startswith(BASE) else now):
+                return changes.mac_change([f], BASE, NOW)
+        rs = "app/device/src/device.rs"
+        for cfg in ('#[cfg(target_os = "macos")]', '#[cfg(any(target_os = "linux", target_os = "macos"))]', '#[cfg(not(target_os = "macos"))]',
+                    '#[cfg(target_vendor = "apple")]', '#[cfg(not(any(windows, target_os = "linux")))]'):
+            self.assertTrue(changed(rs, f"{cfg}\nfn f() {{ 1 }}", f"{cfg}\nfn f() {{ 2 }}"), cfg)
+            # beside it, not in it
+            self.assertFalse(changed(rs, f"{cfg}\nfn f() {{}}\nfn g() {{ 1 }}", f"{cfg}\nfn f() {{}}\nfn g() {{ 2 }}"), cfg)
+        for cfg in ("#[cfg(unix)]", "#[cfg(windows)]", '#[cfg(target_os = "linux")]', "", "// as on a macos machine"):
+            self.assertFalse(changed(rs, f"{cfg}\nfn f() {{ 1 }}", f"{cfg}\nfn f() {{ 2 }}"), cfg)
+        self.assertTrue(changed("app/keystore/src/macos.rs", "fn f() { 1 }", "fn f() { 2 }"))
+        toml = '[dependencies]\na = "%s"\n[target.\'cfg(target_os = "macos")\'.dependencies]\nb = "%s"\n'
+        self.assertTrue(changed("app/keystore/Cargo.toml", toml % (1, 1), toml % (1, 2)))
+        self.assertFalse(changed("app/keystore/Cargo.toml", toml % (1, 1), toml % (2, 1)))
+        # no page and no box; the walk, which the Mac's clippy reads
+        for f, asks in (("app/web/app.js", False), ("core/ci/executor/src/vm.rs", False), ("app/tauri/src/walk_computers.rs", True)):
+            self.assertEqual(changed(f, "", '#[cfg(target_os = "macos")]\nfn f() {}'), asks, f)
+
+    def test_one_system_by_hand(self):
+        nothing = {"mode": "test", "linux": "", "app_build": "false", "walk": "[]", "platforms": "[]", "lint": "", "android": "false"}
+        passed = {"runs": [run(1)], "jobs": {1: {j: "success" for j in ("linux", "walk", "platforms (windows-latest)", "platforms-lint", "android")}}}
+        all_of = self.plan("app")
+        for files in (None, ["app/device/src/device.rs"], ["docs/design/app.md"]):
+            for ref in (MAIN, "refs/heads/some-branch"):
+                for name, own in changes.ONLY.items():
+                    got = self.plan("app", files, only=name, ref=ref, **passed)
+                    self.assertEqual({k: v for k, v in got.items() if k not in own}, {k: v for k, v in nothing.items() if k not in own}, (name, files))
+                    if name != "windows" and files is None:  # whole, though it passed before
+                        self.assertEqual({k: got[k] for k in own}, {k: all_of[k] for k in own})
+                    if name == "android":
+                        self.assertEqual(got["android"], "true")
+                    if name == "windows":
+                        self.assertEqual([p["os"] for p in json.loads(got["platforms"])], ["windows-latest"])
+                        self.assertIn("commonty-app-device", got["lint"].split())
+        with self.assertRaises(KeyError):
+            self.plan("app", only="macos")
 
     def test_a_run_with_another_title_passes_nothing(self):
         for title in ("vm by hand, what it costs", "vm by hand git-vm twice", "by hand: vm", "vm once", "vm queue/base main", "app"):
-            kw = {"runs": [run(1, title=title)], "jobs": {1: {"vm (git-vm)": "success"}}}
-            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", **kw)["vm"])}
-            self.assertEqual(bases.get("git-vm"), [], title)
+            self.assertEqual(self.vm([{"git-vm": ("1", "success")}], titles={1: title})["git-vm"], [], title)
 
     def test_the_app_s_jobs_changed_run_again(self):
         for file in (".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"):

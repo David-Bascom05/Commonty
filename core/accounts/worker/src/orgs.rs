@@ -307,15 +307,24 @@ pub fn rung_name(r: Rung) -> &'static str {
     }
 }
 
-fn service_from(s: &str) -> Option<Service> {
+/// The kinds after Movies as a record names them: by number, so that a version
+/// from before a kind had its app still takes the change (access.rs, `Later`)
+pub const LATER: [&str; access::SERVICES - 4] = [
+    "kind-4", "kind-5", "kind-6", "kind-7", "kind-8", "kind-9", "kind-10", "kind-11", "kind-12", "kind-13", "kind-14", "kind-15",
+];
+
+pub fn service_from(s: &str) -> Option<Service> {
     match s {
         "files" => Some(Service::Files),
         "git" => Some(Service::Git),
         "photos" => Some(Service::Photos),
         "movies" => Some(Service::Movies),
-        _ => None,
+        _ => LATER.iter().position(|l| *l == s).map(|i| Service::Later(i as u8 + 4)),
     }
 }
+
+/// Passwords' shared folders (`kind-4` in a record)
+pub const PASSWORDS: Service = Service::Later(4);
 
 /// The apps an organisation may hide in its space, by bit (org::Settings's
 /// `hidden`; the app's apps.rs names them the same)
@@ -337,6 +346,8 @@ pub fn service_name(s: Service) -> &'static str {
         Service::Git => "git",
         Service::Photos => "photos",
         Service::Movies => "movies",
+        // none is made outside `service_from` and `mls::place_from`, both in range
+        Service::Later(n) => LATER.get((n as usize).wrapping_sub(4)).copied().unwrap_or("kind"),
     }
 }
 
@@ -659,7 +670,8 @@ pub fn admit(
     }
 }
 
-fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32] {
+/// A change's hash at its place, after `prev`
+pub fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32] {
     let at = s.at;
     let mut b = Vec::new();
     b.extend_from_slice(s.record.as_bytes());
@@ -914,6 +926,11 @@ impl Book {
     // A page of a record, to someone who belongs to it now, signed for by
     // one of their ways. Natively answered here; on Cloudflare the object
     // reads the page from storage (`Reply::page`).
+    // a record as it stands, once read into memory
+    pub(crate) fn held(&self, record: &Key) -> Option<&Held> {
+        self.chains.get(record)
+    }
+
     pub fn read(&self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure> {
         #[derive(Deserialize)]
         struct Req {
@@ -957,6 +974,7 @@ impl Book {
             start: stored_key(&record, from),
             end: stored_key(&record, to),
             count: held.len,
+            knows: commonty_accounts_core::access::NAMED as u8,
         }));
         if cfg!(not(target_arch = "wasm32")) {
             let changes: Vec<Value> = self
@@ -1121,6 +1139,15 @@ impl Checker {
         self.held.as_ref().map(|h| &h.access)
     }
 
+    /// Whether the users Worker put `s` next in this record, whatever it says:
+    /// a change this version cannot take is still the record's
+    pub fn placed_next(&self, s: &Stored) -> bool {
+        let prev = self.held.as_ref().map_or([0; 32], |h| h.head);
+        s.change.index == self.len()
+            && hex32(&s.change.record).ok() == Some(self.id)
+            && self.attester.is_some_and(|k| placed_by(&self.owner, &self.id, &prev, s, &k))
+    }
+
     // the next change, against the names log as it stood when it came in
     pub fn feed(&mut self, names: &[Record], s: &Stored, now: u64) -> Result<(), Failure> {
         let i = self.changes.len() as u64;
@@ -1191,6 +1218,20 @@ pub fn check_chain(
 #[cfg(test)]
 mod hiding {
     use super::*;
+
+    #[test]
+    fn a_later_kind_has_a_number_and_reads_back() {
+        for (i, name) in LATER.iter().enumerate() {
+            let s = Service::Later(i as u8 + 4);
+            assert_eq!((service_from(name), service_name(s)), (Some(s), *name));
+            let at = Where::Thing(s, [7; 32]);
+            assert_eq!(where_from(&where_json(&at)).unwrap(), at);
+        }
+        assert!(matches!(op_from(r#"{"do":"open","service":"kind-4"}"#), Ok(Parsed::Op(Op::Open(Service::Later(4))))));
+        for no in ["kind-3", "kind-16", "kind-04", "kind-", "kind", "music", "passwords", ""] {
+            assert_eq!(service_from(no), None, "{no}");
+        }
+    }
 
     #[test]
     fn hidden_apps_by_name_and_back() {

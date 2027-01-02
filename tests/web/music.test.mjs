@@ -296,14 +296,18 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const all = readFileSync(new URL("../../app/web/screens/music/playlists.js", import.meta.url), "utf8");
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
-  const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
-    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
+  const lists = new Function("el", "popup", "confirmPopup", "toast", "here", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {}, { item: ([t]) => ({ label: `Keep ${t.app} ${t.id} ${t.title}` }) })(
+    { library: () => ({ playlists: [], folders: [], songs: [{ id: "s2", title: "Lights" }] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);
     items.find((i) => i.label === "Move to Trash")?.onpick();
     assert.equal(gone, "s2");
+    assert.ok(items.some((i) => i.label === "Keep music t/s2 Lights"));
   }
+  // a catalogue's song is not in storage: neither kept nor thrown away
+  lists.ofSong(null, "archive/r/1", undefined, 0);
+  assert.ok(!items.some((i) => /^Keep|Trash/.test(i.label)));
 });
 
 test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {
@@ -340,4 +344,33 @@ test("the first screen waits for one answer, and what is behind it for the windo
   await settled();
   assert.equal(hidden.asked.length, 7);
   assert.equal(hidden.timing.before, 1);
+});
+
+test("a record whose source did not answer is asked for again by the page itself, until it is there or the page is left", async () => {
+  const run = (answers) => {
+    const due = [], drawn = [], said = [];
+    const m = new Function("ask", "setTimeout", `let view = {}; const page = { isConnected: true };
+      ${cut("function kept(")}
+      return { kept, leave: () => { view = {}; } };`)(
+      ({ kept }) => (kept ? Promise.resolve({ old: true }) : answers.length > 1 ? Promise.reject(answers.shift()) : Promise.resolve(answers[0])),
+      (f, ms) => due.push([f, ms]));
+    m.kept({}, (r) => { if (!r.found) return false; drawn.push(r.found); return true; }, (e) => said.push(e));
+    return { due, drawn, said, leave: m.leave, next: async () => { due.shift()[0](); await settled(); } };
+  };
+  const AWAY = "that could not be opened just now", there = { found: "One" };
+  const a = run([AWAY, AWAY, there]);
+  await settled();
+  assert.deepEqual([a.said, a.drawn, a.due.map((d) => d[1])], [[AWAY], [], [1500]]);
+  await a.next();
+  assert.deepEqual([a.drawn, a.due.map((d) => d[1])], [[], [3000]]);
+  await a.next();
+  assert.deepEqual([a.said, a.drawn, a.due.length], [[AWAY], ["One"], 0], "it came, and nothing asks any more");
+  const left = run([AWAY, there]);
+  await settled();
+  left.leave();
+  await left.next();
+  assert.deepEqual([left.drawn, left.due.length], [[], 0]);
+  const gone = run(["that is not there any more", there]);
+  await settled();
+  assert.equal(gone.due.length, 0, "what is gone is not asked for again");
 });

@@ -16,22 +16,23 @@ const MARKS = [["bold", "Bold", "B"], ["italic", "Italic", "I"], ["underline", "
 const TONES = [["color", "Words", "words"], ["highlight", "Behind", "behind"]];
 
 // asks for a web address beside `anchor`; done(address), "" to take it away
-export function askLink(anchor, { now = "", done }) {
+// `label`: what its button says
+export function askLink(anchor, { now = "", label = "Link", done }) {
   const field = el("c-field", { label: "Web address", placeholder: "example.com", inputmode: "url", value: now });
   const wrong = el("c-notice", { tone: "warn", text: "Type a web address, as example.com", hidden: true });
   const set = (to) => { p.close(); done(to); };
-  const p = popover(anchor, { label: "Link", className: "editor-link", body: el("form", { onsubmit: (e) => {
+  const p = popover(anchor, { label, className: "editor-link", body: el("form", { onsubmit: (e) => {
     e.preventDefault();
     const to = address(field.value);
     wrong.hidden = Boolean(to);
     if (to) set(to);
-  } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label: "Link", size: "tiny", type: "submit" }))) });
+  } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label, size: "tiny", type: "submit" }))) });
 }
 
 // chosen(): { b, text, start, end } or null; put(on, key, to) marks it;
 // kinds(b, on): what the line can be, as a menu's items; has(key, on): whether
-// the text can keep this mark
-export function markBar({ chosen, put, kinds, has }) {
+// the text can keep this mark; talk(on): what comments on it, if anything does
+export function markBar({ chosen, put, kinds, has, talk }) {
   let shown = null, pressed = false, timer = 0;
   const shut = () => shown?.close(false);
   const key = (c) => `${c.b.id} ${c.start} ${c.end}`;
@@ -59,7 +60,8 @@ export function markBar({ chosen, put, kinds, has }) {
     const turn = el("c-button", { label: items.find((i) => i.checked)?.label ?? "Text", variant: "quiet", icon: "down", onclick: () => menu(turn, items, { label: "Turn into" }) });
     turn.title = "Turn into";
     const panel = el("div", { className: "editor-bar", onmousedown: (e) => { if (!e.target.closest("input")) e.preventDefault(); } },
-      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), ...(TONES.some(([k]) => has(k, on)) ? [null, tone] : [])] }));
+      el("c-toolbar", { label: "Chosen text", items: [...(items.length ? [turn, null] : []), ...marks.values(), ...(TONES.some(([k]) => has(k, on)) ? [null, tone] : []),
+        ...(talk(on) ? [null, el("c-iconbutton", { icon: "comment", size: "small", label: `Comment (${COMMAND}Shift+M)`, onclick: () => { const { on: now } = shown; shut(); talk(now)(); } })] : [])] }));
     const r = getSelection().getRangeAt(0).getBoundingClientRect();
     shown = { on, marks, panel };
     // a finger's own menu stands over the text: there the bar is under it
@@ -83,7 +85,7 @@ export function markBar({ chosen, put, kinds, has }) {
   document.addEventListener("pointermove", (e) => { if (pressed && !e.buttons) { pressed = false; later(); } }, true);
   window.addEventListener("scroll", (e) => { if (!e.target.closest?.(".c-layer")) later(); }, true);
   // a resize closes what floats: the words are still chosen, so it comes to where they are now
-  window.addEventListener("resize", later);
+  window.addEventListener("resize", () => { if (shown || chosen()) later(); });
   return {
     shut,
     // the link's field at once, from the keyboard

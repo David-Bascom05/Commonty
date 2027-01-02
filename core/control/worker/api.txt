@@ -74,12 +74,22 @@ crate::authority: impl ClientRequest :: pub fn bytes(&self, fleet: &str) -> Resu
 crate::authority: impl ClientRequest :: pub fn verify(&self, fleet: &str, now: u64) -> Result<(), String>
 crate::authority: pub const CHALLENGES_MAX: usize
 crate::authority: pub const CHALLENGES_PER_SOURCE: usize
+crate::authority: pub const REMOVED: &str
+crate::authority: pub const REMOVING: &str
 crate::authority: pub const SCOPE_SECONDS: u64
+crate::authority: pub fn account_of(accounts: &Accounts, device: &[u8; 32], purpose: commonty_accounts_core::policy::Purpose, open: bool, now: u64) -> Option<[u8; 32]>
 crate::authority: pub fn approval_scope(result: &AttemptResult) -> Result<String, String>
+crate::authority: pub fn asks(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32], open: bool) -> Result<(), String>
+crate::authority: pub fn began(accounts: &Accounts, account: &str, device: &str, purpose: commonty_accounts_core::policy::Purpose, now: u64) -> Result<(), String>
+crate::authority: pub fn current(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32]) -> Result<(), String>
 crate::authority: pub fn key(value: &str) -> Result<[u8; 32], String>
 crate::authority: pub fn member(accounts: &Accounts, account: &str, device: &str, purpose: commonty_accounts_core::policy::Purpose, now: u64) -> Result<(), String>
+crate::authority: pub fn member_asks(accounts: &Accounts, account: &str, device: &str, purpose: commonty_accounts_core::policy::Purpose, open: bool, now: u64) -> Result<(), String>
+crate::authority: pub fn not_removed(accounts: &Accounts, device: &[u8; 32], open: bool) -> Result<(), String>
+crate::authority: pub fn own_job(accounts: Option<(&Accounts, u64)>, state: &State, job: &str, device: &str) -> Result<(), String>
 crate::authority: pub fn public_grant() -> String
 crate::authority: pub fn scope(state: &State, accounts: &Accounts, account: &str, device: &str, digest: &str, budget: u64, now: u64) -> Result<JobScope, String>
+crate::authority: pub fn stays_open(operation: &str, payload: &str) -> bool
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub record: Record
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub signature: String
@@ -429,7 +439,7 @@ crate::engine: impl Engine :: pub fn apply_registry(&mut self, box_key: &str) ->
 crate::engine: impl Engine :: pub fn busy(&self, now: u64) -> bool
 crate::engine: impl Engine :: pub fn busy_reason(&self, now: u64) -> Option<&'static str>
 crate::engine: impl Engine :: pub fn client(&mut self, config: &Config, req: &ClientRequest, accounts: Option<(&Accounts, u64)>, home: &str, now: u64, signer: &SigningKey) -> Result<Envelope, String>
-crate::engine: impl Engine :: pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, now: u64) -> Result<(), String>
+crate::engine: impl Engine :: pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, open: bool, now: u64) -> Result<(), String>
 crate::engine: impl Engine :: pub fn fleet_takes(&self, box_key: &str) -> bool
 crate::engine: impl Engine :: pub fn fronts(&self, service: u64) -> Vec<(u64, Option<&crate::scheduler::Assignment>, String)>
 crate::engine: impl Engine :: pub fn has_work_for(&self, id: u64) -> bool
@@ -832,7 +842,7 @@ crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven
 crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven :: pub body: String
 crate::owner: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Proven :: pub proof: Proof
 crate::owner: impl Engine
-crate::owner: impl Engine :: pub fn owner_check(&self, fleet: &str, box_key: &str, owner_key: &str, nonce: &str, proof: &Proof, accounts: Option<&Accounts>, purpose: Purpose, now: u64, tag: &crate::fleet::Tagger) -> Result<(), String>
+crate::owner: impl Engine :: pub fn owner_check(&self, fleet: &str, box_key: &str, owner_key: &str, nonce: &str, proof: &Proof, accounts: Option<&Accounts>, purpose: Purpose, open: bool, now: u64, tag: &crate::fleet::Tagger) -> Result<(), String>
 crate::owner: pub fn proof_bytes(fleet: &str, box_key: &str, owner_key: &str, account: &str, nonce: &str) -> Vec<u8>
 crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask
 crate::ownership: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub author: String

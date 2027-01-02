@@ -101,6 +101,7 @@
           "gstreamer1.0-vaapi"
         ],
         "files": {
+          "/usr/share/applications/org.commonty.app.desktop": "known.desktop",
           "/usr/share/doc/commonty/NOTICES.txt": "../web/licences/NOTICES.txt",
           "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
@@ -136,6 +137,7 @@
           "gstreamer1-plugin-openh264"
         ],
         "files": {
+          "/usr/share/applications/org.commonty.app.desktop": "known.desktop",
           "/usr/share/doc/commonty/NOTICES.txt": "../web/licences/NOTICES.txt",
           "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",

@@ -8,6 +8,7 @@ import { collada } from "../../app/web/shared/preview/read/collada.js";
 import { besides, urdf } from "../../app/web/shared/preview/read/urdf.js";
 import { gathered } from "../../app/web/shared/preview/read/mesh.js";
 import * as made from "./preview/robots.mjs";
+import { worked } from "./preview/soon.mjs";
 
 const AT = "arm_parts/urdf/arm.urdf";
 const FILES = { "arm_parts/meshes/arm.stl": made.arm(), "arm_parts/meshes/hand.dae": made.hand() };
@@ -104,10 +105,10 @@ test("small files that ask for too much end soon", async () => {
     "nodes in nodes": [text(`<robot>${link("a", mesh("a.dae"))}</robot>`), { "a.dae": made.hand({ node: `${nodes}` }) }],
   };
   for (const [name, [b, files]] of Object.entries(all)) {
-    const began = performance.now();
+    const ms = worked();
     // drawn as far as it goes, or refused: soon, either way
     try { gathered(await read(b, files, "x.urdf")); } catch (e) { assert.ok(e instanceof Bad, `${name}: ${e.stack}`); }
-    assert.ok(performance.now() - began < 8000, `${name}: ${performance.now() - began}`);
+    assert.ok(ms() < 8000, `${name}: ${ms()}`);
   }
   // joints that follow each other round
   const r = '<robot><link name="a"><visual><geometry><sphere radius="1"/></geometry></visual></link><link name="b"/><joint name="x" type="revolute"><parent link="a"/><child link="b"/><mimic joint="x" multiplier="1e300"/></joint></robot>';

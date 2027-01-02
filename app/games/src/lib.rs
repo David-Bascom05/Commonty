@@ -7,6 +7,7 @@ mod e2e_box_silent;
 mod e2e_guests;
 pub mod games;
 pub mod games_covers;
+pub mod games_mods;
 pub mod games_worlds;
 pub mod guests;
 
