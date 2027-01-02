@@ -3956,6 +3956,11 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
         assert!(me.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&me.stderr));
         return;
     }
+    // the minutes turned below stay within one day: its budget starts again at midnight UTC
+    let to_midnight = 86_400 - now() % 86_400;
+    if to_midnight < 600 {
+        commonty_storage_net::wire::skip(to_midnight);
+    }
     let next_minute = || commonty_storage_net::wire::skip(61 - now() % 60);
     use commonty_storage_net::relay_budget::{Caps, RelayBudget, BOX};
     use std::sync::atomic::Ordering;
