@@ -96,6 +96,13 @@ fn photos_opens_while_the_transport_starts() {
     let a = Away::new(60, 3, false);
     a.phone("phone");
     let d = Arc::new(a.w.device("phone"));
+    opens_held_back(&d);
+    // the boxes of the sitting before sign with a key that went at the lock
+    d.lock(Why::Asked);
+    opens_held_back(&d);
+}
+
+fn opens_held_back(d: &Arc<Device>) {
     d.net.transport_held.store(true, SeqCst);
     let u = d.clone();
     let unlock = std::thread::spawn(move || u.unlock_now(Some(PIN), &|_| Ok(())).unwrap());
@@ -419,10 +426,12 @@ fn photos_added_before_the_first_reading_are_shown() {
     let added = d.photos_add(vec![("own.jpg".into(), jpeg, 1_790_000_000)]).unwrap();
     assert!(added[0]["id"].is_string(), "{added}");
     for i in 0..3 { a.relay.up(i, false); }
-    // past the end of a reading that brought nothing
-    let began = Instant::now();
-    while began.elapsed() < Duration::from_secs(5) {
-        assert_eq!(open(&d), Ok((1, true)));
+    // to the end of a reading that brought nothing, and once it has ended
+    let mut ended = 0;
+    while ended < 3 {
+        let o = d.photos(&json!({ "do": "open", "view": "timeline", "dpr": 2.6 })).expect("what is here is shown");
+        assert_eq!((&o["summary"][0]["count"], &o["reading"], &o["none"]), (&json!(1), &json!(true), &json!(false)));
+        if o["rests"] == true { ended += 1; }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
