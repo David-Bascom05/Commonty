@@ -850,7 +850,7 @@ impl Device {
             update_ready: update_ready(),
             offline: unlocked && self.online.offline(),
             clock_wrong: unlocked && commonty_storage_net::remote::clock_off().is_some(),
-            can_scan: cfg!(target_os = "android"),
+            can_scan: cfg!(mobile),
             git_read_only: cfg!(mobile),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
@@ -2220,7 +2220,7 @@ impl Device {
     }
 
     /// Unlocked now, without locking for idleness first (the idle tick does)
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     pub fn is_unlocked(&self) -> bool {
         self.inner().lock.is_unlocked()
     }
@@ -2228,8 +2228,8 @@ impl Device {
     pub fn activity(&self) {
         // a page's own timers keep calling while the phone shows something
         // else: only the person, in front, keeps the app unlocked
-        #[cfg(target_os = "android")]
-        if !crate::android::in_front() {
+        #[cfg(mobile)]
+        if !crate::phone::in_front() {
             return;
         }
         let mut inner = self.inner();

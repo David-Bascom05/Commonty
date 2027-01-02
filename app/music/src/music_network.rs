@@ -20,8 +20,8 @@ pub(crate) fn metered() -> bool {
     ask().is_ok_and(|c| c == NetworkCostType::Fixed || c == NetworkCostType::Variable)
 }
 
-#[cfg(target_os = "android")]
-pub(crate) fn metered() -> bool { commonty_app_device::android::metered() }
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn metered() -> bool { commonty_app_device::phone::metered() }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "android", target_os = "ios")))]
 pub(crate) fn metered() -> bool { false }

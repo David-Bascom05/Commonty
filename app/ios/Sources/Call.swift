@@ -20,7 +20,20 @@ enum Refusal: Error {
 typealias Part = (Data) throws -> Data
 
 private let parts: [String: Part] = [
+    "enclave.where": { _ in Data(Enclave.place.utf8) },
+    "enclave.ready": { _ in try Person.canBeAsked(); return Data() },
+    "enclave.make": { _ in try Enclave.make() },
+    "enclave.agree": { try Enclave.agree($0) },
+    "enclave.forget": { _ in Person.forget(); return Data() },
+    "person.ask": { try Person.ask(String(decoding: $0, as: UTF8.self)); return Data() },
+    "phone.model": { _ in Data(Phone.model.utf8) },
+    "phone.watch": { _ in Phone.watch(); return Data() },
+    "phone.state": { _ in Phone.state },
+    "phone.rest": { _ in Phone.rest(); return Data() },
+    "phone.noBackup": { try Phone.noBackup(String(decoding: $0, as: UTF8.self)); return Data() },
+    "phone.settings": { _ in Phone.settings(); return Data() },
     "page.place": { _ in Page.place(); return Data() },
+    "scan": { try Scan.code(String(decoding: $0, as: UTF8.self)) },
 ]
 
 @_cdecl("commonty_ios_call")

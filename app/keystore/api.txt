@@ -37,6 +37,19 @@ crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
 crate::android: impl KeyStore for AndroidStore
 crate::android: pub fn kept_in() -> Result<String>
 crate::android: pub struct AndroidStore
+crate::enclave: #[cfg(target_os = "ios")] impl Enclave for Phone
+crate::enclave: #[cfg(target_os = "ios")] impl From<commonty_app_ios::Refusal> for Error
+crate::enclave: #[cfg(target_os = "ios")] pub struct Phone
+crate::enclave: impl<E: Enclave> EnclaveStore<E>
+crate::enclave: impl<E: Enclave> EnclaveStore<E> :: pub fn with(dir: PathBuf, enclave: E) -> EnclaveStore<E>
+crate::enclave: impl<E: Enclave> KeyStore for EnclaveStore<E>
+crate::enclave: pub struct EnclaveStore<E>
+crate::enclave: pub trait Enclave: Send + Sync
+crate::enclave: pub trait Enclave: Send + Sync :: fn agree(&self, peer: &[u8], kept: &[u8]) -> Result<Secret>
+crate::enclave: pub trait Enclave: Send + Sync :: fn make(&self) -> Result<Vec<u8>>
+crate::enclave: pub trait Enclave: Send + Sync :: fn person(&self, reason: &str) -> Result<()>
+crate::enclave: pub trait Enclave: Send + Sync :: fn place(&self) -> &'static str
+crate::enclave: pub trait Enclave: Send + Sync :: fn ready(&self) -> Result<()>
 crate::file: impl FileStore
 crate::file: impl FileStore :: pub fn new(dir: PathBuf) -> FileStore
 crate::file: impl FileStore :: pub fn with_cost(dir: PathBuf, kib: u32, passes: u32) -> FileStore

@@ -14,6 +14,10 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+# the sealing of an iPhone's store, tested on every system (enclave.rs)
+hkdf = "0.12"
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "std"] }
+sha2 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # the TPM, through tpm2-tss (libtss2-esys)
@@ -45,6 +49,14 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSError"] }
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2"] }
 block2 = "0.6"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# the Secure Enclave and the person, through Swift
+commonty-app-ios = { path = "../ios" }
+# a secret sealed to the Enclave's P-256 key, the one kind it has (enclave.rs)
+hkdf = "0.12"
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "std"] }
+sha2 = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

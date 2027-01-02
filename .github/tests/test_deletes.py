@@ -117,6 +117,7 @@ MAY = {
         "a finished job's sealed files, after its run is stored or it failed": "clear_spent",
     },
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
+    "app/keystore/src/enclave.rs": {CARRIES: "delete_key"},
     "app/keystore/src/file.rs": {CARRIES: "delete_key"},
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},

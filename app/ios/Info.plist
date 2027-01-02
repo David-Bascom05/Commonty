@@ -17,6 +17,8 @@
   <key>UIUserInterfaceStyle</key><string>Light</string>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>NSFaceIDUsageDescription</key><string>Commonty unlocks with your face.</string>
+  <key>NSCameraUsageDescription</key><string>To read the code another device of yours or a friend shows.</string>
   <key>UISupportedInterfaceOrientations</key>
   <array>
     <string>UIInterfaceOrientationPortrait</string>

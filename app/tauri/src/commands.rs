@@ -493,12 +493,12 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
 /// window as if typed (Settings, Add a device). Not on computers
 #[tauri::command(async)]
 pub fn scan_code() -> Result<String, String> {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
-        let text = commonty_app_device::android::scan("Point the camera at the code")?;
+        let text = commonty_app_device::phone::scan("Point the camera at the code")?;
         commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "That is not a Commonty code.".to_string())
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     {
         Err("no camera to read the code with here".into())
     }

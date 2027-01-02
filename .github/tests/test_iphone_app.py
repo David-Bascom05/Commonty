@@ -40,6 +40,49 @@ class IphoneApp(unittest.TestCase):
             self.assertNotRegex(f, r"\.(mobileprovision|p12|cer|p8|xcodeproj/.*)$")
         self.assertEqual(re.findall(r'"--sign", "([^"]*)"', (ROOT / "app/ios/build.py").read_text()), ["-"])
 
+    def test_a_build_for_an_iphone_has_no_weaker_key(self):
+        swift = (ROOT / "app/ios/Sources/Enclave.swift").read_text()
+        whole = re.fullmatch(r"(.*)#if targetEnvironment\(simulator\)\n(.*)#else\n(.*)#endif\n(.*)", swift, re.S)
+        self.assertTrue(whole, "one choice, made when it is compiled")
+        before, simulated, phone, after = whole.groups()
+        self.assertIn("P256.KeyAgreement.PrivateKey()", simulated)
+        for part in (before, phone, after):
+            self.assertNotRegex(part, r"(?<!SecureEnclave\.)P256\.KeyAgreement\.PrivateKey|rawRepresentation: blob")
+        for rule in ("SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: rules)", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+                     ".userPresence", "SecureEnclave.isAvailable"):
+            self.assertIn(rule, phone)
+        # and no file under a PIN in the Enclave's place
+        store = (ROOT / "app/keystore/src/lib.rs").read_text()
+        self.assertIn('#[cfg(not(target_os = "ios"))]\n        "file" =>', store)
+        self.assertRegex(store, r'target_os = "ios"\) \{\n    &\["enclave"\]\n')
+
+    def test_nothing_is_kept_in_a_keychain(self):
+        # a keychain's items can go to iCloud's: the key's files stay in a folder no backup takes
+        for f in [*(ROOT / "app/ios").rglob("*.swift"), *(ROOT / "app/ios").rglob("*.rs"), ROOT / "app/keystore/src/enclave.rs"]:
+            self.assertNotRegex(f.read_text(), r"SecItem|kSecAttrSynchronizable|NSUbiquitous", f.name)
+        setup = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertLess(setup.index("ios::no_backup(&dir)?"), setup.index("Device::open(&dir)"), "before anything is kept")
+        # a folder outside the app's own is never touched: a simulator's path has the Mac's own Library in it
+        keeps = (ROOT / "app/ios/Sources/Phone.swift").read_text()
+        keeps = keeps[keeps.index("func noBackup"):]
+        self.assertLess(keeps.index("hasPrefix(home) else { throw"), keeps.index("createDirectory"))
+
+    def test_the_time_off_the_screen_goes_back_to_ios_only_once_the_app_is_locked(self):
+        """Given back before, iOS stops the app with its keys in memory"""
+        phone = (ROOT / "app/ios/Sources/Phone.swift").read_text()
+        self.assertIn('beginBackgroundTask(withName: "lock") { keep { spent = true } }', phone)
+        self.assertIn("(resting != .invalid && !spent)", phone)
+        loop = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertEqual(loop.count("ios::rest()"), 1)
+# right after the lock, with no wait between: iOS runs an app off the screen slowly, and ends one that is late
+        self.assertRegex(loop, r"leaving::lock\(&handle, why\);\n[^\n]*\n\s+\}\n\s+\}\n(\s+//[^\n]*\n)*\s+if !device\.is_unlocked\(\) \{\n\s+off = Default::default\(\);\n\s+if !commonty_app_device::ios::in_front\(\) \{\n\s+commonty_app_device::ios::rest\(\);")
+
+    def test_a_test_s_servers_are_named_to_a_simulator_alone(self):
+        text = (ROOT / "app/device/src/ios.rs").read_text()
+        self.assertEqual(text.count("COMMONTY_TEST_FLEET"), 1)
+        self.assertRegex(text, r'#\[cfg\(target_abi = "sim"\)\]\npub fn test_fleet\(\) -> Option<String> \{\n    let text = std::env::var\("COMMONTY_TEST_FLEET"\)')
+        self.assertRegex(text, r'#\[cfg\(not\(target_abi = "sim"\)\)\]\npub fn test_fleet\(\) -> Option<String> \{\n    None\n')
+
     def test_both_builds_name_the_same_oldest_ios(self):
         self.assertIn(f'const OLDEST: &str = "{build.OLDEST}";', (ROOT / "app/ios/build.rs").read_text())
 

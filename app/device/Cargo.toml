@@ -52,7 +52,7 @@ tempfile = { version = "3", optional = true }
 libc = "0.2"
 
 [target.'cfg(target_os = "ios")'.dependencies]
-# the phone's own parts, through Swift (ios.rs)
+# the camera, the passcode and the app on the screen, through Swift (ios.rs)
 commonty-app-ios = { path = "../ios" }
 
 [target.'cfg(target_os = "android")'.dependencies]

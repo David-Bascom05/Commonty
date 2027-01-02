@@ -116,9 +116,9 @@ impl Config {
     }
 
     pub fn from_fleet() -> Config {
-        // the emulator test's made-up fleet, a debuggable build alone
-        #[cfg(target_os = "android")]
-        if let Some(test) = crate::android::test_fleet() {
+        // a phone test's made-up fleet: a debuggable build alone, or a simulator's
+        #[cfg(mobile)]
+        if let Some(test) = crate::phone::test_fleet() {
             let test: serde_json::Value = serde_json::from_str(&test).unwrap_or_default();
             // its boxes too: no storage service of the test's names them
             let boxes = serde_json::from_value::<Vec<(u64, String, String, String, String)>>(test["testBoxes"].clone()).unwrap_or_default();
@@ -388,8 +388,8 @@ pub fn device_kind() -> commonty_storage::adding::Kind {
 
 /// What this computer is called on the account's device list
 pub fn device_name() -> String {
-    #[cfg(target_os = "android")]
-    if let Ok(model) = crate::android::model() {
+    #[cfg(mobile)]
+    if let Ok(model) = crate::phone::model() {
         return model.chars().take(40).collect();
     }
     let host = std::env::var("HOSTNAME")

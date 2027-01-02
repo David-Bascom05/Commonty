@@ -739,8 +739,10 @@ crate::lock: impl Lock :: pub fn state(&self) -> State
 crate::lock: impl Lock :: pub fn tick(&mut self, now: u64) -> Option<Why>
 crate::lock: impl OffScreen
 crate::lock: impl OffScreen :: pub fn check(&mut self, front: bool, phone_locked: bool, now: u64) -> Option<Why>
+crate::lock: impl OffScreen :: pub fn check_within(&mut self, most: u64, front: bool, phone_locked: bool, now: u64) -> Option<Why>
 crate::lock: pub const DEFAULT_IDLE_MINUTES: u64
 crate::lock: pub const OFF_SCREEN_MOST: u64
+crate::lock: pub const OFF_SCREEN_MOST_IPHONE: u64
 crate::lock: pub fn in_front(answer: Result<&serde_json::Value, &str>) -> bool
 crate::lock: pub fn phone_locked(answer: Result<&serde_json::Value, &str>) -> bool
 crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Marks

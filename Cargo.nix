@@ -7911,8 +7911,18 @@ rec {
             packageId = "chacha20poly1305";
           }
           {
+            name = "commonty-app-ios";
+            packageId = "commonty-app-ios";
+            target = { target, features }: ("ios" == target."os" or null);
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+            target = { target, features }: ("ios" == target."os" or null);
           }
           {
             name = "jni";
@@ -7942,6 +7952,13 @@ rec {
             features = [ "LAContext" "block2" ];
           }
           {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("ios" == target."os" or null);
+            features = [ "ecdh" "std" ];
+          }
+          {
             name = "secret-service";
             packageId = "secret-service";
             target = { target, features }: ("linux" == target."os" or null);
@@ -7951,6 +7968,11 @@ rec {
             name = "security-framework";
             packageId = "security-framework";
             target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            target = { target, features }: ("ios" == target."os" or null);
           }
           {
             name = "tss-esapi";
@@ -7987,6 +8009,20 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            features = [ "ecdh" "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
           {
             name = "tempfile";
             packageId = "tempfile";

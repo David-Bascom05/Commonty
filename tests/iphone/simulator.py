@@ -2,13 +2,18 @@
 """The iPhone app in Apple's simulator, on a Mac with Xcode: installed, opened,
 then walked through its screens with made-up data (app/tauri/src/walk.rs), a
 picture of each step kept.
-  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures>
+  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures> <commonty-users-local>
+Between the two a person signs up at a users service made up for the run, on
+this Mac (app/tauri/src/signintest.rs), Face ID answered from here.
 A simulator of its own is made for the run and deleted after it. What only a
 real iPhone can show is not tested here: the Secure Enclave, backup while the
 phone is locked, battery use."""
 import json
 import os
+import re
+import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -18,7 +23,8 @@ from pathlib import Path
 APP_ID = "org.commonty.app"
 PHONE = "iPhone 17"
 # the first start of a new simulator is slow; the walk ends by itself before this
-OPENS, WALKS = 300, 2400
+OPENS, SIGNS_IN, WALKS = 300, 600, 2400
+USERS = "127.0.0.1:8788"
 
 
 def simctl(*args, **how):
@@ -66,6 +72,15 @@ class Phone:
     def picture(self, name):
         simctl("io", self.id, "screenshot", "--type=png", self.pictures / f"{name}.png", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def allow(self, service, version):
+        """As if the person had allowed it: a question of iOS's own cannot be
+        pressed from here. `version`: the one iOS writes for this service"""
+        db = Path.home() / f"Library/Developer/CoreSimulator/Devices/{self.id}/data/Library/TCC/TCC.db"
+        with sqlite3.connect(db, timeout=30) as c:
+            c.execute("REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) "
+                      "VALUES (?, ?, 0, 2, 2, ?, 0)", (service, APP_ID, version))
+            print("allowed:", c.execute("SELECT service, auth_value, auth_version FROM access WHERE client = ?", (APP_ID,)).fetchall(), flush=True)
+
     def look_at_page(self):
         """Once: what the page's own process is doing, into the pictures'
         folder. A simulator's processes are this Mac's own, so its tools see them"""
@@ -87,7 +102,7 @@ class Phone:
     def log(self, name):
         """The simulator's log of the last minutes, of the app, its page and who ends them"""
         done = subprocess.run(["xcrun", "simctl", "spawn", self.id, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
-                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app"}'],
+                               'subsystem == "com.apple.WebKit" OR process CONTAINS "WebKit" OR process IN {"ReportCrash", "runningboardd", "SpringBoard", "commonty-app", "tccd"}'],
                               capture_output=True, text=True, errors="replace", timeout=180)
         (self.pictures / name).write_text(done.stdout[-8_000_000:] + done.stderr)
 
@@ -132,7 +147,71 @@ class Phone:
         return said
 
 
-def main(app, pictures):
+class FaceID:
+    """Face ID in the simulator: a face known to it, and the app allowed to
+    ask, as a person allows it the first time; then the answer to a question"""
+    def __init__(self, phone):
+        self.phone = phone
+        self.post("-s", "com.apple.BiometricKit.enrollmentChanged", "1")
+        self.post("-p", "com.apple.BiometricKit.enrollmentChanged")
+        phone.allow("kTCCServiceFaceID", 1)
+
+    def post(self, *what):
+        simctl("spawn", self.phone.id, "notifyutil", *what, stdout=subprocess.DEVNULL)
+
+    def matches(self):
+        self.post("-p", "com.apple.BiometricKit_Sim.pearl.match")
+
+
+def fleet(admin, names):
+    """The services of the made-up fleet: the users service and no other"""
+    return json.dumps({"usersUrl": f"http://{USERS}", "usersOwner": "05" * 32, "adminKeys": [admin],
+                       "usersNamesKey": names, "sshDomain": "commonty.org"})
+
+
+def sign_in(phone, users):
+    admin = subprocess.run([users, "admin-key"], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+    service = subprocess.Popen([users, "invite", USERS, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        service.stdin.write(secrets.token_hex(32) + "\n")
+        service.stdin.close()
+        said = ""
+        while "serving the users log" not in said or "Invite code: " not in said:
+            line = service.stdout.readline()
+            if not line:
+                raise SystemExit(f"the users service did not start: {said}")
+            said += line
+        # its later lines read too, or a full pipe would stop it
+        threading.Thread(target=service.stdout.read, daemon=True).start()
+        face = FaceID(phone)
+
+        def each(line):
+            if line.startswith("signin: asks for the person"):
+                face.matches()
+            elif line.startswith("signin: to be left"):
+                threading.Thread(target=away, daemon=True).start()
+
+        def away():
+            simctl("launch", phone.id, "com.apple.Preferences", stdout=subprocess.DEVNULL)
+            time.sleep(3)
+            phone.picture("signin-9-left")
+            time.sleep(25)
+            simctl("launch", phone.id, APP_ID, stdout=subprocess.DEVNULL)
+
+        out = phone.run("--signin-test", most=SIGNS_IN, each=each, env={
+            "WALK_SHOT": "1",
+            "COMMONTY_TEST_INVITE": re.search(r"^Invite code: (.+)$", said, re.M)[1].strip(),
+            "COMMONTY_TEST_FLEET": fleet(admin, re.search(r"names key ([0-9a-f]+),", said)[1]),
+        })
+        if "signin: passed" not in out:
+            phone.log("signin-log.txt")
+            raise SystemExit("the sign-in did not pass")
+    finally:
+        service.kill()
+        service.wait(10)
+
+
+def main(app, pictures, users):
     phone = Phone(pictures)
     try:
         simctl("install", phone.id, app)
@@ -147,17 +226,25 @@ def main(app, pictures):
         simctl("launch", "--terminate-running-process", phone.id, APP_ID)
         time.sleep(8)
         phone.picture("opened")
+        # the walk runs whatever became of the sign-in: each says its own faults
+        wrong = []
+        try:
+            sign_in(phone, users)
+        except SystemExit as e:
+            wrong.append(str(e))
         said = phone.run("--walk", most=WALKS, env={"WALK_SHOT": "1"} | {k: v for k, v in os.environ.items() if k.startswith("WALK_")})
         until = os.environ.get("WALK_UNTIL")
         held = (lambda l: l == f"walk: stopped after {until} (WALK_UNTIL)") if until else (lambda l: l.endswith(" screens, no errors"))
         if not any(l.startswith("walk: ") and held(l) for l in said):
-            raise SystemExit("the walk did not pass")
+            wrong.append("the walk did not pass")
+        if wrong:
+            raise SystemExit("; ".join(wrong))
     finally:
         phone.crashes()
         phone.gone()
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         sys.exit(__doc__)
     main(*sys.argv[1:])

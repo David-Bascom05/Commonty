@@ -38,6 +38,8 @@ mod pinch;
 mod places;
 #[cfg(desktop)]
 mod print;
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+mod signintest;
 mod smoke;
 mod tell;
 mod testexit;
@@ -259,7 +261,7 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
 #[cfg(not(target_os = "android"))]
 fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 
-// one arm on most systems, two on phones other than Android
+// one arm on a phone
 #[allow(clippy::single_match)]
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
     // a second start that only says the first does not answer has no device
@@ -321,13 +323,6 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                 #[cfg(not(desktop))]
                 let _ = (window, background);
             });
-        }
-        // other phones: off the screen is closed, as far as the lock goes
-        // (Android keeps it for the idle window while the phone is unlocked)
-        #[cfg(all(mobile, not(target_os = "android")))]
-        WindowEvent::Focused(false) => {
-            let app = window.app_handle().clone();
-            std::thread::spawn(move || leaving::lock(&app, Why::WindowClosed));
         }
         // behind other windows, nothing reads storage on a timer
         #[cfg(desktop)]
@@ -582,6 +577,12 @@ pub fn run() {
             if android::test_run() {
                 commonty_app_device::signin::refuse_pinned();
             }
+            // what is kept on an iPhone goes into no backup, before any of it
+            // is there; the walk's made-up device has a folder of its own
+            #[cfg(target_os = "ios")]
+            if !walk::on() {
+                commonty_app_device::ios::no_backup(&dir)?;
+            }
             // a TV is not one of the person's devices: its own page, and
             // nothing below, which is all for a device (tv.rs)
             if tv::is_one() {
@@ -670,6 +671,8 @@ pub fn run() {
             agenttest::run(app.handle().clone());
             doortest::run(app.handle().clone());
             livecheck::run(app.handle().clone());
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
+            signintest::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
             if !walk::on() && !doortest::on() {
@@ -683,6 +686,39 @@ pub fn run() {
                         let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-git-moved', {{ detail: {name} }}));"));
                     }
                 }));
+            }
+            // an iPhone stops the app soon after it leaves the screen, its
+            // memory as it was: it is locked before that, and at once when
+            // the phone locks (lock.rs, app/ios/Sources/Phone.swift)
+            #[cfg(target_os = "ios")]
+            if !walk::on() {
+                use commonty_app_core::lock::{OffScreen, OFF_SCREEN_MOST_IPHONE};
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    commonty_app_device::ios::watch();
+                    let mut off = OffScreen::default();
+                    loop {
+                        std::thread::sleep(Duration::from_secs(1));
+                        let device = handle.state::<Device>();
+                        let front = commonty_app_device::ios::in_front();
+                        device.in_front.store(front, std::sync::atomic::Ordering::SeqCst);
+                        if device.is_unlocked() {
+                            if let Some(why) = off.check_within(OFF_SCREEN_MOST_IPHONE, front, commonty_app_device::ios::phone_locked(), device::now()) {
+                                let began = std::time::Instant::now();
+                                leaving::lock(&handle, why);
+                                eprintln!("lock: {why:?}, done in {} ms", began.elapsed().as_millis());
+                            }
+                        }
+                        // at once, not a second later: iOS runs an app off the
+                        // screen so slowly that the second can be its last
+                        if !device.is_unlocked() {
+                            off = Default::default();
+                            if !commonty_app_device::ios::in_front() {
+                                commonty_app_device::ios::rest();
+                            }
+                        }
+                    }
+                });
             }
             // the phone keeps the app running while it is unlocked, and no longer
             #[cfg(target_os = "android")]

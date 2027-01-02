@@ -120,6 +120,12 @@ impl Lock {
 /// idle setting or the page does
 pub const OFF_SCREEN_MOST: u64 = 30 * 60;
 
+/// An iPhone stops an app about 30 s after it leaves the screen, its memory
+/// kept as it was, and its page after about 15, from when the app runs slowly
+/// too: it is locked before both, while the page can still hand over what was
+/// typed last. Not at once, so that a look at another app costs no Face ID
+pub const OFF_SCREEN_MOST_IPHONE: u64 = 10;
+
 /// On a phone, each second: the phone locked (or its screen went off, or it
 /// could not say) locks the app at once; off the screen longer than
 /// OFF_SCREEN_MOST locks it too. `away_since` is when the app left the
@@ -131,6 +137,11 @@ pub struct OffScreen {
 
 impl OffScreen {
     pub fn check(&mut self, front: bool, phone_locked: bool, now: u64) -> Option<Why> {
+        self.check_within(OFF_SCREEN_MOST, front, phone_locked, now)
+    }
+
+    /// `check`, locked after `most` seconds off the screen
+    pub fn check_within(&mut self, most: u64, front: bool, phone_locked: bool, now: u64) -> Option<Why> {
         if front {
             self.away_since = None;
         } else if self.away_since.is_none() {
@@ -141,7 +152,7 @@ impl OffScreen {
         }
         match self.away_since {
             Some(t) if now < t => Some(Why::ClockBack),
-            Some(t) if now - t >= OFF_SCREEN_MOST => Some(Why::Idle),
+            Some(t) if now - t >= most => Some(Why::Idle),
             _ => None,
         }
     }
@@ -179,6 +190,11 @@ mod tests {
         // the phone locking locks at once, in front or not
         assert_eq!(OffScreen::default().check(true, true, 5), Some(Why::SystemLocked));
         assert_eq!(OffScreen::default().check(false, true, 5), Some(Why::SystemLocked));
+        // an iPhone's shorter while
+        let mut o = OffScreen::default();
+        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 200), None);
+        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 209), None);
+        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 210), Some(Why::Idle));
         // the clock going back
         let mut o = OffScreen::default();
         o.check(false, false, 1000);

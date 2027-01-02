@@ -43,9 +43,9 @@ impl Device {
 
     // the app on the screen, while the window is in front
     fn looked_at(&self) -> Option<String> {
-        #[cfg(target_os = "android")]
-        let front = crate::android::in_front();
-        #[cfg(not(target_os = "android"))]
+        #[cfg(mobile)]
+        let front = crate::phone::in_front();
+        #[cfg(not(mobile))]
         let front = self.in_front.load(Ordering::SeqCst);
         front.then(|| self.on_screen.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
