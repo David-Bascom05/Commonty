@@ -8,9 +8,10 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
-import { ready, side, tileBase } from "./photos.js";
+import { noted, ready, side, tileBase } from "./photos.js";
 import { land, layers } from "./mapstyle.js";
 import { searched } from "./search.js";
+import { pins, groupStrip } from "./mappins.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url).href;
 // the glyph ranges vendor/protomaps/fonts holds (Latin, Greek, Cyrillic, punctuation)
@@ -57,7 +58,7 @@ const GREEN = "#1D5C42";
 // MapLibre's stylesheet weighs on every page's styling while it applies:
 // only the map's own page lets it
 let sheet = null;
-function styles(on) {
+export function styles(on) {
   sheet ??= document.head.appendChild(el("link", { rel: "stylesheet", href: `${VENDOR}maplibre/maplibre-gl.css`, media: "not all" }));
   sheet.media = on ? "all" : "not all";
 }
@@ -67,9 +68,15 @@ let parts = null;
 // when each part of a first look was there, for the walk's note
 const phases = (window.__mapPhases = {});
 const phase = (k) => { phases[k] ??= Math.round(performance.now()); };
-const places = () => ready().then(() => invoke("photos", { action: { do: "places" } }));
-const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
-function load() {
+// the newest first
+const places = () => ready().then(() => invoke("photos", { action: { do: "places" } })).then((l) => {
+  // with which edits each shows, noted now that it is fresh and not later:
+  // one edited since would show as it was before
+  noted(l.map(([id, , , , , edit]) => ({ id, edit })));
+  return l.sort((a, b) => b[3] - a[3]);
+});
+export const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
+export function load() {
   phase("asked");
   parts ??= Promise.all([maplibre().then((m) => { phase("library"); m.prewarm(); return m; }), style(lang()).then((s) => { phase("style"); return s; })]).catch((e) => { parts = null; throw e; });
   return parts;
@@ -131,7 +138,8 @@ const quiet = () => new Promise((done) => {
 // The map there is: { map, box, places }. It outlives its page while Photos
 // is used, out of the page, with the view as it was left
 const KEPT = 5 * 60_000;
-let made = null, last = null, planet = false, going = 0, sitting = 0, open = false;
+// `moved`: by the person, who wants to look there and not at all of it
+let made = null, last = null, moved = false, planet = false, going = 0, sitting = 0, open = false;
 export function letMapGo() {
   clearTimeout(going);
   sitting++;
@@ -159,39 +167,45 @@ export function mapSoon() {
     letGoLater();
   }).catch(() => {}); // opening the map asks again, and says why it cannot
 }
+// the next look at the map is there: { center, zoom }
+export function lookAt(at) { last = at; moved = true; made?.map?.jumpTo(at); }
 // after a lock nothing of where the person looked is left either
-export function forgetMap() { letMapGo(); warming?.remove(); last = null; planet = false; sheet?.remove(); sheet = null; }
+export function forgetMap() { letMapGo(); warming?.remove(); last = null; moved = false; planet = false; sheet?.remove(); sheet = null; }
 
 const points = (places) => ({
   type: "FeatureCollection",
-  features: places.map(([id, lat, lon, taken, month]) => ({ type: "Feature", properties: { id, taken, month }, geometry: { type: "Point", coordinates: [lon, lat] } })),
+  features: places.map(([id, lat, lon, taken, month], n) => ({ type: "Feature", properties: { id, taken, month, newest: n }, geometry: { type: "Point", coordinates: [lon, lat] } })),
 });
 // their data goes to the worker while the land is on its way: grouping
 // thousands of places takes it a while
-const grouped = (map, places) => { map.addSource("photos", { type: "geojson", cluster: true, clusterRadius: 48, clusterMaxZoom: 16, data: points(places) }); };
+const grouped = (map, places) => { map.addSource("photos", { type: "geojson", cluster: true, clusterRadius: 48, clusterMaxZoom: 16, clusterProperties: { newest: ["min", ["get", "newest"]] }, data: points(places) }); };
 function circles(map) {
   map.addLayer({ id: "photo-clusters", type: "circle", source: "photos", filter: ["has", "point_count"],
-    paint: { "circle-color": GREEN, "circle-radius": ["step", ["get", "point_count"], 16, 10, 18, 100, 22, 1000, 26], "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
+    paint: { "circle-color": GREEN, "circle-radius": ["step", ["get", "point_count"], 16, 10, 18, 100, 22], "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
   map.addLayer({ id: "photo-one", type: "circle", source: "photos", filter: ["!", ["has", "point_count"]],
     paint: { "circle-color": GREEN, "circle-radius": 8, "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
 }
-function clusters(map) {
+// one photo, and beside it those of its group, if it was opened from one
+const openOne = (p, among) => go("photo", { id: p.id, month: p.month, view: "timeline", tapped: performance.now(), onMap: { among } });
+// (`it`: the map as make() gives it)
+function clusters(it) {
+  const { map, box } = it;
   circles(map);
-  const source = map.getSource("photos");
-  const open = (p) => go("photo", { id: p.id, month: p.month, view: "timeline", tapped: performance.now() });
-  map.on("click", "photo-clusters", async (e) => {
-    const f = e.features[0];
-    const id = f.properties.cluster_id;
-    const zoom = await source.getClusterExpansionZoom(id);
-    if (zoom <= map.getMaxZoom() && zoom > map.getZoom()) { map.easeTo({ center: f.geometry.coordinates, zoom }); return; }
-    const leaves = await source.getClusterLeaves(id, Infinity, 0);
-    open(leaves.sort((a, b) => b.properties.taken - a.properties.taken)[0].properties);
+  const as = ([id, , , taken, month]) => ({ id, taken, month });
+  const press = async (group, newest) => {
+    const [, lat, lon] = it.places[newest];
+    it.keep = group === null ? null : [lon, lat];
+    if (group === null) { it.group(null); openOne(as(it.places[newest]), null); return; }
+    const all = (await map.getSource("photos").getClusterLeaves(group, Infinity, 0)).map((f) => as(it.places[f.properties.newest]));
+    it.group(all.sort((a, b) => b.taken - a.taken));
+  };
+  // a press on a circle whose picture is not there yet
+  map.on("click", (e) => {
+    const f = map.queryRenderedFeatures(e.point, { layers: ["photo-clusters", "photo-one"] })[0];
+    if (f) press(f.properties.cluster ? f.properties.cluster_id : null, f.properties.newest).catch(fail);
   });
-  map.on("click", "photo-one", (e) => open(e.features[0].properties));
-  for (const layer of ["photo-clusters", "photo-one"]) {
-    map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
-    map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
-  }
+  const over = pins(map, box, { photo: (n) => it.places[n] && as(it.places[n]), open: (pin) => press(pin.group, pin.newest).catch(fail) });
+  map.once("remove", () => over.leave());
 }
 
 // how many are in each: letters, so after the circles, which wait for none
@@ -220,10 +234,17 @@ function make([m, s], list) {
       const { map } = this, c = map.getCanvas();
       const other = Math.abs(c.clientWidth - box.clientWidth) > 0.5 || Math.abs(c.clientHeight - box.clientHeight) > 0.5;
       if (!other) { this.refit = false; return; }
+      // another shape than it had, and nobody moved it: all of them
+      const wide = c.clientWidth, high = c.clientHeight;
+      if (!moved && wide && (Math.abs(box.clientWidth - wide) > wide / 8 || Math.abs(box.clientHeight - high) > high / 8)) this.refit = Boolean(this.places.length);
       map.resize();
-      if (this.refit) map.fitBounds(bounds(list), { padding: 60, maxZoom: 12, animate: false });
+      if (this.refit) map.fitBounds(bounds(this.places), { padding: 60, maxZoom: 12, animate: false });
+      // moved by hand it stays, with the group whose photos are under it
+      else if (this.keep && !map.getBounds().contains(this.keep)) map.jumpTo({ center: this.keep });
       this.refit = false;
       if (map.isStyleLoaded() || this.drawn) map.redraw();
+      // and once more when the page has settled: the window may have emptied it again
+      requestAnimationFrame(() => { if (made === this && this.drawn) map.redraw(); });
     },
     // `then` once what `add` puts on the photos is drawn, or the map has
     // nothing left to do (it has no photos)
@@ -283,7 +304,7 @@ function make([m, s], list) {
       if (whole || made !== this) return;
       whole = true;
       phase("photos");
-      this.next(() => clusters(map), () => {
+      this.next(() => clusters(this), () => {
         phase("shown");
         counts(map);
         this.shown = true;
@@ -298,6 +319,7 @@ function make([m, s], list) {
       map.once("render", () => { phase("drawn"); this.drawn = true; this.onDrawn?.(); setTimeout(rest); });
     };
     map.on("sourcedata", some);
+    map.on("movestart", (e) => { if (e.originalEvent) moved = true; });
     map.on("moveend", () => { if (!this.away && box.isConnected) last = { center: map.getCenter(), zoom: map.getZoom() }; });
     map.once("style.load", () => phase("styled"));
     // the graphics card took its memory back: made anew at the next look
@@ -340,7 +362,8 @@ export const photoMap = {
   frame: "app",
   service: "Photos",
   ...searched,
-  render() {
+  // `group`: the photos of the group that was open, come back to
+  render({ group = null } = {}) {
     const t0 = performance.now();
     window.__map = { first: -1 };
     phase("click");
@@ -350,14 +373,23 @@ export const photoMap = {
     const count = el("span", { className: "ph-count" });
     const holder = el("div", { className: "ph-map-hold" });
     const says = (list) => { count.textContent = list.length === 1 ? "1 photo with a place" : list.length ? `${list.length.toLocaleString()} photos with places` : ""; };
-    const zoomIn = el("button", { type: "button", ariaLabel: "Zoom in", text: "+", onclick: () => made?.map.zoomIn() });
-    const zoomOut = el("button", { type: "button", ariaLabel: "Zoom out", text: "−", onclick: () => made?.map.zoomOut() });
+    const zoomIn = el("button", { type: "button", ariaLabel: "Zoom in", text: "+", onclick: () => { moved = true; made?.map.zoomIn(); } });
+    const zoomOut = el("button", { type: "button", ariaLabel: "Zoom out", text: "−", onclick: () => { moved = true; made?.map.zoomOut(); } });
+    // the photos of a group under the map, or none
+    let strip = null;
+    const group_ = (all) => {
+      strip?.leave();
+      strip = all && groupStrip(all, { open: (p) => openOne(p, all), close: () => group_(null) });
+      below.replaceChildren(...(strip ? [strip.el] : []));
+    };
+    this.ends = () => strip?.leave();
     // drawn: the first frame with any of the map on it
     const first = () => { if (window.__map.first < 0) window.__map.first = performance.now() - t0; };
     if (made) {
       says(made.places);
       // once the page it goes into is there, to have its size
       const it = made;
+      it.group = group_;
       queueMicrotask(() => { if (made === it && page.isConnected) it.show(holder, first); });
       // photos added or taken away since
       places().then((list) => {
@@ -371,25 +403,27 @@ export const photoMap = {
       if (!page.isConnected) return;
       says(list);
       made ??= make(p, list);
+      made.group = group_;
       made.show(holder, first);
     }).catch(fail);
     // only what needs someone: a map the weekly check could not repair
-    const sign = el("span", { className: "ph-map-sign" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }), sign);
+    const below = el("div", { className: "ph-group-hold" });
+    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count);
     status().then((st) => {
       planet = Boolean(st.planet);
       if (made) toPlanet(made, planet);
-      if (page.isConnected) sign.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
     }, () => {});
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address
     const osm = el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap",
       onclick: () => invoke("photos", { action: { do: "mapCopyright" } }).catch(fail) });
     const page = el("div", { className: "ph-page" }, side("map"), el("main", { className: "ph-main ph-main-map" }, head,
-      el("div", { className: "ph-map-wrap" }, holder, el("div", { className: "ph-map-zoom" }, zoomIn, zoomOut), osm)));
+      el("div", { className: "ph-map-wrap" }, holder, el("div", { className: "ph-map-zoom" }, zoomIn, zoomOut), osm), below));
+    if (group) group_(group);
     return page;
   },
   // kept a while, out of the page, for the way back
   leave() {
+    this.ends?.();
     open = false;
     made?.map.stop();
     made?.box.remove();
