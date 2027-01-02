@@ -139,7 +139,10 @@ with 20,000 made-up photos.
 - An empty library is three buttons: on a phone Back up this phone, Import
   from Google Photos, Add photos; on a computer Add photos, Import from Google
   Photos, Back up a folder.
-- A phone has a bar at the foot: Photos, Albums, Search, More.
+- On a phone the list of sections opens over the whole screen, from the button
+  left of the app's name (the kit's header). No bar of sections under the
+  header and none at the foot: the photos go down to the window's end. Monty is
+  the last line of that list, not on the photos.
 - Backup says first how much is backed up, and the timeline says it while it
   runs. How long Trash keeps photos is set in Trash.
 - Share, first in the viewer and in the selecting head: a family's or a
