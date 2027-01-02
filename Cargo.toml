@@ -204,6 +204,8 @@ opt-level = 0
 opt-level = 0
 [profile.test.package.commonty-app-keystore]
 opt-level = 0
+[profile.test.package.commonty-app-looks]
+opt-level = 0
 [profile.test.package.commonty-app-mail]
 opt-level = 0
 [profile.test.package.commonty-app-movies]

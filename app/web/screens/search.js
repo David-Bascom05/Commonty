@@ -12,21 +12,22 @@ import { ask, findable, labelOf, ownView, turn } from "../one-search.js";
 import { addChip, appsOf, goodness, inOrder, many, namedApp, said, same } from "../search-rules.js";
 
 adopt("one-search", `
+.results { flex: 1; padding: 32px 56px; display: flex; flex-direction: column; gap: 22px; }
+.results h1 { font-size: 24px; font-weight: 700; }
+.results h2 { font-size: 16px; font-weight: 700; }
 .offers { display: flex; flex-wrap: wrap; gap: 8px; }
 .offers:empty, .results .where:empty { display: none; }
-.offers button, .elsewhere { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
-.offers button:hover, .elsewhere:hover { background: var(--picked); }
-.offers button:focus-visible, .elsewhere:focus-visible, .shots button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.offers button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.offers button:hover { background: var(--picked); }
+.offers button:focus-visible, .shots button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .offers .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .offers .n { color: var(--ink-4); font-variant-numeric: tabular-nums; }
-.empty .elsewhere { display: flex; margin: 14px auto 0; }
-.elsewhere[hidden], .empty .elsewhere[hidden] { display: none; }
 .results .groups { display: flex; flex-direction: column; gap: 22px; }
 .results .add-friend { align-self: center; }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 4px; }
 .shots button { padding: 0; border: 0; background: var(--panel); aspect-ratio: 1; cursor: pointer; overflow: hidden; border-radius: 4px; }
 .shots img { display: block; width: 100%; height: 100%; object-fit: cover; }
-@media (max-width: 720px) { .offers { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; } .offers button { flex: none; min-height: 44px; border-radius: 22px; } .elsewhere { min-height: 44px; } .shots { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 720px) { .results { padding: 20px 16px; } .offers { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; } .offers button { flex: none; min-height: 44px; border-radius: 22px; } .shots { grid-template-columns: repeat(3, 1fr); } }
 `);
 
 // of one app among others, and alone
@@ -101,13 +102,13 @@ export const search = {
     const all = () => [...new Set([...inHomeOrder(catalog).map((a) => a.key), "people"])].filter((a) => (can.includes(a) || older[a]) && inSpaces(a).length);
 
     const row = (app, space, h, q) => {
-      const b = el("button", { type: "button", className: `hit${h.person ? " person" : ""}`, onclick: async () => { if (!h.person) await pickSpace(space.id); go(...h.open); } },
+      const b = el("button", { type: "button", className: `hit${h.person ? " person" : ""}`, onclick: async () => { if (!h.person) await pickSpace(space.id); go(...h.open); } }, // a whole row, with its icon, line and day
         icon(app === "files" ? "file" : appOf(app).icon), el("span", { className: "what" }, el("b", { text: h.title, title: h.title }), el("span", { text: h.under ?? "", title: h.under ?? "" }),
           spaces.length > 1 && !h.person ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: h.at ? when(h.at, app === "mail") : "" }));
       if (h.line) { b.classList.add("said"); b.append(lineOf({ ...h.line, query: q })); }
       return b;
     };
-    const shot = (h, url) => el("button", { type: "button", ariaLabel: h.title, title: [h.title, h.under].filter(Boolean).join(" · "), onclick: () => go(...h.open) },
+    const shot = (h, url) => el("button", { type: "button", ariaLabel: h.title, title: [h.title, h.under].filter(Boolean).join(" · "), onclick: () => go(...h.open) }, // a picture is all there is to press
       el("img", { src: url(h.picture), alt: "", loading: "lazy", draggable: false, onerror: (e) => e.target.remove() }));
 
     const group = (g, alone, q) => {
@@ -122,7 +123,7 @@ export const search = {
         shots ? el("div", { className: "shots" }, ...shown.map((h) => shot(h, g.url))) : el("div", { className: "card" }, ...shown.map((h) => row(g.app, h.space, h, q))));
     };
 
-    const offer = (c, n) => el("button", { type: "button", onclick: () => narrow(addChip(p.chips, c)) },
+    const offer = (c, n) => el("button", { type: "button", onclick: () => narrow(addChip(p.chips, c)) }, // a chip to add: the kit's are those picked already
       icon(c.kind ? "filter" : appOf(c.app).icon, 16), el("span", { className: "t", text: c.kind ? labelOf(c) : appOf(c.app).name }), n ? el("span", { className: "n", text: n.toLocaleString() }) : null);
 
     async function draw(entered = false) {
@@ -186,9 +187,9 @@ export const search = {
     const failed = (app, e) => { if (wrong.has(app)) return; wrong.add(app); fail(e); };
     // with none in the apps chosen: how many there are in the others
     const others = (q, apps, t) => {
-      const b = el("button", { type: "button", className: "elsewhere", hidden: true, onclick: () => narrow([]) });
+      const b = el("c-button", { label: "", variant: "secondary", className: "elsewhere", hidden: true, onclick: () => narrow([]) });
       let n = 0;
-      for (const a of apps.filter((x) => can.includes(x))) for (const s of inSpaces(a)) ask(a, q, { space: s.id ?? "", most: ALONE, turn: t }).then((f) => { n += many(f); b.textContent = `${said(n)} in other apps`; b.hidden = !n; }, (e) => console.info("search: elsewhere", a, e));
+      for (const a of apps.filter((x) => can.includes(x))) for (const s of inSpaces(a)) ask(a, q, { space: s.id ?? "", most: ALONE, turn: t }).then((f) => { n += many(f); b.label = `${said(n)} in other apps`; b.hidden = !n; }, (e) => console.info("search: elsewhere", a, e));
       return b;
     };
 
