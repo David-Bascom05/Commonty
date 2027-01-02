@@ -51,11 +51,12 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode(&m.rgb, m.width as u32, m.height as u32, image::ExtendedColorType::Rgb8).unwrap();
         (out, m.found)
     };
-    let ((one, found), (two, _)) = (photo(4), photo(8));
+    let ((one, found), (two, _), (three, _)) = (photo(4), photo(8), photo(6));
     let told = Arc::new(Told { found, asked: AtomicUsize::new(0) });
     let asked = || told.asked.load(Ordering::SeqCst);
     let ask = |v: Value| d.photos(&v);
-    let a = d.photos_add(vec![("one.jpg".into(), one, 1_700_000_000), ("two.jpg".into(), two, 1_700_000_100)]).unwrap();
+    let a = d.photos_add(vec![("one.jpg".into(), one, 1_700_000_000), ("two.jpg".into(), two, 1_700_000_100), ("three.jpg".into(), three, 1_700_000_200)]).unwrap();
+    let third = a[2]["id"].as_str().unwrap().to_string();
     let (id, secret) = (a[0]["id"].as_str().unwrap().to_string(), a[1]["id"].as_str().unwrap().to_string());
     let program = |v: Value| match d.photos_agent(parse(&serde_json::to_vec(&v).unwrap())?, "test", &Grant::all(), None, &mut |_| panic!("nothing is asked"))? {
         Reply::Json(v) | Reply::Then(v, _) => Ok::<_, String>(v),
@@ -93,6 +94,27 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     let outside = d.photos_agent(parse(&serde_json::to_vec(&json!({ "do": "photos.faces", "id": id })).unwrap()).unwrap(), "test", &elsewhere, None, &mut |_| Ok(true));
     assert!(outside.is_err_and(|e| e.contains("no such photo")));
 
+    // nor of the makeup in a photo it may not see: refused before anybody is
+    // looked for in it, and Hidden's is not there for the window either
+    let copy = |from: &str| json!({ "do": "photos.edit", "id": id, "preview": true, "portrait": [{ "person": 1, "look": { "from": from } }] });
+    let was = asked();
+    assert!(program(copy(&secret)).unwrap_err().contains("no such photo") && ask(json!({ "do": "portraitLook", "id": secret })).unwrap_err().contains("no such photo"));
+    assert_eq!(asked(), was);
+    // one given an album copies from the photos in it, and from no other
+    let album = "a".repeat(32);
+    ask(json!({ "do": "albumNew", "album": album, "name": "Mine" })).unwrap();
+    ask(json!({ "do": "albumAdd", "album": album, "ids": [id] })).unwrap();
+    let some = Grant { write: true, edit: true, albums: Some(vec![album]) };
+    let by = |from: &str| d.photos_agent(parse(&serde_json::to_vec(&copy(from)).unwrap()).unwrap(), "test", &some, None, &mut |_| Ok(true)).map(|_| ()).unwrap_err();
+    assert!(by(&third).contains("no such photo"));
+    assert_eq!(asked(), was);
+    assert!(by(&id).contains("no makeup"));
+    let was = was + 1;
+    // (the made-up face wears none)
+    assert!(program(copy(&id)).unwrap_err().contains("no makeup") && ask(json!({ "do": "portraitLook", "id": id })).unwrap_err().contains("no makeup"));
+    assert_eq!((asked(), held(&d), stored().len()), (was + 2, 1, 0), "nothing of them is held");
+    let was = asked();
+
     // only a program that may edit, and only seen with preview
     let smooth = |more: Value| { let mut v = json!({ "do": "photos.edit", "id": id, "portrait": [{ "person": 1, "skin": { "smooth": 30, "blemishes": 50 } }] }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); v };
     assert!(d.photos_agent(parse(&serde_json::to_vec(&smooth(json!({}))).unwrap()).unwrap(), "test", &Grant::read_only(), None, &mut |_| Ok(true)).is_err());
@@ -111,7 +133,7 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     assert_eq!(held(&d), 0, "let go with the editor");
     ask(json!({ "do": "look", "id": id, "recipe": edits["edits"] })).unwrap();
     assert!(program(json!({ "do": "photos.edit", "id": id, "portrait": [{ "person": 1, "teeth": { "white": 20 } }] })).is_ok());
-    assert_eq!(asked(), 1);
+    assert_eq!(asked(), was);
 
     // hidden: no program, and not the window until Hidden is open
     let hidden = || ask(json!({ "do": "portraitPeople", "id": secret }));
@@ -119,9 +141,9 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     d.photos_open_hidden(&pin()).unwrap();
     ask(json!({ "do": "open", "view": "hidden" })).unwrap();
     assert!(program(json!({ "do": "photos.faces", "id": secret })).unwrap_err().contains("no such photo"));
-    assert_eq!(asked(), 1, "opening Hidden looks for nobody");
+    assert_eq!(asked(), was, "opening Hidden looks for nobody");
     hidden().unwrap();
-    assert_eq!((asked(), held(&d)), (2, 1));
+    assert_eq!((asked(), held(&d)), (was + 1, 1));
     d.photos_close_hidden().unwrap();
     assert!(held(&d) == 0 && hidden().is_err());
 

@@ -37,6 +37,7 @@ crate::ask: pub trait Seen
 crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
 crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
 crate::ask: pub trait Seen :: fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String>
+crate::ask: pub trait Seen :: fn people_of(&self, _id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String>
 crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
 crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::deep: impl Deep
@@ -67,6 +68,9 @@ crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
 crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait: pub use ask::look_of
+crate::portrait: pub use worn::worn
+crate::portrait::ask: pub fn look_of(img: &image::RgbImage, people: &[Person], face: Option<usize>) -> Result<Value, String>
 crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)>
 crate::portrait::bends: impl Frame
@@ -103,7 +107,11 @@ crate::portrait::makeup: pub fn foundation(s: &mut Sheet, skin: &Skin, one: &One
 crate::portrait::makeup: pub fn ink(c: [u8; 3]) -> [f32; 3]
 crate::portrait::makeup: pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment)
 crate::portrait::makeup: pub fn lens(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn lids_of(p: &Places, skin: &Skin) -> Plane
+crate::portrait::makeup: pub fn lips_of(s: &Sheet, p: &Places, skin: &Skin) -> Plane
 crate::portrait::makeup: pub fn mend(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)
+crate::portrait::makeup: pub fn rich(mid: f32) -> f32
+crate::portrait::makeup: pub fn rims_of(p: &Places) -> Plane
 crate::portrait::makeup: pub struct Pigment
 crate::portrait::makeup: pub struct Pigment :: pub body: f32
 crate::portrait::makeup: pub struct Pigment :: pub mid: f32
@@ -217,6 +225,7 @@ crate::portrait::skin: pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32
 crate::portrait::skin: pub fn tone(s: &mut Sheet, skin: &Skin, one: &One)
 crate::portrait::skin: pub fn under(s: &mut Sheet, p: &Places, skin: &Plane, one: &One)
 crate::portrait::skin: pub fn wrinkles(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::worn: pub fn worn(p: &Picture, who: &Person) -> Option<Value>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>

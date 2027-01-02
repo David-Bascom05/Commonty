@@ -65,6 +65,14 @@ fn look(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Here>, String> {
     Ok(Arc::new(Here { people: found.people, marks }))
 }
 
+/// The people in a picture of another photo, as it is shown: nothing of them
+/// is held. Who asks has checked that the caller may see it.
+pub fn people_in(device: &Device, img: &commonty_photos_render::RgbImage) -> Result<Vec<Person>, String> {
+    let found = finder(device)?.find(&Seen { w: img.width() as usize, h: img.height() as usize, rgb: img.as_raw() })?;
+    found.check()?;
+    Ok(found.people)
+}
+
 // read for one photo and let go: 31 MB of files, a tenth of a second
 fn finder(device: &Device) -> Result<Arc<dyn Finder>, String> {
     #[cfg(test)]
@@ -131,9 +139,10 @@ pub fn faces(here: &Here) -> Value {
 
 /// What the editor's tab asks; None where it is not about Portrait.
 /// "portrait": the models' state, and the sliders there are. "portraitGet":
-/// fetches the models. "portraitPeople": who is in the photo.
+/// fetches the models. "portraitPeople": who is in the photo. "portraitLook":
+/// the makeup in another photo, `id`, as a look.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
-    matches!(what, "portrait" | "portraitGet" | "portraitPeople").then(|| {
+    matches!(what, "portrait" | "portraitGet" | "portraitPeople" | "portraitLook").then(|| {
         if what == "portraitPeople" {
             let (i, p) = (crate::photos::id(action)?, library_of(device)?);
             let may = || p.read().check(&[i], device.hidden_open());
@@ -143,6 +152,13 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
             if let Err(e) = may() { leave(device, Some(&i)); return Err(e); }
             let all: Vec<Value> = here.people.iter().zip(&here.marks).enumerate().map(|(n, (p, marks))| { let mut v = box_of(p); v["person"] = (n + 1).into(); v["found"] = json!(p); v["marks"] = json!(marks); v }).collect();
             return Ok(json!({ "people": all }));
+        }
+        if what == "portraitLook" {
+            let (id, lib) = (crate::photos::id(action)?, library_of(device)?);
+            let grant = commonty_agent::proto::Grant::all();
+            // as a program that was given them all: nothing of Hidden or Trash
+            let img = commonty_photos_render::ask::Seen::other(&crate::photos_agent::Screen::of(&lib.read(), Store(device), &grant, id), &hex::encode(id))?;
+            return commonty_photos_render::portrait::look_of(&img, &people_in(device, &img)?, None);
         }
         if what == "portraitGet" { get(device)?; }
         let mut said = state(device)?;
