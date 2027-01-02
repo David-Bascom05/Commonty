@@ -25,7 +25,8 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
     let source: &[u8] = match kind {
         commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
         | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
-        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif => return crate::taken::opened(original),
+        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif
+        | commonty_photos_core::kept::Kind::Heic => return crate::taken::opened(original),
         k if commonty_photos_core::raw::is_raw(k) => commonty_photos_core::raw::preview(original).ok_or("a raw file without a preview")?,
         _ => return Err("not a picture this device draws".into()),
     };
@@ -34,7 +35,7 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 }
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
-/// device does not draw
+/// device does not draw. A photo's brighter part (Ultra HDR) goes with it.
 pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { edited_with(original, recipe, None, &Bare) }
 
 /// The same of a smaller picture of the photo, whose original is `whole`.
@@ -49,7 +50,7 @@ pub fn edited_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, 
     jpeg_encoder::Encoder::new(&mut out, 92)
         .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok(if whole.is_none() { crate::hdr::kept(original, recipe, out, kept) } else { out })
 }
 
 /// The same, its pixels: the one way an edit is drawn, for a file, the deep
@@ -82,16 +83,22 @@ pub fn drawn_on(mut img: RgbImage, recipe: &Recipe, whole: Option<(u32, u32)>, k
 fn finished(img: RgbImage, recipe: &Recipe, kept: &dyn Kept) -> Result<RgbImage, String> {
     let mut img = framed(img, recipe);
     adjust(&mut img, recipe);
+    marked(&mut img, recipe, kept)?;
+    Ok(img)
+}
+
+/// What is covered and blurred in it, and its marks, on a picture that is `framed`.
+pub(crate) fn marked(img: &mut RgbImage, recipe: &Recipe, kept: &dyn Kept) -> Result<(), String> {
     let w = img.width() as f32;
-    crate::put::cover(&mut img, recipe);
+    crate::put::cover(img, recipe);
     // the photo is blurred, never the marks on it: under them all
     for m in &recipe.markup {
-        if let Mark::Blur { rect, size } = m.plain() { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+        if let Mark::Blur { rect, size } = m.plain() { blur(img, (rect.x, rect.y, rect.w, rect.h), size * w); }
     }
     for m in &recipe.markup {
-        match m { Mark::Put(p) => crate::put::draw(&mut img, p, kept)?, m => draw(&mut img, m, w)? }
+        match m { Mark::Put(p) => crate::put::draw(img, p, kept)?, m => draw(img, m, w)? }
     }
-    Ok(img)
+    Ok(())
 }
 
 /// Turned, straightened, set upright and cropped as the edit says.

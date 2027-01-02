@@ -2,7 +2,7 @@
 use commonty_photos_render::{source, taken, Photo};
 
 // kinds that may hold more than the screen's picture of them has
-const MORE: &[&str] = &["avif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw"];
+const MORE: &[&str] = &["avif", "heic", "heif", "jxl", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw"];
 // the screen's picture on its longer side
 const SCREEN: u32 = 2560;
 

@@ -14,11 +14,12 @@ mod crop;
 mod deep;
 mod edit;
 mod background;
+mod filters;
+mod hdr;
 mod looked;
-mod seen;
 mod over;
 mod remove;
-mod filters;
+mod seen;
 mod sharper;
 pub mod light;
 pub mod lines;
@@ -98,7 +99,7 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 }
 
 /// The renditions of a photo, or an error for a file that is not one this
-/// device can draw (a video, HEIC): the caller keeps the original anyway.
+/// device can draw (a video): the caller keeps the original anyway.
 /// A raw file's are made from its largest preview (`raw::preview`).
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);

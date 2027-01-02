@@ -162,7 +162,6 @@ Tests: in `heic.rs` and `system/linux.rs`, with files of libheif.
 Open: Windows, macOS and Android are compiled, and were not run. See-through parts are
 not read on Linux and Windows. Writing HEIC, which macOS can do.
 
-
 ## In the editor
 
 `core/photos/render/src/taken.rs` opens an edit's original for the stages (#2451): its
@@ -171,7 +170,7 @@ screen's (sRGB, 8 bits) goes in as it did, pixel for pixel, and so does every ph
 without a tool set.
 
 The editor draws on the screen's picture, which is sRGB with 8 bits. For the kinds that
-hold more (raw files, TIFF, JPEG XL, AVIF) it draws on the original instead, made as
+hold more (raw files, TIFF, JPEG XL, AVIF, HEIC) it draws on the original instead, made as
 small as the screen's picture (`app/photos/src/photos_types.rs`), and the eyedropper
 reads the same. So what is seen is what is exported. Where the original is not to be
 had it draws on the screen's picture, and the export may differ.
@@ -181,3 +180,32 @@ sRGB, as its export's are at the end: they differ where an edit brings such a co
 back. A raw file without a tool set is exported as its camera's picture, so the first
 tool changes its look. The first tool on a Fujifilm raw file waits 21 s. An edit holds
 the photo's light twice, 24 bytes a pixel.
+
+## Ultra HDR
+
+A phone's JPEG can hold a second, small picture that says how many times brighter each
+place is on a screen that can show it. `core/photos/types/src/gain.rs` reads it in the two
+forms there are, Google's XMP and ISO 21496-1, and writes both; no library. It is found
+by where the first JPEG ends, as programs that change a file often leave the written
+places wrong.
+
+**Through an edit** (`core/photos/render/src/hdr.rs`): the edit is drawn twice at the
+small picture's size, on the photo and on the photo with its brighter part, and what
+then differs is the edited photo's. So it follows every tool, also those made later, and
+none has to know of it. Framing, blurs and marks go through the code the photo itself
+goes through. A tool makes the photo darker or lighter; how much brighter than the
+white beside it a lamp is stays as it was, where the tool leaves it.
+
+| Threat | Test |
+|---|---|
+| A face blurred in the photo is seen in the small picture | `what_is_hidden_is_hidden_in_it_too` |
+| A second picture that says it is gigabytes | `a_second_picture_too_large_is_not_decoded` |
+| Numbers that are none or past any screen | `numbers_in_lists_and_elements_are_read`, `damaged_gains` |
+
+Checked with libultrahdr 1.4.0, both ways, on a photo of 12 million pixels: it reads
+what is written here, whole, cropped and turned, and with Exposure. Finding and reading
+the small picture takes 0.04 s; the whole export 0.8 s, 1.4 s with a tool (not built for
+speed).
+
+A JPEG keeps it. A copy as PNG, TIFF or AVIF does not yet. Apple's own form, in its
+HEIC and older JPEGs, is not read yet; nor is a file whose first picture is the HDR one.
