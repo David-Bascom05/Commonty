@@ -27,6 +27,7 @@ crate: pub mod portrait
 crate: pub mod portrait_looks
 crate: pub mod preset
 crate: pub mod put
+crate: pub mod portrait_shapes
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod similar
@@ -796,6 +797,7 @@ crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: p
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub found: Person
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub marks: Vec<Spot>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub person: u32
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub push: Vec<Stroke>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub spots: Vec<Spot>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait :: pub hold: Vec<Stroke>
@@ -842,6 +844,8 @@ crate::put: impl Put :: pub fn cover(&self) -> Option<Cover>
 crate::put: impl Put :: pub fn hides(&self) -> bool
 crate::put: impl Put :: pub fn kind(&self) -> &str
 crate::put: pub const KINDS: [&str; 3]
+crate::portrait_shapes: pub fn all() -> impl Iterator<Item = (&'static str, &'static str, Map<String, Value>)>
+crate::portrait_shapes: pub fn asked(v: &Value) -> Result<Map<String, Value>, String>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf

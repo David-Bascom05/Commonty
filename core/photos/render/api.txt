@@ -211,6 +211,12 @@ crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen
 crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool]) -> Vec<(i32, i32)>
 crate::portrait::bends: impl Frame
 crate::portrait::bends: pub fn face(one: &One, head: &Head, field: &mut Field)
+crate::portrait::body: #[derive(Clone)] pub struct Frame
+crate::portrait::body: #[derive(Clone)] pub struct Frame :: pub long: f32
+crate::portrait::body: impl Frame
+crate::portrait::body: impl Frame :: pub fn of(one: &One, head: Option<&Head>, size: (u32, u32)) -> Option<Frame>
+crate::portrait::body: pub fn body(one: &One, f: &Frame, field: &mut Field)
+crate::portrait::body: pub fn push(lines: &[Stroke], size: (u32, u32), field: &mut Field)
 crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
 crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
 crate::portrait::hair: impl Hair
@@ -288,6 +294,7 @@ crate::portrait::shape: impl Bent
 crate::portrait::shape: impl Field
 crate::portrait::shape: impl Field :: pub fn add(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
 crate::portrait::shape: impl Field :: pub fn is_empty(&self) -> bool
+crate::portrait::shape: impl Field :: pub fn then(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
 crate::portrait::shape: pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi): ((f32, f32), (f32, f32)), eyes: f32, keep: &(impl Fn(f32, f32) -> f32 + Sync))
 crate::portrait::shape: pub type Way = Box<dyn Fn(f32, f32) -> (f32, f32) + Sync + Send>
 crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved
@@ -344,6 +351,7 @@ crate::portrait::sheet: pub struct Sheet :: pub was: [Plane; 3]
 crate::portrait::skin: pub fn even(s: &mut Sheet, e: f32, skin: &Skin, k: f32)
 crate::portrait::skin: pub fn glow(s: &mut Sheet, p: &Places, skin: &Plane, k: f32)
 crate::portrait::skin: pub fn plump(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::skin: pub fn puff(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
 crate::portrait::skin: pub fn shine(s: &mut Sheet, e: f32, skin: &Skin, k: f32)
 crate::portrait::skin: pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32)
 crate::portrait::skin: pub fn tone(s: &mut Sheet, skin: &Skin, one: &One)

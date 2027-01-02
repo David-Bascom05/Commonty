@@ -977,7 +977,7 @@ fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>(
 // what of `photos edit` is a person's: photos.edit's "portrait"
 fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
     let mut one = serde_json::Map::new();
-    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup", "face", "nose", "mouth"] {
+    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup", "face", "nose", "mouth", "body"] {
         let Some(all) = named.get(group) else { continue };
         let mut sliders = serde_json::Map::new();
         for s in all.split(',') {
@@ -999,6 +999,7 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
         let (name, much) = v.split_once('/').map_or((v.as_str(), None), |(n, k)| (n, Some(k)));
         one.insert("look".into(), match (name.trim(), much) { ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
     }
+    if let Some(v) = named.get("ready-shape") { let (name, much) = v.split_once('/').unwrap_or((v, "100")); one.insert("shape".into(), json!({ "name": name.trim(), "much": number(much)? })); }
     if let Some(v) = named.get("retouch") { one.insert("auto".into(), number(v)?); }
     let numbers = |v: &str| v.split(',').map(number).collect::<Result<Vec<_>, _>>();
     let line = |v: &str| { let n = numbers(v)?; if n.len() < 3 || n.len() % 2 == 0 { return Err("a brush line is r,x,y,...".to_string()); } Ok(json!([{ "r": n[0], "at": n[1..].chunks(2).collect::<Vec<_>>() }])) };
@@ -1008,6 +1009,7 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
         one.insert("spots".into(), n.chunks(3).collect::<Vec<_>>().into());
     }
     if let Some(v) = named.get("conceal") { one.insert("conceal".into(), line(v)?); }
+    if let Some(v) = named.get("push") { one.insert("push".into(), line(v)?); }
     let who = named.get("person");
     if who.is_some() && one.is_empty() { return Err("say what to do with this person".into()); }
     let mut all = Vec::new();
@@ -1859,6 +1861,8 @@ mod tests {
         assert!(look("evening/much").is_err());
         let bent = portrait(&named(&[("person", "1"), ("face", "width=-20,v=10"), ("nose", "wings=-30"), ("mouth", "smile=15"), ("eyes", "size.left=10")])).unwrap().unwrap();
         assert_eq!((&bent[0]["face"], &bent[0]["nose"]["wings"], &bent[0]["mouth"]["smile"], &bent[0]["eyes"]["size"]["left"]), (&json!({ "width": { "much": -20.0 }, "v": { "much": 10.0 } }), &json!({ "much": -30.0 }), &json!({ "much": 15.0 }), &json!(10.0)));
+        let shaped = portrait(&named(&[("ready-shape", "slim/60"), ("body", "waist=-10"), ("push", "0.1,0.4,0.5,0.45,0.5")])).unwrap().unwrap();
+        assert_eq!((&shaped[0]["shape"], &shaped[0]["push"]), (&json!({ "name": "slim", "much": 60.0 }), &json!([{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]] }])));
         assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());
     }
 

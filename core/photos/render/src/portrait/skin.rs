@@ -160,6 +160,17 @@ pub fn plump(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     } }
 }
 
+/// A lid that stands out over the eye: laid back to the shade round it.
+pub fn puff(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
+    for (side, ids) in [&[56usize, 28, 27, 29][..], &[286, 258, 257, 259]].into_iter().enumerate() {
+        let k = one.much("eyes", "puff").side(side == 1);
+        if k <= 0.0 { continue; }
+        let on = p.near(ids, 0.13);
+        let (soft, round) = two(|| s.now[0].blur_in(&skin.face, 0.03 * p.e), || s.now[0].blur_in(&skin.face, 0.20 * p.e));
+        for i in 0..on.v.len() { let w = on.v[i] * skin.face.v[i] * k; s.now[0].v[i] -= ((soft.v[i] - round.v[i]).max(0.0) * 0.75 + 0.09) * w; }
+    }
+}
+
 /// The dark under the eyes, drawn to the cheek's own shade and colour.
 pub fn under(s: &mut Sheet, p: &Places, skin: &Plane, one: &One) {
     for side in 0..2 {

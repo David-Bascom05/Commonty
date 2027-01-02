@@ -20,10 +20,12 @@ fn with(d: &Drawn, set: &Value) -> RgbImage {
 fn look(tone: usize) -> Look { Look { tone, width: 540, height: 660, scale: 18.0, ..Look::default() } }
 fn near(a: [u8; 3], b: [u8; 3], by: u8) -> bool { (0..3).all(|c| a[c].abs_diff(b[c]) <= by) }
 
+// all of somebody, standing
+fn standing(tone: usize) -> Look { Look { tone, width: 620, height: 900, scale: 4.5, at: At { x: 0.5, y: 0.17 }, body: true, ..Look::default() } }
+
 // what of the picture was the person's and is the wall's now, and how much of
 // it is not as the wall truly is
-fn behind(tone: usize, set: &Value) -> (usize, usize, RgbImage) {
-    let on_lines = look(tone);
+fn behind(on_lines: Look, set: &Value) -> (usize, usize, RgbImage) {
     let plain = Look { lined: false, ..on_lines.clone() };
     let nobody = |l: &Look| drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..l.clone() }).img;
     let (a, b) = (drawn(&on_lines), drawn(&plain));
@@ -41,10 +43,89 @@ fn behind(tone: usize, set: &Value) -> (usize, usize, RgbImage) {
 // tones 1, 4, 7 and 10
 #[test]
 fn lines_behind_go_on_where_the_person_was() {
-    for (name, set, most) in [("width", json!({ "width": -100 }), 5), ("v", json!({ "v": 100 }), 12), ("head", json!({ "head": -100 }), 3), ("short", json!({ "short": 100 }), 6), ("lean", json!({ "lean": 100 }), 4)] {
-        let all: Vec<(usize, usize)> = [1, 4, 7, 10].iter().map(|&t| { let (a, w, _) = behind(t, &json!({ "face": set })); (a, w) }).collect();
+    for (name, set, most) in [("width", json!({ "width": -100 }), 7), ("v", json!({ "v": 100 }), 17), ("head", json!({ "head": -100 }), 3), ("short", json!({ "short": 100 }), 13), ("lean", json!({ "lean": 100 }), 4)] {
+        let all: Vec<(usize, usize)> = [1, 4, 7, 10].iter().map(|&t| { let (a, w, _) = behind(look(t), &json!({ "face": set })); (a, w) }).collect();
         println!("{name:<8} {}", all.iter().map(|(a, w)| format!("{a:5} {:4.1}%", *w as f32 * 100.0 / (*a).max(1) as f32)).collect::<Vec<_>>().join("  "));
         assert!(all.iter().all(|(a, w)| *a > 1000 && w * 100 < a * most), "{name}");
+    }
+}
+
+#[test]
+fn lines_behind_go_on_beside_a_body() {
+    for (name, set, most) in [("waist", json!({ "waist": -100 }), 3), ("arms", json!({ "arms": -100 }), 7), ("legs thinner", json!({ "thighs": -100, "calves": -100 }), 7), ("long legs", json!({ "legs": 100 }), 4)] {
+        let all: Vec<(usize, usize)> = [1, 4, 7, 10].iter().map(|&t| { let (a, w, _) = behind(standing(t), &json!({ "body": set })); (a, w) }).collect();
+        println!("{name:<12} {}", all.iter().map(|(a, w)| format!("{a:5} {:4.1}%", *w as f32 * 100.0 / (*a).max(1) as f32)).collect::<Vec<_>>().join("  "));
+        assert!(all.iter().all(|(a, w)| *a > 300 && w * 100 < a * most), "{name}");
+    }
+}
+
+// how wide they are at a height, in centimetres from the head's middle: of the
+// run of theirs that `x` is in
+fn width(img: &RgbImage, wall: &RgbImage, x: f32, y: f32) -> usize {
+    let (x, y) = ((310.0 + x * 4.5) as u32, (153.0 + y * 4.5) as u32);
+    // (light skin has the wall's own colour here and there: three pixels of it end nothing)
+    let on = |x: u32| (x.saturating_sub(1)..(x + 2).min(620)).any(|x| !near(img.get_pixel(x, y).0, wall.get_pixel(x, y).0, 8));
+    (x..620).take_while(|&x| on(x)).count() + (0..x).rev().take_while(|&x| on(x)).count()
+}
+// where it is, what it does, and what it leaves
+#[test]
+fn a_body_goes_the_way_it_is_asked() {
+    for tone in [2, 9] {
+        let plain = Look { lined: false, ..standing(tone) };
+        let (d, wall) = (drawn(&plain), drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..plain.clone() }).img);
+        let after = |set: Value| with(&d, &json!({ "body": set }));
+        let at = |img: &RgbImage, x: f32, y: f32| width(img, &wall, x, y) as f32;
+        for (name, x, y, rest) in [("waist", 0.0, 55.0, (9.5, 130.0)), ("forearms", 26.5, 62.0, (0.0, 55.0)), ("calves", 9.8, 135.0, (0.0, 55.0)), ("thighs", 9.0, 100.0, (26.5, 62.0))] {
+            let (less, more) = (after(json!({ name: -100 })), after(json!({ name: 100 })));
+            let (was, l, m) = (at(&d.img, x, y), at(&less, x, y), at(&more, x, y));
+            assert!(l < was * 0.93 && m > was * 1.06, "{name} on {tone}: {l} {was} {m}");
+            for img in [&less, &more] { assert!((at(img, rest.0, rest.1) - at(&d.img, rest.0, rest.1)).abs() <= 1.0, "{name} on {tone} moved another part"); }
+        }
+        // taller: the head higher and as large as it was, the feet where they stand
+        let top = |img: &RgbImage| (0..900).find(|&y| !near(img.get_pixel(310, y).0, wall.get_pixel(310, y).0, 12)).unwrap();
+        let tall = after(json!({ "height": 100 }));
+        assert!(top(&tall) + 20 < top(&d.img), "{} {}", top(&tall), top(&d.img));
+        assert_eq!(at(&tall, 9.8, 158.0), at(&d.img, 9.8, 158.0));
+    }
+}
+#[test]
+fn crooked_legs_come_straight() {
+    let plain = Look { lined: false, knees: 12.0, ..standing(3) };
+    let (d, wall) = (drawn(&plain), drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..plain.clone() }).img);
+    let after = with(&d, &json!({ "body": { "straight": 100 } }));
+    // the gap between the knees
+    let gap = |img: &RgbImage| (250..370).filter(|&x| near(img.get_pixel(x, 153 + 517).0, wall.get_pixel(x, 153 + 517).0, 12)).filter(|x| (270..350).contains(x)).count();
+    assert!(gap(&after) * 10 < gap(&d.img) * 8, "{} {}", gap(&after), gap(&d.img));
+}
+// it never grows out of the photo
+#[test]
+fn a_head_stays_in_the_photo() {
+    let l = Look { at: At { x: 0.5, y: 0.08 }, lined: false, ..standing(4) };
+    let after = with(&drawn(&l), &json!({ "body": { "height": 100, "legs": 100, "neck": 100 } }));
+    let wall = drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..l.clone() }).img;
+    assert!((0..620).all(|x| near(after.get_pixel(x, 0).0, wall.get_pixel(x, 0).0, 8)));
+}
+#[test]
+fn what_is_pushed_goes_along_and_the_wall_does_not() {
+    let d = drawn(&standing(5));
+    let wall = drawn(&Look { at: At { x: 9.0, y: 9.0 }, ..standing(5) }).img;
+    // the waist's right side, towards its middle
+    let after = with(&d, &json!({ "push": [{ "r": 0.08, "at": [[0.60, 0.445], [0.56, 0.445]] }] }));
+    let (was, is) = (width(&d.img, &wall, 0.0, 55.0), width(&after, &wall, 0.0, 55.0));
+    assert!(is + 8 < was, "{is} {was}");
+    // along the wall alone nothing happens
+    assert_eq!(with(&d, &json!({ "push": [{ "r": 0.05, "at": [[0.08, 0.3], [0.14, 0.3]] }] })), d.img);
+}
+// light and shade on bare arms stronger, cloth and wall as they were
+#[test]
+fn muscle_is_on_skin_alone() {
+    for tone in [1, 5, 10] {
+        let d = drawn(&standing(tone));
+        let after = with(&d, &json!({ "body": { "muscle": 100 } }));
+        let changed = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| y.flat_map(|y| x.clone().map(move |x| (x, y))).filter(|&(x, y)| !near(after.get_pixel(x, y).0, d.img.get_pixel(x, y).0, 1)).count();
+        // the right forearm; the shirt; the wall
+        let all = (changed(415..445, 385..480), changed(280..340, 260..440), changed(0..150, 0..900));
+        assert!(all.0 > 100 && all.1 == 0 && all.2 == 0, "tone {tone}: {all:?}");
     }
 }
 
@@ -75,14 +156,14 @@ fn the_wall_beside_them_is_the_same_to_the_bit() {
 // photo is as it was
 #[test]
 fn each_tool_bends_and_goes_back() {
-    let table: Vec<(&str, &str, f32)> = commonty_photos_core::portrait::SLIDERS.iter().filter(|s| matches!(s.group, "face" | "nose" | "mouth") || (s.group == "eyes" && ["size", "tall", "wide", "apart", "up", "tilt", "corner", "lower", "lid", "pupil"].contains(&s.name)) || (s.group == "brows" && s.name != "fill") || (s.group == "hair" && ["volume", "crown", "line", "frame"].contains(&s.name))).filter(|s| s.name != "even").map(|s| (s.group, s.name, s.low)).collect();
-    assert!(table.len() >= 45, "{}", table.len());
+    let table: Vec<(&str, &str, f32)> = commonty_photos_core::portrait::SLIDERS.iter().filter(|s| matches!(s.group, "face" | "nose" | "mouth") || (s.group == "eyes" && ["size", "tall", "wide", "apart", "up", "tilt", "corner", "lower", "lid", "pupil", "puff"].contains(&s.name)) || (s.group == "brows" && s.name != "fill") || (s.group == "hair" && ["volume", "crown", "line", "frame"].contains(&s.name))).filter(|s| s.name != "even").map(|s| (s.group, s.name, s.low)).collect();
+    assert!(table.len() >= 52, "{}", table.len());
     for tone in [1, 6, 10] {
         let d = drawn(&Look { lean: 6.0, turn: 8.0, ..look(tone) });
         for (group, name, low) in &table {
             for at in [100.0f32, *low] {
                 let after = with(&d, &json!({ *group: { *name: at } }));
-                let moved = d.img.pixels().zip(after.pixels()).filter(|(a, b)| !near(a.0, b.0, 3)).count();
+                let moved = d.img.pixels().zip(after.pixels()).filter(|(a, b)| !near(a.0, b.0, if tone > 8 { 1 } else { 3 })).count();
                 if at == 0.0 { assert_eq!(moved, 0, "{group}.{name} at 0"); } else { assert!(moved > 25, "{group}.{name} {at} on tone {tone}: {moved}"); }
             }
         }

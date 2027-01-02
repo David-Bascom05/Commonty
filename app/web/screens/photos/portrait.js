@@ -10,7 +10,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { decoded, screenUrl } from "./photos.js";
 import { fromSource, toSource } from "./frame.js";
 import { colours } from "./portrait_colours.js";
-import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, nearest, put, thinned, valueOf, wear } from "./portrait_sums.js";
+import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, nearest, put, shape, shapeOf, thinned, valueOf, wear } from "./portrait_sums.js";
 
 // the sliders in the groups they are shown in; one the device has and this
 // list does not is shown under its own name, at the end of its group
@@ -28,14 +28,17 @@ const GROUPS = [
   ["Face", "face", { width: "Width", size: "Size", v: "V shape", short: "Shorter", cheekbones: "Cheekbones", temples: "Temples", smooth: "Smooth outline", even: "Both sides alike", head: "Head" }],
   ["Chin", "face", { jaw: "Jaw", chin: "Length", point: "Point", under: "Under chin" }],
   ["Heights", "face", { forehead: "Forehead", middle: "Middle", philtrum: "Upper lip", lower: "Lower face" }],
-  ["Eye shape", "eyes", { size: "Size", tall: "Height", wide: "Width", apart: "Distance", up: "Position", tilt: "Tilt", corner: "Inner corner", lid: "Upper lid", lower: "Lower lid", pupil: "Pupil" }],
+  ["Eye shape", "eyes", { size: "Size", tall: "Height", wide: "Width", apart: "Distance", up: "Position", tilt: "Tilt", corner: "Inner corner", lid: "Upper lid", lower: "Lower lid", pupil: "Pupil", puff: "Puffy lid" }],
   ["Nose", "nose", { size: "Size", wings: "Wings", tip: "Tip", bridge: "Bridge", root: "Root", up: "Position", length: "Length" }],
   ["Mouth", "mouth", { full: "Fullness", smile: "Smile", size: "Size", up: "Position", tilt: "Tilt", bow: "Upper lip's bow" }],
+  ["Body", "body", { height: "Height", legs: "Long legs", waist: "Waist", belly: "Belly", hips: "Hips", seat: "Bottom", chest: "Chest", lift: "Chest lift", muscle: "Muscle" }],
+  ["Shoulders", "body", { shoulders: "Width", square: "Square", trapezius: "Slope", neck: "Neck length", slimneck: "Slim neck", back: "Straight back" }],
+  ["Arms, legs", "body", { arms: "Arms", upper: "Upper arms", forearms: "Forearms", thighs: "Thighs", calves: "Calves", straight: "Straight legs" }],
   ["Pose", "face", { turn: "Turn", nod: "Nod", lean: "Lean" }],
 ];
 const STYLES = { apples: "Cheeks", lifted: "Lifted", nose: "Nose", under: "Under eyes", temples: "Temples", jaw: "Jaw", lip: "Lip", eye: "Eye", cheek: "Cheek", chin: "Chin", corner: "Corners", both: "Both lids", lower: "Lower lid", cheeks: "Cheeks" };
 const styled = (s) => STYLES[s] ?? s[0].toUpperCase() + s.slice(1);
-const BRUSHES = { Spot: "spots", Conceal: "conceal", Keep: "hold" };
+const BRUSHES = { Spot: "spots", Conceal: "conceal", Push: "push", Keep: "hold" };
 const SIDES = [["", "Both sides"], ["left", "Left"], ["right", "Right"]];
 const FACE = 40; // a face's picture, on the page
 
@@ -134,11 +137,19 @@ export function portrait(ed) {
       const row = el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Looks" }, word("None", !now, () => put(null), { value: "" }), ...looks.map((l) => word(l.name, l.name === now?.name, () => put(l), { value: l.name })));
       return [row, ...(now ? [el("c-slider", { label: "Strength", min: 0, max: 100, from: 0, reset: 100, value: now.much ?? 100, oninput: (e) => change((p) => { if (p.look) p.look.much = e.detail; }), onchange: () => ed.done() })] : [])];
     }
+    if (part === "Shapes") {
+      const on = ["body", "face"].map((of) => shapeOf(set(), all(), said.shapes, of)).filter(Boolean), now = on.find((s) => s.name === at.Shapes) ?? on[0];
+      const names = said.shapes.filter((s) => s.of === "face" || hasBody()).map((s) => s.name), named = (name) => said.shapes.find((s) => s.name === name);
+      const put = (name) => { at.Shapes = name; change((p) => { if (name) shape(p, named(name), 60); else for (const of of ["body", "face"]) shape(p, said.shapes.find((s) => s.of === of), 0); }); ed.done(); again(); };
+      const row = el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Shapes" }, word("None", !on.length, () => put(null), { value: "" }), ...names.map((name) => word(name, on.some((s) => s.name === name), () => put(name), { value: name })));
+      return [row, ...(now ? [el("c-slider", { label: now.name, min: 1, max: 100, from: 0, reset: 60, value: now.much, oninput: (e) => change((p) => shape(p, named(now.name), e.detail)), onchange: () => ed.done() })] : [])];
+    }
     if (part in BRUSHES) return [el("c-slider", { label: "Size", min: 1, max: 100, value: size, oninput: (e) => { size = e.detail; } })];
     return group(GROUPS.find(([label]) => label === part));
   }
   let heads = [];
-  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", g ? isSet(g[1], Object.keys(g[2])) : b.value === "Looks" && Boolean(lookOf(set(), all()))); b.disabled = b.value === "Keep" && !set(); } };
+  const hasBody = () => here.some((p) => all().includes(p.person) && p.found.body);
+  const groupDots = () => { for (const b of heads) { const g = GROUPS.find(([label]) => label === b.value); b.classList.toggle("set", g ? isSet(g[1], Object.keys(g[2])) : b.value === "Looks" ? Boolean(lookOf(set(), all())) : b.value === "Shapes" && ["body", "face"].some((of) => shapeOf(set(), all(), said.shapes, of))); b.disabled = b.value === "Keep" && !set(); } };
   function open(name) {
     part = name;
     // pressed for someone with nothing set: at its usual strength, a step
@@ -154,7 +165,8 @@ export function portrait(ed) {
     }
     if (!here.length) return note("Nobody found in this photo");
     if (part === "Keep" && !set()) part = "Skin";
-    heads = ["Auto", "Looks", ...GROUPS.map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
+    if (GROUPS.find(([label]) => label === part)?.[1] === "body" && !hasBody()) part = "Skin";
+    heads = ["Auto", "Looks", "Shapes", ...GROUPS.filter(([, key]) => key !== "body" || hasBody()).map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
     groupDots();
     const people = here.length > 1 ? [el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "People" }, word("Everyone", !who, () => pick(0)), ...here.map(face))] : [];
     return [...people, el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "Portrait" }, ...heads), ...tools()];
@@ -174,7 +186,7 @@ export function portrait(ed) {
   }
 
   // the brush's half width, in parts of the photo's width: by the face it is at
-  const wide = (p) => ((p.face?.w ?? 0.2) * (part === "Spot" ? 0.2 : 0.5) * size) / 100;
+  const wide = (p) => ((p.face?.w ?? 0.2) * ({ Spot: 0.2, Push: 1.5 }[part] ?? 0.5) * size) / 100;
   // one of the photo's width, in the canvas's pixels
   const scale = (b) => { const o = fromSource({ x: 0, y: 0 }, ed.src, ed.recipe), x = fromSource({ x: 1, y: 0 }, ed.src, ed.recipe); return Math.hypot((x.x - o.x) * b.w, (x.y - o.y) * b.h); };
   const place = (e) => toSource(ed.at(e), ed.src, ed.recipe);
@@ -205,7 +217,7 @@ export function portrait(ed) {
       change((p) => { (p.spots ??= []).push([...thinned(stroke.at, r, 1)[0], r]); }, whose);
     } else {
       const made = { r, at: thinned(stroke.at, r, ed.src.w / ed.src.h) };
-      if (key === "hold") { if (set()) use({ ...set(), hold: [...(set().hold ?? []), made] }); } else change((p) => { (p.conceal ??= []).push(made); }, whose);
+      if (key === "hold") { if (set()) use({ ...set(), hold: [...(set().hold ?? []), made] }); } else if (key !== "push" || made.at.length > 1) change((p) => { (p[key] ??= []).push(made); }, whose);
     }
     ed.done();
     again();

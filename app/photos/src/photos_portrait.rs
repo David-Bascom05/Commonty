@@ -150,6 +150,7 @@ pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) 
         if device.this_sitting().and_then(|s| s.memory(|m: &mut Looked| m.finder.is_some())) == Some(true) { said["ready"] = true.into(); }
         said["sliders"] = portrait::SLIDERS.iter().map(portrait::Slider::said).collect();
         said["auto"] = json!(portrait::auto(50.0));
+        said["shapes"] = commonty_photos_core::portrait_shapes::all().map(|(name, of, set)| json!({ "name": name, "of": of, "set": set })).collect();
         said["looks"] = commonty_photos_core::portrait_looks::all().map(|(name, set)| json!({ "name": name, "set": set })).collect();
         Ok(said)
     })

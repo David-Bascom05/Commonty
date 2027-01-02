@@ -16,11 +16,16 @@ pub type Way = Box<dyn Fn(f32, f32) -> (f32, f32) + Sync + Send>;
 /// Everything of a person's that bends, added up; the same way for all of them
 /// at once, so nothing is drawn twice and grows soft.
 #[derive(Default)]
-pub struct Field { ways: Vec<Way> }
+pub struct Field { ways: Vec<Way>, after: Vec<Way> }
 impl Field {
     pub fn add(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static) { self.ways.push(Box::new(w)); }
-    pub fn is_empty(&self) -> bool { self.ways.is_empty() }
-    fn at(&self, x: f32, y: f32) -> (f32, f32) { self.ways.iter().fold((0.0, 0.0), |s, w| { let d = w(x, y); (s.0 + d.0, s.1 + d.1) }) }
+    /// One that goes by where the others have brought a place.
+    pub fn then(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static) { self.after.push(Box::new(w)); }
+    pub fn is_empty(&self) -> bool { self.ways.is_empty() && self.after.is_empty() }
+    fn at(&self, x: f32, y: f32) -> (f32, f32) { 
+        let all = self.ways.iter().fold((0.0, 0.0), |s, w| { let d = w(x, y); (s.0 + d.0, s.1 + d.1) });
+        self.after.iter().fold(all, |s, w| { let d = w(x + s.0, y + s.1); (s.0 + d.0, s.1 + d.1) })
+    }
 }
 
 /// The field over a grid of its own, turned round: for a place of the new
@@ -59,6 +64,8 @@ impl Bent {
     fn from(&self, x: f32, y: f32) -> (f32, f32) { let (a, b) = self.grid.cell(x, y); (self.x.at(a, b), self.y.at(a, b)) }
 }
 
+const RIM: f32 = 0.3;
+
 // a place between pixels, sharp (Catmull and Rom)
 fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3] {
     let (x, y) = (x - 0.5, y - 0.5);
@@ -74,9 +81,13 @@ fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3] 
     [0, 1, 2].map(|c| out[c].clamp(lo[c], hi[c]))
 }
 
+/// A person's: how much of each cell, the photo for comparing, their colours
+/// near each place, and how wide the model's own cells are on this grid.
+struct Outline { on: Plane, look: Vec<[f32; 3]>, them: [Plane; 3], cell: f32 }
+
 /// How much of each cell is this person, its edge by the photo's own colours:
 /// the model's outline is some pixels wide.
-fn outline(p: &Picture, one: &One, grid: Grid, size: (u32, u32)) -> (Plane, Vec<[f32; 3]>, [Plane; 3]) {
+fn outline(p: &Picture, one: &One, grid: Grid, size: (u32, u32)) -> Outline {
     let parts = [Part::Hair, Part::Body, Part::Face, Part::Clothes];
     let mut m = Plane::new(grid.w, grid.h);
     for a in one.found.body.iter().map(|b| &b.round).chain(one.found.face.iter().map(|f| &f.round)) { m = m.with(&part(a, &parts, grid, size), f32::max); }
@@ -111,18 +122,19 @@ fn outline(p: &Picture, one: &One, grid: Grid, size: (u32, u32)) -> (Plane, Vec<
         rise(0.08, 0.92, m.v[i] + (t - m.v[i]).clamp(-0.9, 0.9) * sure)
     }).collect();
     // (`look` is half the eye's steps: twice for light)
-    (Plane { w: m.w, h: m.h, v }, look, them.map(|t| t.each(|v| v * v)))
+    Outline { on: Plane { w: m.w, h: m.h, v }, look, them: them.map(|t| t.each(|v| v * v)), cell }
 }
 
 /// Bends one person by `field` within a part of the photo. `others`: whoever
 /// else is in it, who are not copied from.
 pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi): ((f32, f32), (f32, f32)), eyes: f32, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
     let size = (p.width, p.height);
-    // as fine as an outline needs, and no finer than the photo
-    let step = (((hi.0 - lo.0) * (hi.1 - lo.1)).max(1.0) / 500_000.0).sqrt().max(1.0);
+    // as fine as an outline needs, and no finer than the photo; a patch of
+    // behind.rs is then a tenth of the way between the eyes, or all a whole body leaves
+    let step = (((hi.0 - lo.0) * (hi.1 - lo.1)).max(1.0) / 900_000.0).sqrt().max(eyes / 130.0).max(1.0);
     let Some(grid) = Grid::over(size, (lo.0.floor(), lo.1.floor()), hi, step) else { return };
     let Some(net) = Grid::over(size, lo, hi, (eyes / 14.0).max(2.0)) else { return };
-    let (on, mut look, them) = outline(p, one, grid, size);
+    let Outline { on, mut look, them, cell } = outline(p, one, grid, size);
     // what was found ends at the edge of its square, and so does the bending
     let squares: Vec<_> = one.found.body.iter().map(|b| b.round.clone()).chain(one.found.face.iter().map(|f| f.round.clone())).collect();
     let aspect = size.1 as f32 / size.0 as f32;
@@ -143,8 +155,9 @@ pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi):
     });
     // (pixels lie between cells; and what is right beside them has a trace of
     // their hair or skin, so nothing is learnt or copied from there)
-    let wide = on.blur(2.2);
-    let hole = Plane { w, h, v: hole.iter().map(|v| f32::from(u8::from(*v))).collect() }.blur(2.2).with(&wide, |a, b| f32::from(u8::from(a > 0.004 && b > 0.0)));
+    let rim = 2.2f32.max(RIM * cell);
+    let wide = on.blur(rim);
+    let hole = Plane { w, h, v: hole.iter().map(|v| f32::from(u8::from(*v))).collect() }.blur(rim).with(&wide, |a, b| f32::from(u8::from(a > 0.004 && b > 0.0)));
     let mut free: Vec<bool> = wide.v.iter().map(|v| *v < 0.002).collect();
     for o in others { for a in o.found.body.iter().map(|b| &b.round).chain(o.found.face.iter().map(|f| &f.round)) { let m = part(a, &[Part::Hair, Part::Body, Part::Face, Part::Clothes], grid, size); for (f, v) in free.iter_mut().zip(&m.v) { *f &= *v < 0.1; } } }
     let hole: Vec<bool> = hole.v.iter().map(|v| *v > 0.5).collect();
@@ -159,6 +172,15 @@ pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi):
         let (dx, dy) = from[i];
         between(&was.px, whole, x + (dx as f32 * grid.step).round(), y + (dy as f32 * grid.step).round())
     };
+    // just beside their outline what still has their colour goes with them
+    let left = |x: f32, y: f32, at: [f32; 3], (a, b): (f32, f32)| {
+        if wide.at(a, b) <= 0.004 { return at; }
+        let under = back(x, y);
+        let d = [0, 1, 2].map(|c| them[c].at(a, b) - under[c]);
+        let t = (0..3).map(|c| (at[c] - under[c]) * d[c]).sum::<f32>() / d.iter().map(|d| d * d).sum::<f32>().max(1e-4);
+        let w = rise(0.06, 0.25, t);
+        [0, 1, 2].map(|c| at[c] + (under[c] - at[c]) * w)
+    };
     rows(&mut p.px[lines.start * pw..lines.end * pw], pw, |y0, part| for (j, row) in part.chunks_exact_mut(pw).enumerate() {
         for x in cols.clone() {
             let (fx, fy) = (x as f32 + 0.5, (lines.start + y0 + j) as f32 + 0.5);
@@ -172,7 +194,7 @@ pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, (lo, hi):
             let of = between(&was.px, whole, qx, qy);
             if there >= 1.0 { row[x] = of; continue; }
             // what of that place is theirs, over what is behind this one
-            let (under, here) = (back(qx, qy), if here <= 0.0 { was.px[(lines.start + y0 + j) * pw + x] } else { back(fx, fy) });
+            let (under, here) = (back(qx, qy), if here <= 0.0 { left(fx, fy, was.px[(lines.start + y0 + j) * pw + x], b) } else { back(fx, fy) });
             // (their own colour there, within what is theirs near it: behind a soft edge
             // the guess can be wrong, and would leave light specks)
             let (old, near) = (was.px[(lines.start + y0 + j) * pw + x], rise(least, 2.5 * least, u.0.hypot(u.1)) * keep(fx, fy));
