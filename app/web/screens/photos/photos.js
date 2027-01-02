@@ -48,6 +48,7 @@ import { photoCompare, forgetChoices } from "./compare.js";
 import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
+import { elsewhere } from "../../one-search.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName, told as inWords, SURE } from "./said.js";
 import { walks } from "./keys.js";
@@ -1013,7 +1014,7 @@ export const photos = {
       sel.button.hidden = !total;
       add.hidden = view !== "timeline" || !total;
       if (empty) empty.hidden = !total;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); heading.hidden = view === "timeline"; sizer.append(view === "timeline" ? firstRun(addSome) : el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : view === "favourites" ? "No favourites yet" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); heading.hidden = view === "timeline"; sizer.append(view === "timeline" ? firstRun(addSome) : el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : view === "archive" ? "Nothing archived" : typedIn(view) !== null ? "Nothing found" : view === "favourites" ? "No favourites yet" : "No photos yet" }, elsewhere(typedIn(view), "photos"))); return; }
       heading.hidden = false;
       sizer.querySelector(".empty, .ph-first")?.remove();
       const first = !layout.length;

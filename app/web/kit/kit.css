@@ -324,6 +324,12 @@ c-header .search { display: flex; align-items: center; gap: 10px; width: 420px; 
 c-header .search .icon { width: 16px; height: 16px; }
 c-header .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 15px var(--sans); color: #fff; }
 c-header .search input::placeholder { color: var(--head-ink); }
+c-header .search .chips { display: flex; gap: 6px; min-width: 0; max-width: 62%; overflow: hidden; }
+c-header .search .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 13px; background: rgba(255, 255, 255, .18); color: #fff; font: 600 13px var(--sans); cursor: pointer; }
+c-header .search .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-header .search .chip .icon { flex: none; width: 14px; height: 14px; }
+c-header .search .chip:hover { background: rgba(255, 255, 255, .28); }
+c-header .search .chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 c-header .search-open { display: none; }
 c-header .end { width: 300px; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; position: relative; }
 c-header .me { width: 36px; height: 36px; border-radius: 18px; border: 2px solid transparent; background: var(--green); color: #fff; font: 700 14px var(--sans); cursor: pointer; }
@@ -445,7 +451,10 @@ c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); 
   c-header.sub .home .back { display: inline-block; width: 22px; height: 22px; }
   c-header .mid { display: none; flex: 0; }
   c-header.searching .mid { display: flex; position: absolute; inset: 0 60px 0 16px; align-items: center; background: var(--navy); }
-  c-header.searching .search { width: 100%; }
+  c-header.searching .search, c-header.stays .search { width: 100%; }
+  c-header.stays .search-open { visibility: hidden; }
+  c-header.stays .mid { display: flex; position: absolute; inset: 0 60px 0 54px; align-items: center; background: var(--navy); }
+  c-header .search .chip { height: 32px; border-radius: 16px; }
   c-header .search-open { display: flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: 0; background: none; color: #fff; cursor: pointer; }
   c-header .search-open .icon { width: 22px; height: 22px; }
   c-header.no-search .search-open { display: flex; }
