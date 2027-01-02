@@ -9301,10 +9301,6 @@ rec {
             target = { target, features }: (("linux" == target."os" or null) || ("macos" == target."os" or null) || ("windows" == target."os" or null));
           }
           {
-            name = "commonty-ai-runtime";
-            packageId = "commonty-ai-runtime";
-          }
-          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
@@ -9460,17 +9456,17 @@ rec {
             packageId = "tempfile";
           }
           {
-            name = "zip";
-            packageId = "zip";
-            usesDefaultFeatures = false;
-            features = [ "deflate" ];
-          }
-          {
             name = "ureq";
             packageId = "ureq";
             usesDefaultFeatures = false;
             target = { target, features }: ("linux" == target."os" or null);
             features = [ "rustls" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
 

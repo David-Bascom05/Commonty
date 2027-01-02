@@ -72,18 +72,18 @@ crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFi
 crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
-crate::closed: impl Photos
-crate::closed: impl Photos :: pub fn close(&self, c: Closed) -> Result<bool, String>
-crate::closed: impl Photos :: pub fn closed(&self) -> Arc<Closed>
-crate::closed: impl Photos :: pub fn shows_for(&self, id: &[u8; 32]) -> Option<Vec<[u8; 32]>>
-crate::closed: impl Photos :: pub fn turn(&self) -> u64
-crate::closed: impl Photos :: pub fn under(&self) -> BTreeMap<u32, u32>
 crate::album_collages: pub const MOST: usize
 crate::album_collages: pub fn all(space: &dyn Space, now: i64) -> Vec<(String, Collage)>
 crate::album_collages: pub fn read(space: &dyn Space, id: &str, now: i64) -> Result<Collage, String>
 crate::album_collages: pub fn remove(space: &mut dyn Space, id: &str, now: i64) -> Result<(), String>
 crate::album_collages: pub fn save(space: &mut dyn Space, id: &str, was: Option<&Collage>, to: &Collage, hand: &str, stickers: &BTreeMap<String, Vec<u8>>, now: i64) -> Result<Collage, String>
 crate::album_collages: pub fn sticker(space: &dyn Space, of: &str) -> Option<Vec<u8>>
+crate::closed: impl Photos
+crate::closed: impl Photos :: pub fn close(&self, c: Closed) -> Result<bool, String>
+crate::closed: impl Photos :: pub fn closed(&self) -> Arc<Closed>
+crate::closed: impl Photos :: pub fn shows_for(&self, id: &[u8; 32]) -> Option<Vec<[u8; 32]>>
+crate::closed: impl Photos :: pub fn turn(&self) -> u64
+crate::closed: impl Photos :: pub fn under(&self) -> BTreeMap<u32, u32>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub recent: Vec<String>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub saved: Vec<Saved>
@@ -103,12 +103,9 @@ crate::copies: impl Photos :: pub fn copied(&self, b: &dyn Blobs, of: &[u8; 32],
 crate::copies: impl Photos :: pub fn copy(&mut self, b: &dyn Blobs, of: &[u8; 32], recipe: &Recipe, p: Pictures, now: i64) -> Result<[u8; 32], String>
 crate::copies: impl Photos :: pub fn orphans(&self) -> Vec<[u8; 32]>
 crate::copies: pub fn drawn(b: &dyn Blobs, shelf: &dyn Shelf, i: &Item) -> Result<Option<Drawn>, String>
+crate::copies: pub fn waiting(p: &Photos) -> bool
 crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], now: i64) -> Result<bool, String>
 crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, now: i64) -> usize
-crate::copies: pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String>
-crate::copies: pub fn waiting(p: &Photos) -> bool
-crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String>
-crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize
 crate::copies: pub struct Drawn
 crate::copies: pub struct Drawn :: pub file: Vec<u8>
 crate::copies: pub struct Drawn :: pub pictures: Renditions

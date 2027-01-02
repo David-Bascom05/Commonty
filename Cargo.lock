@@ -2239,7 +2239,6 @@ dependencies = [
  "commonty-ai-faces",
  "commonty-ai-reading",
  "commonty-ai-runtime",
- "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",

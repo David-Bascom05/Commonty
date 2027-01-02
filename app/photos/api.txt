@@ -43,8 +43,8 @@ crate: pub mod photos_similar
 crate: pub mod photos_switches
 crate: pub mod photos_talk
 crate: pub mod photos_towns
-crate: pub mod photos_words
 crate: pub mod photos_trim
+crate: pub mod photos_words
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod streets
@@ -231,16 +231,6 @@ crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, ki
 crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
 crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
 crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
-crate::photos_compare: impl Default for Several<Deep>
-crate::photos_compare: impl<T> Several<T>
-crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)
-crate::photos_compare: impl<T> Several<T> :: pub fn held(&self, id: &Id) -> Option<Arc<T>>
-crate::photos_compare: pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &Value) -> Result<Value, String>
-crate::photos_compare: pub struct Several<T>
-crate::photos_compare: pub type Compared = Several<Deep>
-crate::photos_copies: impl Saved
-crate::photos_copies: impl Saved :: pub fn json(&self) -> Value
-crate::photos_crop: pub fn crop(action: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::photos_collage_film: impl Kept for First<'_>
 crate::photos_collage_film: impl Kept for Now<'_>
 crate::photos_collage_film: impl Shelf for First<'_>
@@ -273,6 +263,16 @@ crate::photos_collage_together: pub fn save(d: &Device, album: &str, id: &str, w
 crate::photos_collage_together: pub struct In
 crate::photos_collage_together: pub struct In :: pub album: String
 crate::photos_collage_together: pub struct In :: pub photos: HashMap<String, Its>
+crate::photos_compare: impl Default for Several<Deep>
+crate::photos_compare: impl<T> Several<T>
+crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)
+crate::photos_compare: impl<T> Several<T> :: pub fn held(&self, id: &Id) -> Option<Arc<T>>
+crate::photos_compare: pub fn asked(device: &Device, p: &Shared, held: &Compared, what: &str, action: &Value) -> Result<Value, String>
+crate::photos_compare: pub struct Several<T>
+crate::photos_compare: pub type Compared = Several<Deep>
+crate::photos_copies: impl Saved
+crate::photos_copies: impl Saved :: pub fn json(&self) -> Value
+crate::photos_crop: pub fn crop(action: &Value, seen: &dyn Seen) -> Result<Value, String>
 crate::photos_cutout: pub fn hidden(lib: &Photos, s: &stickers::Own) -> bool
 crate::photos_cutout: pub fn program(d: &Device, program: &str, grant: &Grant, ask: &PhotosCutout) -> Result<Value, String>
 crate::photos_cutout: pub fn reached(d: &Device, lib: &Photos, grant: &Grant, of: &str) -> Result<(), String>
