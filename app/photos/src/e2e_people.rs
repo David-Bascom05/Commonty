@@ -157,6 +157,45 @@ fn photos_people_are_named_found_and_told_apart() {
     assert!(cards(&d).iter().any(|c| c.0 == "Bo"));
 }
 
+/// What is being worked out as a photo is hidden ends, and is begun again: what came in since is shown
+#[test]
+fn photos_hiding_one_loses_nothing_that_came_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    assert_eq!(cards(&d), [(String::new(), 3)]);
+    // looked at, and the working out that follows it was ended
+    let new = add(&d, &[&[RED], &[RED]], 3);
+    let (b, squares) = (Store(&d), Squares::new(1, 8).id);
+    let face = people::faces(&b, &squares).unwrap().into_values().next().unwrap();
+    for id in crate::photos_after::tests::ids(&new) {
+        let month = commonty_photos_core::library::entry(library_of(&d).unwrap().read().get(&id, false).unwrap()).month();
+        people::keep(&b, &squares, month, &[(hex::encode(id), face.clone())]).unwrap();
+    }
+    ask(&d, json!({ "do": "hide", "id": ids[0], "on": true }));
+    until("those that came in are there", || cards(&d) == [(String::new(), 4)]);
+}
+
+// Threat: a face that was blurred or drawn over is shown as it was taken, in a circle
+#[test]
+fn photos_a_face_that_was_covered_is_in_no_circle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (d, ids) = with(dir.path(), &[&[RED], &[RED], &[RED]]);
+    let turned = json!({ "turns": 1 });
+    ask(&d, json!({ "do": "edit", "id": ids[2], "recipe": turned }));
+    let cover = |id: &Value, over: &Value| ask(&d, json!({ "do": "edit", "id": id, "over": over, "recipe": { "markup": [{ "kind": "blur", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "size": 0.05 }] } }));
+    let her = ask(&d, json!({ "do": "personCover", "key": key(&d, 0), "id": ids[1] }))["key"].clone();
+    let circle = || ask(&d, json!({ "do": "person", "key": her }))["cover"]["photo"].clone();
+    assert_eq!(circle(), ids[1]);
+    cover(&ids[1], &Value::Null);
+    assert!(circle() == ids[0] || circle() == ids[2], "another photo's");
+    assert_ne!(ask(&d, json!({ "do": "peopleIn", "id": ids[1] }))[0]["cover"]["photo"], ids[1]);
+    assert!(d.photos(&json!({ "do": "personCover", "key": her, "id": ids[1] })).unwrap_err().contains("drawn"));
+    cover(&ids[0], &Value::Null);
+    assert_eq!(circle(), ids[2], "turned alone covers nothing");
+    cover(&ids[2], &turned);
+    assert!(circle().is_null());
+}
+
 /// Anyone can be hidden: gone from People, search and each photo's details; the photos stay
 #[test]
 fn photos_a_hidden_person_is_named_nowhere_and_their_photos_stay() {
@@ -279,6 +318,29 @@ fn photos_a_program_has_names_only_with_leave_and_never_numbers() {
     assert!(!say(&with, names.clone()).unwrap().to_string().contains("Ada") && say(&with, hers).is_err());
     ask(&d, json!({ "do": "switch", "key": "people", "on": false }));
     assert!(say(&with, names).is_err());
+}
+
+/// The same in the one search: the person finds by a name, and a program only with leave for names
+#[test]
+fn photos_a_search_finds_by_name_for_the_person_and_for_a_program_only_with_leave() {
+    use commonty_app_device::find::{find, Asked, Chip};
+    let dir = tempfile::tempdir().unwrap();
+    let (d, _) = with(dir.path(), ALL);
+    let ada = ask(&d, json!({ "do": "personName", "key": key(&d, 0), "name": "Ada" }))["key"].clone();
+    let own = |words: &str, chips: Vec<Chip>| find(&d, Asked { app: "photos".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+    let f = own("ada", vec![]);
+    let chip = || Chip { kind: "person".into(), value: "Ada".into(), n: None };
+    assert_eq!((f.n, own("", vec![chip()]).n, own("photos", vec![]).chips.iter().any(|c| c.kind == "person" && c.value == "Ada" && c.n == Some(4))), (Some(4), Some(4), true), "{:?}", f.chips);
+    let program = |grant: &Grant, v: Value| match d.photos_agent(serde_json::from_value::<Request>(v).unwrap(), "p", grant, None, &mut |_| Ok(true)).unwrap() { Reply::Json(v) => v, _ => panic!() };
+    let (words, by_chip) = (json!({ "do": "find", "app": "photos", "words": "ada" }), json!({ "do": "find", "app": "photos", "words": "photos", "chips": [{ "kind": "person", "value": "Ada" }] }));
+    for without in [Grant::all(), Grant::read_only()] {
+        assert!(program(&without, words.clone())["n"] == 0 && program(&without, by_chip.clone())["n"] == 0);
+        assert!(!program(&without, json!({ "do": "find", "app": "photos", "words": "photos" })).to_string().contains("Ada"));
+    }
+    let with = Grant { people: true, ..Grant::read_only() };
+    assert!(program(&with, words)["n"] == 4 && program(&with, by_chip)["n"] == 4);
+    ask(&d, json!({ "do": "personHide", "key": ada, "on": true }));
+    assert_eq!((own("ada", vec![]).n, own("", vec![chip()]).n), (Some(0), Some(0)), "one hidden is named nowhere");
 }
 
 /// One month of numbers that is broken stops nothing and is made again

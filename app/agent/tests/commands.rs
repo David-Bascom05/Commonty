@@ -96,6 +96,8 @@ fn asked(group: &str, verb: &str) -> Value {
         ("mail", "list") => json!({ "do": "mail.list" }),
         ("mail", "read") => json!({ "do": "mail.read", "id": "7f3a91c2e5d84b06" }),
         ("mail", "send") => json!({ "do": "mail.send", "to": "bo", "subject": "s", "body": "b" }),
+        ("find", "") => json!({ "do": "find", "app": "files", "words": "dog" }),
+        ("photos", "find") => json!({ "do": "find", "app": "photos", "words": "dog" }),
         ("photos", "list" | "albums" | "people") => json!({ "do": format!("photos.{verb}") }),
         ("photos", "get") => json!({ "do": "photos.get", "id": photo, "what": "original" }),
         ("photos", "text") => json!({ "do": "photos.text", "id": photo }),

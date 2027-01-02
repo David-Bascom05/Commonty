@@ -25,7 +25,7 @@ const SPARE: u64 = 500_000_000;
 /// How long what the system said of the network is taken as so
 const NETWORK_FOR: Duration = Duration::from_secs(10);
 /// The model's process ends when nobody asked for so long
-const IDLE: Duration = Duration::from_secs(60);
+pub const IDLE: Duration = Duration::from_secs(60);
 /// The largest picture a window hands over, in bytes and on a side
 const MOST: usize = 24 << 20;
 const SIDE: u32 = 4096;

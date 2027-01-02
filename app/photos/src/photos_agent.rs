@@ -248,13 +248,19 @@ impl PhotosAgentExt for Device {
         let now = commonty_app_device::device::now() as i64;
         let adding = matches!(req, Request::PhotosAlbumAdd { .. });
         match req {
-            Request::PhotosList { view: v, album, from, to, text, kind, person, limit, after } => {
+            Request::PhotosList { view: v, album, from, to, text, kind, person, looks_like, limit, after } => {
+                let like = looks_like.map(|l| crate::photos_look::like(&s, &l));
                 // (worked out before the library is held)
                 let theirs = person.map(|who| { people_ok(grant)?; crate::photos_people::photos_of(self, &who) }).transpose()?;
                 let words = crate::photos_words::open(self);
                 let lib = p.read();
                 let mut all = pick(&lib, grant, v.as_deref() == Some("favourites"), album.as_deref(), from, to, text.as_deref(), kind.as_deref(), &|i, w| crate::photos_words::says(&words.read(), i, w))?;
                 all.retain(|i| theirs.as_ref().is_none_or(|t| t.contains(&hex::encode(i.id))));
+                if let Some(l) = like {
+                    let place: std::collections::HashMap<Key, usize> = l.iter().enumerate().map(|(n, (i, _))| (*i, n)).collect();
+                    all.retain(|i| place.contains_key(&i.id));
+                    all.sort_by_key(|i| place[&i.id]);
+                }
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
                     None => 0,
@@ -263,6 +269,10 @@ impl PhotosAgentExt for Device {
                 let albums = lib.albums_shown(false);
                 let page: Vec<Value> = all.iter().skip(start).take(limit).map(|i| view(i, &albums)).collect();
                 Ok(Reply::Json(json!({ "photos": page, "more": all.len() > start + limit })))
+            }
+            Request::Find { .. } => {
+                let only = crate::photos_find::Photos { albums: grant.albums.clone(), people: grant.people };
+                commonty_app_device::find::for_program(self, req, Some(&only)).map(Reply::Json)
             }
             Request::PhotosGet { id, what } => {
                 let i = id_of(&id)?;

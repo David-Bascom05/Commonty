@@ -51,7 +51,7 @@ dependency, (t) target-specific.
 | ctap-hid-fido2 | app-authn (t Linux, macOS) | security keys | **Keep**: security |
 | curve25519-dalek 4 | storage-net | X25519 public key for Noise | **Keep**: crypto |
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
-| fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
+| fast_image_resize | photos-render, looks | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
 | png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
@@ -65,7 +65,7 @@ dependency, (t) target-specific.
 | hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
 | hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
-| image | photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
+| image | photos-render, looks, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
 | iroh, iroh-relay, noq, portmapper | transport, network-testing, transport-testing, storage-net (d) | QUIC transport, relays, port mapping | **Keep**: QUIC/TLS |
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |

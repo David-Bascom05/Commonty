@@ -2,13 +2,19 @@
 //! photo that is open (`now`), a step of the one background look at pictures
 //! (`Step`), and a picture the editor has (`lines`). What reads is the
 //! device's, for every app (app/reading); what is read is kept by photos_words.rs.
+use crate::photos::{library_of, parts};
+use crate::photos_glance::Glances;
 use crate::photos_words::{keep, picture, wanting, KEY};
 use commonty_ai_reading::{Point, Text};
 use commonty_app_device::device::Device;
 pub use commonty_app_reading::Blind;
 use commonty_app_reading::Reader;
+use commonty_app_device::sitting::Sitting;
 use commonty_photos_core::library::Item;
+use commonty_photos_core::pack::Size;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 type Id = [u8; 32];
 
@@ -78,6 +84,36 @@ impl Step {
         self.made.clear();
         Ok(())
     }
+}
+
+/// Text's turn in the one look at the library (photos_look.rs): the photos it has not read, by their screen pictures
+pub(crate) fn turn(s: &Sitting) -> Result<(), String> {
+    use crate::photos_look::{breathe, calm, mine, Dear, Heat, FEW, PEOPLE, QUIET};
+    // (its model is fetched by itself, but never for a test)
+    let d = s.device();
+    if !commonty_app_looks::BY_ITSELF.load(Ordering::SeqCst) && !reads(d) { return Ok(()); }
+    let Some(mut step) = Step::begin(d)? else { return Ok(()) };
+    let all = step.wants(d)?;
+    if all.is_empty() || (all.len() > FEW && !mine(d)?) { return Ok(()); }
+    let (mut heat, mut dear, began, mut told) = (Heat::default(), Dear::default(), Instant::now(), Ok(()));
+    for id in all {
+        // new photos, and People, come before the rest
+        if began.elapsed() > PEOPLE { break; }
+        if let Err(e) = calm(s, &mut heat) { told = Err(e); break; }
+        if !library_of(d)?.read().held(Size::Screen, &id) && dear.now() { continue; }
+        let at = Instant::now();
+        // (one no box has now is asked for again at the next turn)
+        let Ok(Some(p)) = picture(d, &id) else { continue };
+        // it gives way at once when the window asks for a picture, or the lock ends it
+        let quiet = parts(d)?.of::<Glances>();
+        let read = step.look(d, p.item, p.width as usize, p.height as usize, &p.rgb, &|| s.now() && quiet.quiet(QUIET));
+        if !s.now() { return Ok(()); }
+        if let Err(e) = read { told = Err(e); }
+        breathe(s, at.elapsed());
+    }
+    step.keep(d)?;
+    step.by.rest(commonty_app_reading::IDLE);
+    told
 }
 
 /// The photo that is open, read now: true when it was. Another one opened

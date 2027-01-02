@@ -102,6 +102,19 @@ fn what_the_person_said_always_wins() {
 }
 
 #[test]
+fn a_face_as_like_one_as_another_goes_to_whom_there_is_more_of() {
+    // (numbers that add up to the bit)
+    let a: Vec<f32> = (0..LONG).map(|i| f32::from(u8::from(i == 5))).collect();
+    // the user said that one photo of her is somebody else; whose is first says nothing
+    for other in 0..4 {
+        let mut ones: Vec<One> = (0..4).map(|i| One { photo: i, clear: 0.9, numbers: a.clone(), who: Some(usize::from(i == other)), ..One::default() }).collect();
+        ones.push(One { photo: 4, clear: 0.9, numbers: a.clone(), ..One::default() });
+        let g = group(&ones, LIMITS, &BTreeSet::from([(0, 1)]), &mut || true).unwrap();
+        assert_eq!(g.groups[of(&g, 4)].who, Some(0), "{other}");
+    }
+}
+
+#[test]
 fn a_child_is_followed_from_year_to_year_and_a_gap_of_years_is_a_question() {
     // growing turns a face a little each year, and over many years a lot
     let mut c = Chance(11);

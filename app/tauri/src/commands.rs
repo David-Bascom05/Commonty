@@ -38,6 +38,22 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// One app's answer to the one search (docs/design/search.md), and the apps
+/// that can be asked. Each is asked by itself: a slow one holds up no other
+#[tauri::command(async)]
+pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String> {
+    device.in_one_sitting(|| commonty_app_device::find::find(&device, asked))
+}
+
+#[tauri::command(async)]
+pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String> {
+    device.in_one_sitting(|| {
+        // (asked as the field is chosen: what reads the words starts)
+        commonty_app_device::find::ready(&device);
+        Ok(commonty_app_device::find::apps(&device))
+    })
+}
+
 /// A file of this device shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way

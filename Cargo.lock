@@ -1511,6 +1511,7 @@ dependencies = [
  "commonty-ai-faces",
  "commonty-ai-reading",
  "commonty-ai-runtime",
+ "commonty-looks",
  "image",
  "libc",
  "rustix",
@@ -1593,6 +1594,7 @@ dependencies = [
  "commonty-app-games",
  "commonty-app-git",
  "commonty-app-keystore",
+ "commonty-app-looks",
  "commonty-app-mail",
  "commonty-app-movies",
  "commonty-app-music",
@@ -1953,6 +1955,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-looks"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-device",
+ "commonty-looks",
+ "commonty-storage",
+]
+
+[[package]]
 name = "commonty-app-mail"
 version = "0.1.0"
 dependencies = [
@@ -2182,14 +2195,17 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-app-looks",
  "commonty-app-org",
  "commonty-app-reading",
  "commonty-feed",
+ "commonty-looks",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-people",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-power",
  "commonty-shared-take",
  "commonty-storage",
  "commonty-storage-ffmpeg",
@@ -2796,6 +2812,23 @@ dependencies = [
 [[package]]
 name = "commonty-held"
 version = "0.1.0"
+
+[[package]]
+name = "commonty-looks"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "commonty-storage-media",
+ "fast_image_resize",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "commonty-loopback"

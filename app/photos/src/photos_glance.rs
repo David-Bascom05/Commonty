@@ -60,6 +60,9 @@ impl Glances {
     /// The window asked for a picture: that goes first.
     pub fn asked(&self) { *held(&self.asked) = Some(Instant::now()); }
 
+    /// Whether the window asked for no picture for so long
+    pub fn quiet(&self, long: Duration) -> bool { held(&self.asked).is_none_or(|t| t.elapsed() >= long) }
+
     /// Those of photos hidden or gone are dropped, here and from the disk.
     pub fn tidy(&self, lib: &Photos) -> Result<(), String> {
         let now = lib.grid_packs();

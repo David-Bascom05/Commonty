@@ -136,6 +136,7 @@ const REQUESTS: &[&str] = &[
     r#"{"do":"mail.list","unread":true}"#,
     r#"{"do":"mail.send","to":"bo","subject":"s","body":"b"}"#,
     r#"{"do":"photos.list"}"#,
+    r#"{"do":"find","app":"photos","words":"dog","chips":[{"kind":"year","value":"2024"}],"limit":5}"#,
     r#"{"do":"photos.trash","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"photos.restore","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"photos.favourite","ids":["0000000000000000000000000000000000000000000000000000000000000000"],"on":true}"#,
@@ -145,8 +146,10 @@ const REQUESTS: &[&str] = &[
 ];
 
 fn service_of(request: &str) -> &str {
-    let start = request.find(r#""do":""#).unwrap() + 6;
-    request[start..].split('.').next().unwrap()
+    // a search names its service as its app
+    let (name, end) = if request.contains(r#""do":"find""#) { (r#""app":""#, '"') } else { (r#""do":""#, '.') };
+    let start = request.find(name).unwrap() + name.len();
+    request[start..].split(end).next().unwrap()
 }
 
 fn frame(kind: u8, bytes: &[u8]) -> Vec<u8> {

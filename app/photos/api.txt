@@ -15,6 +15,7 @@ crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_locked
+crate: pub mod photos_look
 crate: pub mod photos_many
 crate: pub mod photos_mend
 crate: pub mod photos_named
@@ -185,6 +186,8 @@ crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device
 crate::photos_filing: pub trait PhotosFilingExt
 crate::photos_filing: pub trait PhotosFilingExt :: fn photos_file_in(&self)
+crate::photos_find: impl Finder for Photos
+crate::photos_find: impl Photos
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -196,6 +199,7 @@ crate::photos_glance: #[derive(Default)] pub struct Glances
 crate::photos_glance: impl Glances
 crate::photos_glance: impl Glances :: pub fn asked(&self)
 crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn quiet(&self, long: Duration) -> bool
 crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
 crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
 crate::photos_glance: impl crate::photos_parts::Part for Glances
@@ -241,6 +245,13 @@ crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<V
 crate::photos_locked: pub trait PhotosLockedExt
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
+crate::photos_look: impl Dear
+crate::photos_look: impl Heat
+crate::photos_look: impl Here
+crate::photos_look: impl Learned<'_>
+crate::photos_look: impl Part for Here
+crate::photos_look: pub const KEY: &str
+crate::photos_look: pub fn watch(device: &Device)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Favourite(bool)
 crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :: Hide(bool)
@@ -351,6 +362,7 @@ crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&
 crate::photos_search: impl Query :: pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String], read: impl Fn(&str) -> bool) -> bool
 crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
+crate::photos_search: pub fn days_apart(typed: &str) -> (String, Option<Query>)
 crate::photos_search: pub fn suggest(typed: &str, photos: &[Given]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 type Id = [u8; 32];
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(crate) const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// suggestions shown at once
 const MOST: usize = 8;
 const VIEW: &str = "search/";
@@ -67,6 +67,17 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 
 /// What is looked for: every word of it is to hold for a photo
 pub struct Query { words: Vec<String>, has_month: bool }
+
+/// What is typed, without its days, months and years, and those as a search of their own: no picture looks like "2024"
+pub fn days_apart(typed: &str) -> (String, Option<Query>) {
+    let day = |w: &str| {
+        let w = w.trim_matches(',').to_lowercase();
+        let digits = w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit()) && (w.starts_with("19") || w.starts_with("20"));
+        digits || (w.len() >= 7 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b.is_ascii_digit() || b == b'-')) || MONTHS.iter().any(|m| m.to_lowercase() == w)
+    };
+    let (days, rest): (Vec<&str>, Vec<&str>) = typed.split_whitespace().partition(|w| day(w));
+    (rest.join(" "), (!days.is_empty()).then(|| Query::of(&days.join(" "))))
+}
 
 impl Query {
     pub fn of(typed: &str) -> Query {
@@ -165,6 +176,15 @@ mod tests {
         for q in ["", "  ", "2024", "november", "23 december", "2025-12-25", "24", "boston", "video", "screenshot", "raw", "ork", "grandma boston", "41"] {
             assert!(!is(q), "{q}");
         }
+    }
+
+    #[test]
+    fn what_a_photo_shows_is_asked_without_the_days() {
+        let of = |t: &str| { let (w, q) = days_apart(t); (w, q.map(|q| q.words.join(" "))) };
+        assert_eq!(of("dog on a beach 2024"), ("dog on a beach".into(), Some("2024".into())));
+        assert_eq!(of("May snow 2025-12"), ("snow".into(), Some("may 2025-12".into())));
+        assert_eq!(of("7 dogs, maybe 1200"), ("7 dogs, maybe 1200".into(), None));
+        assert_eq!(of("2024"), (String::new(), Some("2024".into())));
     }
 
     #[test]

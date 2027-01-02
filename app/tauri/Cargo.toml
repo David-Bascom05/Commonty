@@ -33,6 +33,7 @@ commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-looks = { path = "../looks" }
 commonty-app-files = { path = "../files" }
 # the walk's own spreadsheet (walk_files.rs)
 commonty-sheets = { path = "../../core/sheets" }

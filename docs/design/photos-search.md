@@ -1,0 +1,199 @@
+# Search by what is in a photo: what is built
+
+The spec is in photos.md, Search by what is in a photo. This page says what
+there is, what was measured, and what is open.
+
+Built: the model on our own engine, in a crate of its own (`core/looks`), which
+knows of no app and no account; the index of what it saw (`index.rs`); the model on a
+device (`app/looks`); the look at the library behind the window and what is found by it
+(`app/photos/src/photos_look.rs`, `photos_find.rs`). Not built: a phone's own look,
+Windows and Mac, Files and Mail.
+
+## How it works
+
+A model has two networks. One turns a picture into 768 numbers, the other a line of
+words; they were taught so that a picture and the words for it lie near each
+other. Each number is kept as one byte. A search compares the line with every
+picture and takes the nearest.
+
+- `core/ai/engine` runs the networks (`looks.rs`, `native/shim_looks.cpp`) with the
+  ggml that is there for the other models. No library was added for it.
+- `core/looks/picture.rs` decodes a picture and cuts it into patches. The bytes may be
+  anyone's, so the size is read and bounded before anything is decoded.
+- `core/looks/pieces.rs` cuts words into the model's pieces, as its authors' own
+  reader does. The table of 256,000 pieces is in the model's file.
+- `core/looks/vectors.rs` holds the bytes and finds the nearest.
+- The words' network is mostly a table with a row for each piece. Rows are read from the
+  file as a line needs them, so it takes little memory and opens fast.
+
+## The index
+
+What a picture shows is kept as files in the app's own storage, which seals them as it
+seals the pictures and brings them to the person's other devices. So a picture
+is looked at once, and no box sees more than sealed bytes.
+
+- `<prefix>/<model>/<name>`, up to 512 pictures a file. The name is made from what is in
+  it, so two devices never write over each other.
+- A file is never changed. To take a picture out, the file is written anew without it
+  and the old one deleted. What storage holds of a deleted file, and how long, is
+  storage's own rule.
+- A row has the picture, which state of it was looked at (its edits), and one vector, or
+  several for a video. A picture whose state is another now is looked at again.
+- Two devices that looked at the same picture do no harm: the file whose name comes first
+  counts, and a sweep takes the picture out of both.
+- A file that does not read is left out and its pictures are looked at again. One of a
+  later version is left as it is, and so is a part of a row that is not known here.
+- 20,000 pictures take about 16 MB, in storage and in memory while the app is open.
+
+| Threat | What stops it | Test (`core/looks/src/index/tests.rs`) |
+|---|---|---|
+| A hidden or deleted photo is found still | its rows leave memory at once and every file they are in | `a_hidden_or_deleted_picture_leaves_nothing_in_any_file`, `a_sweep_that_failed_is_done_by_the_next` |
+| Numbers made by another model are compared | each file names its model, and its folder does | `another_models_numbers_are_never_compared` |
+| A damaged file stops the search | every length is checked, the file is left out | `a_damaged_file_is_left_out_and_a_later_versions_is_left_alone` |
+| An older app breaks what a newer one wrote | a later version's file and a part it does not know are kept | the same, `what_a_later_version_says_of_a_picture_outlives_a_sweep` |
+
+## The look at the library
+
+On a computer with Linux, unasked, while Photos is switched on in the account.
+
+- **The model comes by itself**, checked against the hash in `core/looks/src/models.rs`, and not
+  over a line the system calls metered. Settings say how far it is.
+- **It runs in the engine's own process**, which can reach no file and no network once the model
+  is open (`core/ai/device/src/worker/looks.rs`). The one that looks at pictures has the lowest
+  priority; the one that reads words is another, started when the search field is chosen.
+- **Order:** the newest photo first, from the square tile of 256 pixels the library has; then videos,
+  each first by its own picture and later by four more out of its length. A photo that comes in is next, whenever it was taken.
+  After those it takes one step of People's look (photos-people.md): there is one runner.
+- **It gives way:** to the person looking at photos, at once; below 30 % of the battery; for a minute
+  when the processor had to slow down for heat. Between two photos it rests half as long as it worked, on a
+  battery three times as long.
+- **One device looks at a time.** It says so in a small sealed file, `photos/looking`, with a time; another
+  takes over ten minutes after that. Two that look at once cost time and do no harm.
+- **Kept** each 512 photos or every 20 seconds, which is when they are found here and go to the other devices.
+- **A picture that breaks the reader** is noted as looked at with nothing seen, and the next is taken.
+- **An edit** changes the photo's state, so it is looked at again.
+- **Hidden, Trash, others' photos in shared albums** are never looked at. Hiding or deleting takes the
+  numbers from memory before the answer, and from the files behind it.
+- **The switch** (Settings, Done by itself) ends it, and deletes the numbers from all devices and the model
+  from this one.
+
+`photos/l/` and `photos/looking` are new names in storage. An app from before them does not read
+them and leaves them as they are; a photo it hides or deletes is taken out by the next newer
+app that runs, and is not shown there meanwhile, as the library says what may show.
+
+## What is found
+
+- What is called so comes first (days, places, albums, names, people), what looks like the words under it,
+  the nearest first, none twice, from a likeness of 0.06 up. In Photos' own view that is the
+  last part, "Looks like this".
+- Years, months and days in the words narrow both, and are not asked of the model.
+- One or two Latin letters are not asked of it: they mean nothing yet.
+- A program finds by looks only among the photos it may see: `photos.list` with `looks_like`, `find`,
+  `commonty photos list --looks-like`, `commonty photos find`.
+
+| Threat | Test (`app/photos/src/e2e_look.rs`) |
+|---|---|
+| A hidden or deleted photo is found, or its numbers stay | `photos_a_hidden_or_deleted_photo_is_found_by_nothing_and_its_numbers_go` |
+| The lock or the switch leaves something | `photos_a_lock_ends_the_look_and_the_switch_takes_all_of_it` |
+| A box reads what is in a photo | `photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes` |
+| A program finds more than it was given | `photos_a_program_finds_by_looks_only_in_the_albums_it_was_given` |
+| A broken picture stops the look | `photos_a_picture_that_cannot_be_read_stops_nothing` |
+
+These run with a model of a few kilobytes made by hand (`core/looks/src/made_up.rs`), which knows
+three colours, in the real process.
+
+## The model
+
+| | SigLIP 2 B/32, 256 px | SigLIP 2 B/16, 224 px |
+|---|---|---|
+| Source | `google/siglip2-base-patch32-256` | `google/siglip2-base-patch16-224` |
+| Licence, code and weights | Apache-2.0 | Apache-2.0 |
+| Training data | pictures with their texts from the web, collected by Google and not published | the same |
+| Size at 8 bits, pictures / words | 107.9 MB / 303 MB | 101.3 MB / 303.2 MB |
+| One picture, 4 threads, decoding included | 52 ms | 153 ms |
+| One line of words, 4 threads | 44 ms | 44 ms |
+| Likeness to the original, at 8 bits | 0.9988 to 0.9997 | not measured |
+
+Not taken: MobileCLIP 2, whose weights are for research only.
+
+**B/32 is chosen**: three times as fast at pictures, for about one point of accuracy with
+short words. On two threads B/16 would need well over the hour the spec allows for 20,000 photos.
+
+### Accuracy
+
+On the 3,600 pictures of Crossmodal-3600 (Open Images, CC BY), with captions
+written by people in each language. The caption of one picture is looked for among all
+3,600: how often that picture is first, and among the first five.
+
+| B/32 | first | among five |
+|---|---|---|
+| German | 68.4 % | 89.3 % |
+| English | 52.8 % | 79.1 % |
+| Chinese | 40.6 % | 67.0 % |
+
+The captions of each language were written by themselves, those in German more exactly than
+those in English, so the languages are not alike as tests. A search is seldom a
+caption, so short words were measured too: 70 things people look for (from the
+labels people gave Open Images), all pictures with the thing wanted, as mean average
+precision.
+
+| 70 short words | B/32 | B/16 |
+|---|---|---|
+| English | 88.0 % | 89.3 % |
+| German | 86.5 % | 87.4 % |
+| Chinese | 85.3 % | 86.3 % |
+
+**English and Chinese are held to one bar by the spec.** With short words they
+are 2.7 points apart; with long captions Chinese is 12 points behind.
+
+Weak matches are left out below a likeness. What is kept of the right ones, and
+how many of those shown are right:
+
+| Cut at | English | German | Chinese |
+|---|---|---|---|
+| 0.05 | 92.8 / 69.4 % | 89.0 / 70.9 % | 85.4 / 73.2 % |
+| 0.06 | 87.7 / 75.3 % | 81.9 / 76.1 % | 75.8 / 77.7 % |
+| 0.07 | 80.1 / 82.0 % | 73.1 / 82.7 % | 63.0 / 83.0 % |
+
+A tile of the library is the middle of a photo, cut square. Looked at that way the right
+picture is among five 1 to 2 points less often (German 89.3 to 87.9, English
+78.8 to 77.2, Chinese 67.7 to 66.2 %, on 1,200 captions).
+
+### Speed
+
+On a rented machine with a Xeon of 2.3 GHz, 4 cores, no graphics card. Another
+measurement on it at the same time makes these times longer, never shorter.
+
+| B/32 | 1 thread | 2 | 4 |
+|---|---|---|---|
+| One picture | 182 ms | 96 ms | 52 ms |
+| One line of words | 165 ms | 85 ms | 44 ms |
+| Comparing 100,000 pictures | 5.5 ms | 2.7 ms | 1.3 ms |
+| 20,000 pictures, worked out from these | 1 h 1 min | 32 min | 17.5 min |
+
+The networks open in 45 ms (pictures) and 167 ms (words).
+
+In the app, on the same machine, a release build (`e2e_look.rs`, the two tests run by hand), four threads:
+
+| | 20,000 photos | the spec |
+|---|---|---|
+| A search by words not asked before | 75 ms the middle one, 89 ms the longest | 50 ms |
+| of it reading the words | 64 ms | |
+| of it comparing | 3.5 ms | |
+| The same words again | 16 ms | 50 ms |
+| By name alone | 2 ms | 50 ms |
+| One photo looked at, of 400 real ones | 76 ms | |
+| 20,000 looked at, worked out from that | 25 min, 38 with the rests | 1 hour |
+
+- **The look within an hour**: met here; on a battery it rests longer and takes about 1 h 40 min.
+- **50 ms to the photos at 20,000: not met** for words not asked before. Reading the words is all but 11 ms of it, and
+  its network always reads 64 places, however short the line. What it would take: a words' network half the
+  size taught from this one, or a graphics card.
+
+## Open
+
+- Files' and Mail's pictures, a phone's own look, Windows and Mac.
+- Where the converted files lie. Commonty's own release files, as Translate's
+  do; they are not there yet.
+- Speed on a real laptop, a phone, a graphics card, Windows and Mac.
+- A model for words that is as good in Chinese captions as in English.

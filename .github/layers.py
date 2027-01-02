@@ -59,6 +59,7 @@ LAYERS = {
     "core/pdf": CORE,
     # the words in a file, for every app's search (docs/design/search.md)
     "core/words": CORE,
+    "core/looks": CORE,
     # Excel's files changed cell by cell (docs/design/sheets-edit.md)
     "core/sheets": CORE,
     "core/cli": CORE,
@@ -81,6 +82,8 @@ LAYERS = {
     # a picture in, its lines of text out, for every app (docs/design/photos-text.md)
     "app/reading": DEVICE,
     "app/org": DEVICE,
+    # what looks at pictures, for every app that has some (docs/design/photos-search.md)
+    "app/looks": DEVICE,
     "app/tauri": SHELL,
     # the box's program for computers, with the games on them
     "core/compute/program": SHELL,

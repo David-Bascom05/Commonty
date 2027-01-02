@@ -31,7 +31,9 @@ import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
 import { switches } from "./switches.js";
 import { peopleModel } from "./peoplemodel.js";
+import { lookedAt } from "./looks.js";
 import { photoEdit } from "./editor.js";
+import { elsewhere } from "../../one-search.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -393,7 +395,8 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+// (a search's last part has no month: what only looks like the words)
+const monthName = (m) => !m ? "Looks like this" : new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
@@ -881,7 +884,7 @@ export const photos = {
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
       sel.button.hidden = !total;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" }, elsewhere(typedIn(view), "photos"))); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -1234,8 +1237,9 @@ export const photoSettings = {
       el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
     onDevice.classList.add("wide");
     const faces = peopleModel({ card, ask: (action) => invoke("photos", { action }), fail });
-    const by = switches({ fail, ask: (action) => invoke("photos", { action }).finally(faces.read), some: (yes) => { itself.hidden = !yes; } });
-    const itself = card("Done by itself", by.body);
+    const looked = lookedAt({ ask: (action) => invoke("photos", { action }), fail });
+    const by = switches({ fail, ask: (action) => invoke("photos", { action }).finally(() => { faces.read(); looked.read(); }), some: (yes) => { itself.hidden = !yes; } });
+    const itself = card("Done by itself", by.body, looked.line);
     itself.classList.add("wide");
     itself.hidden = true;
     ready().then(by.start);

@@ -51,8 +51,11 @@ Photos' switch, and a minute after the last picture was asked for. What is open 
   it. While the model is still being fetched the answer says `soon`, and the page asks again.
 - **The background**: `Step::begin(device)` gives the step, or none when it is switched off or the model is not here yet.
   `wants` names the photos still to be read, the newest first; `look` reads one, and says false when it gave way, to the
-  runner's `go_on` or to a photo that is open; `keep` writes what was read, and is called when the runner stops. **Nothing calls it
-  yet**: the one runner for pictures is the search's, and is not built.
+  runner's `go_on` or to a picture that is open; `keep` writes what was read, and is called when the runner stops. The one
+  look at the library calls it (`photos_look.rs`, `turn` in `photos_reader.rs`): after what the photos show and before People, a
+  minute at a time, and not while the window asks for pictures, on a low battery or a hot processor. Of several devices one reads.
+- **The one search** finds a photo by its text under those that are called so and above those that look so, and says the line
+  (`photos_find.rs`).
 - **A picture the editor has**: `lines` gives the corners of its lines. Nothing of it is kept.
 
 Linux first, as the engine is built there; other computers and phones show what a computer with Linux read.
@@ -121,6 +124,9 @@ On 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the o
   in both. Both miss the same kinds: lines on bent paper, letters set far apart round a drawing, packets on a shelf.
 
 ### Less sure
+
+- The first look at a large library: what the photos show is learned of all of them before their text is read, so a new photo is
+  found by its text within a minute only after that.
 
 - Curved lines, handwriting, letters under about 10 points high, and spaces between words that stand close.
 - The test set of real receipts, letters and screens, and of Chinese photos, is still to be gathered: the 19 of 20 of the

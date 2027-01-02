@@ -22,6 +22,7 @@ crate: impl Reader :: pub fn rest(self: &Arc<Self>, idle: Duration)
 crate: impl Reader :: pub fn shown(self: &Arc<Self>, action: &Value, picture: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String>
 crate: impl Service for Reading
 crate: pub const APP: &str
+crate: pub const IDLE: Duration
 crate: pub fn line(l: &Line, found: bool) -> Value
 crate: pub fn model() -> Result<String, String>
 crate: pub fn of(device: &Device) -> Result<Arc<Reader>, String>

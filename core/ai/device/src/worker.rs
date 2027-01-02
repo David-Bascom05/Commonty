@@ -20,6 +20,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod looks;
+pub use looks::{MOST_PICTURE, LooksFile, Not as NotLooked};
+
 /// The app's program started with this is the engine and nothing else
 pub const FLAG: &str = "--ai-engine";
 /// Between two signs of life: a word, or a stretch of the question read
@@ -50,6 +53,11 @@ enum Ask {
     Reader(TextFiles),
     /// as `Look`
     Read(usize, usize),
+    /// what turns pictures, or words, into numbers to compare (commonty-looks)
+    Looks(LooksFile),
+    /// a picture's file, in as many bytes after this line
+    Picture(usize),
+    Words(String),
 }
 
 /// The files that read text in pictures (commonty-ai-reading), each checked against its hash by whoever asks
@@ -77,7 +85,7 @@ impl Ask {
     /// how many bytes come after its line
     fn more(&self) -> usize {
         match self {
-            Ask::Start(n) => *n,
+            Ask::Start(n) | Ask::Picture(n) => *n,
             Ask::Look(w, h) | Ask::Read(w, h) => w.saturating_mul(*h).saturating_mul(3),
             _ => 0,
         }
@@ -101,6 +109,10 @@ enum Answer {
     Reads,
     /// None: stopped
     Text(Option<Text>),
+    Looking,
+    Numbers(f32, Vec<i8>),
+    /// this one picture, or line, could not be read
+    Blind(String),
 }
 
 fn send<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
@@ -209,6 +221,7 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
     let engine = Ggml::new();
     let mut ready: Option<Ready> = None;
     let mut reads: Option<Reader> = None;
+    let mut looking = looks::Looking::default();
     for (ask, bytes) in asks {
         let answer = match ask {
             Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
@@ -250,6 +263,9 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
                 let text = picture.and_then(|p| reads.as_mut().ok_or("no model is loaded")?.read(p, Look::default()));
                 text.map_or_else(Answer::Failed, Answer::Text)
             }
+            Ask::Looks(file) => looking.open(&file),
+            Ask::Picture(_) => looking.picture(&bytes),
+            Ask::Words(line) => looking.words(&line),
         };
         if send(out, &answer).is_err() {
             return 1;
@@ -268,6 +284,7 @@ struct Live {
     faces: Option<(FaceFiles, Option<Likeness>)>,
     /// what reads text in it
     reader: Option<TextFiles>,
+    looks: Option<LooksFile>,
 }
 
 impl Live {
@@ -388,11 +405,16 @@ impl Worker {
         });
         let child = Arc::new(Mutex::new(child));
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.clone());
-        Ok(Live { child, stdin, answers, model: None, faces: None, reader: None })
+        Ok(Live { child, stdin, answers, model: None, faces: None, reader: None, looks: None })
     }
 }
 
 impl Turn<'_> {
+    /// Whether an `end` was asked for since it began
+    pub fn ended(&self) -> bool {
+        self.over()
+    }
+
     fn over(&self) -> bool {
         self.worker.ends.load(Ordering::SeqCst) != self.began
     }
@@ -461,7 +483,7 @@ impl Turn<'_> {
     /// What finds faces, ready; the likeness at which two are one person, None when a person's own file does not
     /// say. Its process opens no file after them, so another model is another process
     pub fn faces(&self, files: &FaceFiles) -> Result<Option<Likeness>, String> {
-        let other = self.with(|l| Ok(l.faces.as_ref().is_some_and(|f| f.0 != *files) || l.model.is_some() || l.reader.is_some()))?;
+        let other = self.with(|l| Ok(l.faces.as_ref().is_some_and(|f| f.0 != *files) || l.model.is_some() || l.reader.is_some() || l.looks.is_some()))?;
         if other {
             // (an error ends it)
             let _ = self.with(|_| Err::<(), _>(String::new()));
@@ -499,7 +521,7 @@ impl Turn<'_> {
 
     /// What reads text in pictures, ready. As `faces`, another model is another process
     pub fn reader(&self, files: &TextFiles) -> Result<(), String> {
-        if self.with(|l| Ok(l.reader.as_ref().is_some_and(|f| f != files) || l.model.is_some() || l.faces.is_some()))? {
+        if self.with(|l| Ok(l.reader.as_ref().is_some_and(|f| f != files) || l.model.is_some() || l.faces.is_some() || l.looks.is_some()))? {
             // (an error ends it)
             let _ = self.with(|_| Err::<(), _>(String::new()));
         }

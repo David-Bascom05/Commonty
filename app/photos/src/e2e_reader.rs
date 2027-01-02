@@ -127,3 +127,39 @@ fn the_background_gives_way_to_an_open_photo_and_tries_one_it_cannot_read_once()
         assert_eq!(h.open(2)["lines"], json!([]));
     });
 }
+
+// The one look at the library reads too, and the one search finds by it, under what is called so and with the line
+#[test]
+fn the_look_at_the_library_reads_and_the_one_search_says_the_line() {
+    use commonty_app_device::find::{find, Asked, How};
+    let h = here(3);
+    h.ask(json!({ "do": "hide", "id": h.ids[2] }));
+    let s = h.d.this_sitting().unwrap();
+    turn(&s).unwrap();
+    assert_eq!(h.seen(), 2, "each once, and none that is hidden");
+    turn(&s).unwrap();
+    assert_eq!(h.seen(), 2);
+    h.ask(json!({ "do": "caption", "id": h.ids[0], "text": "Total eclipse" }));
+    let hits = |words: &str| find(&h.d, Asked { app: "photos".into(), words: words.into(), by: "t".into(), turn: 1, ..Asked::default() }).unwrap().hits.into_iter().map(|h| (h.id, h.how, h.line.map(|l| l.line))).collect::<Vec<_>>();
+    assert_eq!(hits("total"), [(h.ids[0].clone(), How::Named, None), (h.ids[1].clone(), How::Said, Some("Total 41.20".into()))]);
+    h.ask(json!({ "do": "trash", "id": h.ids[1] }));
+    assert!(hits("41.20").iter().all(|(id, ..)| *id == h.ids[0]), "gone with its photo");
+}
+
+// A picture the window asks for ends the reading, and that photo is read another time
+#[test]
+fn the_look_at_the_library_gives_way_to_the_window() {
+    let h = here(1);
+    let s = h.d.this_sitting().unwrap();
+    h.by.slow.store(true, Ordering::SeqCst);
+    std::thread::scope(|t| {
+        let look = t.spawn(|| turn(&s));
+        h.until(1);
+        parts(&h.d).unwrap().of::<Glances>().asked();
+        look.join().unwrap().unwrap();
+    });
+    h.by.slow.store(false, Ordering::SeqCst);
+    assert!(h.ask(json!({ "do": "words", "id": h.ids[0] }))["lines"].is_null());
+    turn(&s).unwrap();
+    assert!(h.ask(json!({ "do": "words", "id": h.ids[0] }))["lines"][0].is_object());
+}

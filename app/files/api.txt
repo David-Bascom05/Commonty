@@ -8,6 +8,8 @@ crate: pub fn stop()
 crate: pub fn switched(device: &Device)
 crate: pub use search::search
 crate: pub use sheets::
+crate::find: impl Finder for Finds
+crate::find: impl OfSitting for Names
 crate::fs: impl Chunk
 crate::fs: impl Drop for Fetching
 crate::fs: impl Filesystem for Fuse
