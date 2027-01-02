@@ -32,6 +32,7 @@ pub const COMMANDS: &[&str] = &[
     "rename_box",
     "remove_box",
     "storage_usage",
+    "records",
     "admin",
     "try_now",
     "change_pin",

@@ -233,3 +233,44 @@ fn without_a_box_they_are_here() {
     other.sync();
     assert_eq!(other.name(rose).as_deref(), Some("rose"));
 }
+
+/// What the page of the settings is told, and its way back into a store whose
+/// journal went bad: what the box has comes again, nothing is erased
+#[test]
+fn a_damaged_store_is_said_and_repaired_from_the_page() {
+    hooks::register(APP, &Garden);
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("phone");
+    let (d, slow) = with_slow_box(&at);
+    let page = |d: &Device, what: &str| d.records_page(&serde_json::json!({ "do": what }));
+    let rose = plant(&d, "rose").unwrap();
+    d.records_sync().unwrap();
+    let well = page(&d, "shown").unwrap();
+    assert_eq!(well, serde_json::json!({ "closed": null, "withheld": null, "unsent": [], "here": 0, "noBox": false, "lost": false }));
+    assert!(page(&d, "erase").is_err() && page(&d, "").is_err());
+    d.lock(Why::Asked);
+    assert!(page(&d, "shown").is_err(), "answers while locked");
+    drop(d);
+
+    let journal = walk(&at).into_iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal"))).unwrap();
+    let mut bytes = std::fs::read(&journal).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    std::fs::write(&journal, &bytes).unwrap();
+    let d = again(&at);
+    d.unlock(Some(PIN)).unwrap();
+    assert!(page(&d, "shown").unwrap()["closed"].is_string(), "the damage is not said");
+    assert!(plant(&d, "fern").is_err());
+    let after = page(&d, "recover").unwrap();
+    assert!(after["closed"].is_null() && after["lost"] == true, "{after}");
+    assert!(walk(&at).iter().any(|p| std::fs::read(p).is_ok_and(|b| b == bytes)), "the damaged journal is gone");
+    attach(&d, &slow);
+    until_whole(&d);
+    d.records_sync().unwrap();
+    assert_eq!(name(&d, rose).as_deref(), Some("rose"));
+    plant(&d, "fern").unwrap();
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir).unwrap().flatten().flat_map(|e| if e.path().is_dir() { walk(&e.path()) } else { vec![e.path()] }).collect()
+}

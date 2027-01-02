@@ -328,6 +328,23 @@ impl Device {
         Ok(Shown { care, closed, recovered, no_box })
     }
 
+    /// The same for the page that shows it, and what the person does there
+    pub fn records_page(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+        match action["do"].as_str() {
+            Some("shown") => {}
+            Some("recover") => self.records_recover()?,
+            Some("dismiss") => self.records_dismiss()?,
+            _ => return Err("no such action".into()),
+        }
+        let Shown { care, closed, recovered, no_box } = self.records_shown()?;
+        // the app, and how many of its changes
+        let unsent: Vec<_> = care.unsent.iter().map(|(app, all)| serde_json::json!({ "app": app, "count": all.len() })).collect();
+        Ok(serde_json::json!({
+            "closed": closed, "withheld": care.withheld.map(|w| w.to_string()), "unsent": unsent, "here": care.not_on_boxes, "noBox": no_box,
+            "lost": recovered.is_some_and(|r| r.settled_lost || !r.unreadable.is_empty() || !r.missing.is_empty() || !r.unopened.is_empty()),
+        }))
+    }
+
     /// The way back into a store that does not open, when the person asks for
     /// it: what it could not read is in `records_shown`, and nothing is erased
     pub fn records_recover(&self) -> Result<(), String> {

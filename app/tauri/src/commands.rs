@@ -453,6 +453,11 @@ pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> { devic
     device.storage_usage()
 })}
 
+/// What the apps keep in the person's records on this device, and what is
+/// wrong with it (records.md, What a screen must show)
+#[tauri::command(async)]
+pub fn records(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| device.records_page(&action)) }
+
 /// "Try now" on the offline banner: the services asked again, and a sync
 /// once they answer
 #[tauri::command(async)]

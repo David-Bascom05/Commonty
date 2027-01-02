@@ -1076,6 +1076,7 @@ crate::records: impl Device :: pub fn records(&self, app: &'static str) -> Resul
 crate::records: impl Device :: pub fn records_dismiss(&self) -> Result<(), String>
 crate::records: impl Device :: pub fn records_heard(&self) -> bool
 crate::records: impl Device :: pub fn records_lent(&self, app: &'static str) -> impl Fn() -> Result<App, String> + Send + Sync + 'static
+crate::records: impl Device :: pub fn records_page(&self, action: &serde_json::Value) -> Result<serde_json::Value, String>
 crate::records: impl Device :: pub fn records_recover(&self) -> Result<(), String>
 crate::records: impl Device :: pub fn records_shown(&self) -> Result<Shown, String>
 crate::records: impl Device :: pub fn records_sync(&self) -> Result<(), String>

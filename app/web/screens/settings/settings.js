@@ -15,6 +15,7 @@ import { networkTab } from "./network.js";
 import { keyList, keysUse } from "../../shared/keys/keys.js";
 import { montyTab } from "./monty.js";
 import { keptHere } from "./here.js";
+import { keptChanges } from "./changes.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
@@ -550,6 +551,7 @@ function storageTab() {
   return el("c-sections", { className: "tab storage-tab" }, usage,
     section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread)),
     keptHere(section, rows, toggle),
+    keptChanges(section, rows),
     // about the account's boxes, not this device
     notOnBoxes || homes || sharedRow ? section("Protection", rows(notOnBoxes, homes, sharedRow)) : null);
 }

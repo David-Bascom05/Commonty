@@ -143,6 +143,7 @@ fn handler() -> Handler {
         commands::rename_box,
         commands::remove_box,
         commands::storage_usage,
+        commands::records,
         commands::admin,
         commands::try_now,
         commands::change_pin,

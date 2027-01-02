@@ -579,6 +579,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             boxes().retain(|b| b["id"] != text("id"));
             Ok(Value::Null)
         }
+        "records" => Ok(json!({ "closed": null, "withheld": null, "unsent": [], "here": 0, "noBox": false, "lost": false })),
         "storage_usage" => Ok(json!({ "used": 4_120_000_000_u64, "limit": 189_000_000_000_u64 })),
         "set_setting" => set_setting(text("name"), args["value"].clone()),
         "change_pin" => {

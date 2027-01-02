@@ -425,6 +425,10 @@ goes with that when the device leaves the account.
 | How much is on this device alone | `Care::not_on_boxes` | wait before giving the device away |
 | No box that keeps records | `Error::NoBox` | update a box |
 
+A person sees them in Settings, Storage, under Changes (`changes.js`, by the
+command `records`), and only what there is to know: on most days nothing.
+`a_damaged_store_is_said_and_repaired_from_the_page` holds the repair.
+
 `.github/tests/test_records_apps.py` holds the device to the first two.
 
 **A shared space** is a store of its own, under the space's keys and name.
