@@ -104,7 +104,7 @@ crate::portrait::film: pub struct Film
 crate::portrait::hair: impl Hair
 crate::portrait::hair: impl Hair :: pub fn of(s: &Sheet, p: &Places, face: &Face, size: (u32, u32)) -> Option<Hair>
 crate::portrait::hair: pub fn beard(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
-crate::portrait::hair: pub fn draw(s: &mut Sheet, p: &Places, hair: &Hair, skin: Option<[f32; 3]>, one: &One)
+crate::portrait::hair: pub fn draw(s: &mut Sheet, p: &Places, hair: &Hair, skin: Option<[f32; 3]>, one: &One, size: (u32, u32))
 crate::portrait::hair: pub fn fine(head: &Head, size: (u32, u32), (lo, hi): ((f32, f32), (f32, f32))) -> Option<Grid>
 crate::portrait::hair: pub fn grid(head: &Head, face: &Face, size: (u32, u32)) -> Option<Grid>
 crate::portrait::hair: pub fn on_limbs(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)

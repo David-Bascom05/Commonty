@@ -846,6 +846,24 @@ fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option
         one.insert("spots".into(), n.chunks(3).collect::<Vec<_>>().into());
     }
     if let Some(v) = named.get("conceal") { one.insert("conceal".into(), line(v)?); }
+    if let Some(v) = named.get("dye") {
+        // a brush line with its colour, and how strong: r,x,y,.../#8a4a2a/60
+        let mut parts = v.split('/');
+        let mut l = line(parts.next().unwrap_or_default())?;
+        l[0]["colour"] = parts.next().ok_or("--dye takes r,x,y,.../#colour/strength")?.trim().into();
+        if let Some(k) = parts.next() { l[0]["much"] = number(k)?; }
+        one.insert("dye".into(), l);
+    }
+    if let Some(v) = named.get("points") {
+        // chin=0/0.1,eye.out.left=-0.05/0; 0 puts one back
+        let mut all = serde_json::Map::new();
+        for s in v.split(',') {
+            let (name, by) = s.split_once('=').ok_or("--points takes name=across/down")?;
+            let by = by.split('/').map(number).collect::<Result<Vec<_>, _>>()?;
+            all.insert(name.trim().into(), if by.len() == 1 && by[0] == 0.0 { serde_json::Value::Null } else { json!(by) });
+        }
+        one.insert("points".into(), all.into());
+    }
     if let Some(v) = named.get("push") { one.insert("push".into(), line(v)?); }
     let who = named.get("person");
     if who.is_some() && one.is_empty() { return Err("say what to do with this person".into()); }
@@ -1375,6 +1393,9 @@ mod tests {
         assert!(look("evening/much").is_err() && look("from:ab12/much").is_err());
         let bent = portrait(&named(&[("person", "1"), ("face", "width=-20,v=10"), ("nose", "wings=-30"), ("mouth", "smile=15"), ("eyes", "size.left=10")])).unwrap().unwrap();
         assert_eq!((&bent[0]["face"], &bent[0]["nose"]["wings"], &bent[0]["mouth"]["smile"], &bent[0]["eyes"]["size"]["left"]), (&json!({ "width": { "much": -20.0 }, "v": { "much": 10.0 } }), &json!({ "much": -30.0 }), &json!({ "much": 15.0 }), &json!(10.0)));
+        let by_hand = portrait(&named(&[("points", "chin=0/0.1,eye.out.left=0"), ("dye", "0.1,0.4,0.5,0.45,0.5/#8a4a2a/70")])).unwrap().unwrap();
+        assert_eq!((&by_hand[0]["points"], &by_hand[0]["dye"]), (&json!({ "chin": [0.0, 0.1], "eye.out.left": null }), &json!([{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]], "colour": "#8a4a2a", "much": 70.0 }])));
+        assert!(portrait(&named(&[("dye", "0.1,0.4,0.5")])).is_err() && portrait(&named(&[("points", "chin")])).is_err());
         let shaped = portrait(&named(&[("ready-shape", "slim/60"), ("body", "waist=-10"), ("push", "0.1,0.4,0.5,0.45,0.5")])).unwrap().unwrap();
         assert_eq!((&shaped[0]["shape"], &shaped[0]["push"]), (&json!({ "name": "slim", "much": 60.0 }), &json!([{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]] }])));
         assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());

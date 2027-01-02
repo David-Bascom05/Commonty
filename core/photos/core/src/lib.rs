@@ -10,6 +10,7 @@ pub mod mp4;
 pub mod pack;
 pub mod portrait;
 pub mod portrait_looks;
+pub mod portrait_points;
 pub mod portrait_shapes;
 pub mod raw;
 pub mod recipe;

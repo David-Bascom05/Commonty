@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, lookOf, nearest, put, shape, shapeOf, thinned, valueOf, wear } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
+const { auto, autoOf, changed, dress, dressOf, faceOf, FINE, lookOf, movable, moveTo, nearest, put, shape, shapeOf, thinned, valueOf, wear } = await import(`data:text/javascript,${encodeURIComponent(read("app/web/screens/photos/portrait_sums.js"))}`);
 const rust = read("core/photos/core/src/portrait.rs");
 const here = [{ person: 1, found: { face: 1 }, marks: [[0.1, 0.1, 0.01, 1]] }, { person: 2, found: { face: 2 }, marks: [] }];
 const USUAL = { skin: { smooth: 30, blemishes: 50, shine: 30 }, eyes: { iris: 15 } };
@@ -111,4 +111,18 @@ test("a slider moved by hand counts over the look, and goes with nothing left be
   set = on(set, (p) => wear(p, null));
   assert.deepEqual(set.people, [{ person: 1, found, makeup: { clear: 90, lips: { much: 70, colour: "#a3121f" } }, skin: { smooth: 10 } }]);
   assert.equal(on(on(null, (p) => wear(p, look)), (p) => wear(p, null)), null);
+});
+
+test("a place of a face is drawn where the device moves it, and brought back to where it was", () => {
+  const all = new Float32Array(478 * 2);
+  const put = (i, x, y) => { all[i * 2] = x; all[i * 2 + 1] = y; };
+  // a face leaned by a quarter: its chin is to the left of its forehead
+  put(468, 0.5, 0.4); put(473, 0.5, 0.6); put(10, 0.6, 0.5); put(152, 0.35, 0.5);
+  const at = Buffer.from(new Int16Array([...all].map((v) => Math.round(v * FINE))).buffer).toString("base64"), ratio = 0.5;
+  const [h] = movable({ face: { at } }, [{ name: "chin", at: 152, most: 0.315 }], { chin: [0, 0.2] }, ratio);
+  assert.ok(h.moved && Math.abs(h.e - 0.1) < 1e-3 && Math.abs(h.x - 0.33) < 1e-3 && Math.abs(h.y - 0.5) < 1e-3, JSON.stringify(h));
+  assert.deepEqual(moveTo(h, h, ratio), [0, 0.2]);
+  assert.deepEqual(moveTo(h, { x: 0.35, y: 0.5 }, ratio), [0, 0]);
+  const far = moveTo(h, { x: 0.35, y: 0.9 }, ratio);
+  assert.ok(Math.abs(Math.hypot(...far) - 0.315) < 0.001, String(far));
 });

@@ -120,6 +120,26 @@ export function faceOf(found) {
 }
 export const FINE = 16384;
 
+// the places of a face that can be moved by hand (photos-core, portrait_points.rs):
+// where each is once moved, in parts of the photo, and the face's own measure,
+// the distance between its eyes, across and down. `ratio`: the photo's height to its width
+const EYES = [468, 473], TOP = 10, CHIN = 152;
+export function movable(found, points, moved, ratio) {
+  const b = Uint8Array.from(atob(found.face.at), (c) => c.charCodeAt(0)), v = new DataView(b.buffer);
+  const at = (i) => [v.getInt16(i * 4, true) / FINE, (v.getInt16(i * 4 + 2, true) / FINE) * ratio], far = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const [top, chin] = [at(TOP), at(CHIN)], tall = far(top, chin) || 1e-6, e = Math.max(far(at(EYES[0]), at(EYES[1])), tall * 0.33), down = [(chin[0] - top[0]) / tall, (chin[1] - top[1]) / tall];
+  return points.map(({ name, at: i, most }) => {
+    const [x, y] = at(i), [a, d] = moved?.[name] ?? [0, 0];
+    return { name, most, from: [x, y], e, down, moved: Boolean(a || d), x: x + (a * down[1] + d * down[0]) * e, y: (y + (d * down[1] - a * down[0]) * e) / ratio };
+  });
+}
+// one of them brought to a place: how far across and down, as far as it may go
+export function moveTo(h, p, ratio) {
+  const x = (p.x - h.from[0]) / h.e, y = (p.y * ratio - h.from[1]) / h.e, a = x * h.down[1] - y * h.down[0], d = x * h.down[0] + y * h.down[1];
+  const k = Math.min(1, h.most / (Math.hypot(a, d) || 1));
+  return [a, d].map((v) => Math.round(v * k * 1000) / 1000 || 0);
+}
+
 // whose place that is: the nearest face, by its own size
 export function nearest(here, p) {
   const far = (f) => (f ? Math.hypot((p.x - f.x - f.w / 2) / f.w, (p.y - f.y - f.h / 2) / f.h) : Infinity);

@@ -147,12 +147,12 @@ fn hair(p: &mut Picture, one: &One, keep: &(impl Fn(f32, f32) -> f32 + Sync)) {
     let size = (p.width, p.height);
     let Some(f) = &one.found.face else { return };
     let Some(head) = Head::of(f, size) else { return };
-    if let Some(grid) = hair::grid(&head, f, size).filter(|_| one.any("hair")) {
+    if let Some(grid) = hair::grid(&head, f, size).filter(|_| one.any("hair") || !one.dye.is_empty()) {
         let mut s = Sheet::of(p, grid);
         let at = Places::of(&head, grid);
         let (beard, fill) = (one.at("hair", "beard") > 0.0, one.at("hair", "fill") > 0.0);
         let skin = (beard || fill).then(|| Skin::of(&s, &at, &one.found, size)).flatten();
-        if let Some(hair) = hair::Hair::of(&s, &at, f, size) { hair::draw(&mut s, &at, &hair, skin.as_ref().map(|k| k.tone.map(|t| t.0)), one); }
+        if let Some(hair) = hair::Hair::of(&s, &at, f, size) { hair::draw(&mut s, &at, &hair, skin.as_ref().map(|k| k.tone.map(|t| t.0)), one, size); }
         if let Some(skin) = skin.filter(|_| beard) { hair::beard(&mut s, &at, &skin, one); }
         s.onto(p, keep, None);
     }
