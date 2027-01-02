@@ -272,7 +272,8 @@ export function stage(it, { page, pick, edit, wrong, room }) {
     const handle = handleAt(q, touch);
     if (handle) { hand = { what: picked, turn: { ...handle, d: Math.hypot(q.x - handle.mx, q.y - handle.my), a: Math.atan2(q.y - handle.my, q.x - handle.mx) }, was: structuredClone(where(picked)), from: q, sizing: picked.piece }; return; }
     const what = thingAt(q, touch), line = !what?.piece && lineAt(q, touch ? 14 : 7);
-    if (line) { hand = { line, was: line.node.parts.map((p) => p.share), from: q }; hover = line; marked(); return; }
+    // its place is found now: an answer to a save may bring other nodes before it moves
+    if (line) { hand = { line, way: path(page().areas[line.area].tree, line.node), was: line.node.parts.map((p) => p.share), from: q }; hover = line; marked(); return; }
     hand = { what, from: q, was: what && structuredClone(where(what)), touch };
   });
 
@@ -298,7 +299,6 @@ export function stage(it, { page, pick, edit, wrong, room }) {
     const { what, was } = hand;
     if (hand.line) {
       const l = hand.line, by = (l.across ? q.x - hand.from.x : q.y - hand.from.y) / side;
-      hand.way ??= path(page().areas[l.area].tree, l.node);
       const [a, b] = dragged(l, was, by);
       it.set((c) => {
         const p = c.pages.find((x) => x.id === page().id);

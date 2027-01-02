@@ -25,6 +25,7 @@ adopt("ph-doubt", `
 .ph-doubt-says .to { font-weight: 600; }
 .ph-doubt-does { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .ph-doubt-more { margin-top: 12px; }
+@media (max-width: 720px) { .ph-main:has(.ph-doubt) { padding-inline: 16px; } }
 @media (max-width: 560px) { .ph-doubt-row { flex-wrap: wrap; } .ph-doubt-does { flex-basis: 100%; } }
 `);
 
