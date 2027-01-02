@@ -63,6 +63,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-contacts" = rec {
+      packageId = "commonty-accounts-contacts";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-contacts";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-core" = rec {
       packageId = "commonty-accounts-core";
       build = internal.buildRustCrateWithFeatures {
@@ -5605,6 +5615,53 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-accounts-contacts" = rec {
+        crateName = "commonty-accounts-contacts";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/contacts; };
+        libName = "commonty_accounts_contacts";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "frost-ed25519";
+            packageId = "frost-ed25519";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            features = [ "getrandom" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
           }
         ];
 
@@ -13859,6 +13916,17 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
+      "const-crc32-nostd" = rec {
+        crateName = "const-crc32-nostd";
+        version = "1.3.1";
+        edition = "2021";
+        sha256 = "0gc21wzkz0sf5iamaab0d9vlbsjvmkmak2np4gfi2nz9f0qw92l0";
+        libName = "const_crc32_nostd";
+        authors = [
+          "Jonathan Strong <jstrong@shipyard.rs>"
+        ];
+
+      };
       "const-oid 0.10.3" = rec {
         crateName = "const-oid";
         version = "0.10.3";
@@ -16094,6 +16162,35 @@ rec {
           "serde" = [ "dep:serde_core" ];
         };
         resolvedDefaultFeatures = [ "default" "serde" ];
+      };
+      "derive-getters" = rec {
+        crateName = "derive-getters";
+        version = "0.5.0";
+        edition = "2021";
+        sha256 = "1zyah2rr8jdy8a0cnhnr48dxg8f6alkr59fkfynh273h7ra47vvl";
+        procMacro = true;
+        libName = "derive_getters";
+        authors = [
+          "Stephan Luther <stephan@kvsari.org>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "extra-traits" ];
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "default" ];
       };
       "derive-where" = rec {
         crateName = "derive-where";
@@ -18486,6 +18583,188 @@ rec {
           "std" = [ "alloc" "percent-encoding/std" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
+      "frost-core" = rec {
+        crateName = "frost-core";
+        version = "3.0.0";
+        edition = "2021";
+        sha256 = "1kg501w58sdkdf77fgnrzc1yip83xaws6dy0xn5pw71rmy3jgvw1";
+        libName = "frost_core";
+        authors = [
+          "Deirdre Connolly <durumcrustulum@gmail.com>"
+          "Chelsea Komlo <me@chelseakomlo.com>"
+          "Conrado Gouvea <conradoplg@gmail.com>"
+          "Natalie Eskinazi <natalie@znfd.org>"
+        ];
+        dependencies = [
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "const-crc32-nostd";
+            packageId = "const-crc32-nostd";
+            rename = "const-crc32";
+          }
+          {
+            name = "derive-getters";
+            packageId = "derive-getters";
+          }
+          {
+            name = "document-features";
+            packageId = "document-features";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.14.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "visibility";
+            packageId = "visibility";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+            features = [ "derive" "alloc" ];
+          }
+          {
+            name = "zeroize_derive";
+            packageId = "zeroize_derive";
+          }
+        ];
+        features = {
+          "default" = [ "serialization" ];
+          "serde" = [ "dep:serde" "dep:serdect" ];
+          "serialization" = [ "serde" "dep:postcard" ];
+          "test-impl" = [ "dep:proptest" "dep:serde_json" "dep:criterion" "dep:tokio" "dep:debugless-unwrap" ];
+        };
+        resolvedDefaultFeatures = [ "internals" ];
+      };
+      "frost-ed25519" = rec {
+        crateName = "frost-ed25519";
+        version = "3.0.0";
+        edition = "2021";
+        sha256 = "1w2pdjagx7i8dqlh9lknq6b6kxr664wilcrqn8x2m0a19rq5yd6z";
+        libName = "frost_ed25519";
+        authors = [
+          "Deirdre Connolly <durumcrustulum@gmail.com>"
+          "Chelsea Komlo <me@chelseakomlo.com>"
+          "Conrado Gouvea <conradoplg@gmail.com>"
+          "Natalie Eskinazi <natalie@znfd.org>"
+        ];
+        dependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
+            features = [ "rand_core" ];
+          }
+          {
+            name = "document-features";
+            packageId = "document-features";
+          }
+          {
+            name = "frost-core";
+            packageId = "frost-core";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "frost-rerandomized";
+            packageId = "frost-rerandomized";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "frost-core";
+            packageId = "frost-core";
+            usesDefaultFeatures = false;
+            features = [ "test-impl" ];
+          }
+          {
+            name = "frost-rerandomized";
+            packageId = "frost-rerandomized";
+            usesDefaultFeatures = false;
+            features = [ "test-impl" ];
+          }
+        ];
+        features = {
+          "default" = [ "serialization" ];
+          "serde" = [ "frost-core/serde" ];
+          "serialization" = [ "serde" "frost-core/serialization" "frost-rerandomized/serialization" ];
+        };
+      };
+      "frost-rerandomized" = rec {
+        crateName = "frost-rerandomized";
+        version = "3.0.0";
+        edition = "2021";
+        sha256 = "0awlj4f0s3qdqp6d2diq8x63axknylh1f2rcxynjhrs2sbnmqk4g";
+        libName = "frost_rerandomized";
+        authors = [
+          "Deirdre Connolly <durumcrustulum@gmail.com>"
+          "Chelsea Komlo <me@chelseakomlo.com>"
+          "Conrado Gouvea <conradoplg@gmail.com>"
+          "Natalie Eskinazi <natalie@znfd.org>"
+        ];
+        dependencies = [
+          {
+            name = "derive-getters";
+            packageId = "derive-getters";
+          }
+          {
+            name = "document-features";
+            packageId = "document-features";
+          }
+          {
+            name = "frost-core";
+            packageId = "frost-core";
+            usesDefaultFeatures = false;
+            features = [ "internals" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+          }
+        ];
+        features = {
+          "default" = [ "serialization" ];
+          "serde" = [ "frost-core/serde" ];
+          "serialization" = [ "serde" "frost-core/serialization" ];
+          "test-impl" = [ "frost-core/test-impl" "serialization" ];
+        };
       };
       "fs-set-times" = rec {
         crateName = "fs-set-times";
@@ -26728,6 +27007,26 @@ rec {
           "use_std" = [ "use_alloc" "either/use_std" ];
         };
       };
+      "itertools 0.14.0" = rec {
+        crateName = "itertools";
+        version = "0.14.0";
+        edition = "2018";
+        sha256 = "118j6l1vs2mx65dqhwyssbrxpawa90886m3mzafdvyip41w2q69b";
+        authors = [
+          "bluss"
+        ];
+        dependencies = [
+          {
+            name = "either";
+            packageId = "either";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "use_std" ];
+          "use_std" = [ "use_alloc" "either/use_std" ];
+        };
+      };
       "itertools 0.15.0" = rec {
         crateName = "itertools";
         version = "0.15.0";
@@ -31020,7 +31319,7 @@ rec {
           "user" = [ "feature" ];
           "zerocopy" = [ "fs" "uio" ];
         };
-        resolvedDefaultFeatures = [ "default" "feature" "fs" ];
+        resolvedDefaultFeatures = [ "default" "feature" ];
       };
       "nix 0.32.0" = rec {
         crateName = "nix";
@@ -48201,6 +48500,33 @@ rec {
         ];
 
       };
+      "visibility" = rec {
+        crateName = "visibility";
+        version = "0.1.1";
+        edition = "2021";
+        sha256 = "14dx30i16lsy09k30cl0lvjaw243lp4x3y722gldghd8nhsx2x6n";
+        procMacro = true;
+        authors = [
+          "Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" ];
+          }
+        ];
+        features = {
+        };
+      };
       "voprf" = rec {
         crateName = "voprf";
         version = "0.5.0";
@@ -53942,7 +54268,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix 0.31.4";
+            packageId = "nix 0.32.0";
             usesDefaultFeatures = false;
             target = { target, features }: (("macos" == target."os" or null) || ("freebsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("netbsd" == target."os" or null) || ("dragonfly" == target."os" or null));
             features = [ "fs" ];

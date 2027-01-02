@@ -1577,3 +1577,21 @@ test('a removal closes the box\'s socket at once, and past sixteen boxes the nam
   assert.equal(answer.fetchers[0], annBox2.pub);
   assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: 'x', at: 1, removed: false }] }))[0], 400);
 });
+
+test('a recovery contact: named, asking and open are each told, by the users service alone', async () => {
+  const { env, sent } = service();
+  cloudflare([{ id: 'abc123', email: 'ann@example.org', verified: '2026-12-04T12:01:00Z' }]);
+  const email = 'ann@example.org';
+  const until = now() + 2592000;
+  assert.equal((await notice(env, users, 'contact-named', { email, username: 'ann' }))[0], 400);
+  assert.equal((await notice(env, users, 'contact-named', { email, username: 'ann', contact: '', until }))[0], 200);
+  assert.equal(sent.at(-1).subject, 'You chose a recovery contact');
+  assert.equal((await notice(env, stranger, 'contact-asked', { email, username: 'ann', contact: 'bob', until }))[0], 403);
+  assert.equal((await notice(env, users, 'contact-asked', { email, username: 'ann', until }))[0], 400);
+  assert.equal((await notice(env, users, 'contact-asked', { email, username: 'ann', contact: 'bob\nx', until }))[0], 400);
+  assert.equal((await notice(env, users, 'contact-asked', { email, username: 'ann', contact: 'bob', until }))[0], 200);
+  assert.equal(sent.at(-1).subject, 'bob asks to see your things');
+  assert.match(sent.at(-1).text, /unless you say no/);
+  assert.equal((await notice(env, users, 'contact-open', { email, username: 'ann', contact: '', until }))[0], 200);
+  assert.equal(sent.at(-1).subject, 'Your recovery contact can see your things');
+});
