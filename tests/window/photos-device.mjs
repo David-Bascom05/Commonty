@@ -83,6 +83,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const shown = (p) => ({ key: p.key, name: p.name, count: p.photos.length, cover: { photo: p.cover ?? p.photos[0], place: placed(p.cover ?? p.photos[0], p) }, hidden: p.hidden });
   const joins = new Map();
   const answers = {
+    memoriesAway: () => [],
     peopleModel: () => model,
     peopleModelChoose: (a) => Object.assign(model, { chosen: a.model, here: true, getting: null, seen: 1200 }),
     peopleModelGive: () => { model.models.push({ id: "c3", name: "my faces.onnx", own: true }); return Object.assign(model, { chosen: "c3", here: true, getting: null, seen: 3000 }); },
@@ -220,7 +221,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const of = (id) => parseInt(id.slice(0, 16), 16) - 1;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
-    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?)\/([0-9a-f]{64})/.exec(url);
+    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?|l\/\d+)\/([0-9a-f]{64})/.exec(url);
     if (!at) return src.set.call(this, url);
     if (at[1]) (dev.views ??= []).push(`${at[1]}x${at[2]}`);
     const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;

@@ -42,6 +42,7 @@ globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 const said = [], went = [], failed = [];
 let question = null, refuse = false, slow = null, there = null, kept = null, told = [];
 globalThis.page = {
+  penOf: (canvas) => canvas.getContext("2d"),
   ...frame, ...crop, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });

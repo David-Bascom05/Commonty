@@ -7,6 +7,10 @@ import "../../kit/button.js";
 import "../../kit/toggle.js";
 
 export const onPhone = () => /Android/.test(navigator.userAgent);
+// The pen of a canvas a person looks at. Android's web view does not always
+// show one the GPU keeps, though its pixels are right: there it is in memory.
+// (a canvas keeps what its first pen was asked with)
+export const penOf = (canvas) => canvas.getContext("2d", onPhone() ? { willReadFrequently: true } : undefined);
 
 // `ask(what, more)` asks the device's part; the parts of the card, `start`
 // when the app is ready, `leave` when the page is left

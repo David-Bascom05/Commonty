@@ -6259,14 +6259,14 @@ pub fn run(app: tauri::AppHandle) {
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
                 // three more for a Projects popup, and a small laptop's window
-                // for the photo editor
+                // and a common phone for the photo editor
                 #[cfg(not(target_os = "android"))]
                 let more: &[(u32, u32)] = if projects_popup(&st) {
                     &POPUP_SIZES
                 } else if matches!(st.name, "MusicWideHome" | "MusicWideRow" | "MusicWideRecord") {
                     &WIDE_SIZES
                 } else if !sizes.is_empty() && EDITOR.contains(&st.name) {
-                    &[(1280, 720)]
+                    &[(1280, 720), (412, 870)]
                 } else if st.name.starts_with("PhoneFriends") {
                     // the narrowest phones
                     &[(360, 740)]
