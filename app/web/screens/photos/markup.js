@@ -446,7 +446,7 @@ export function markup(ed) {
   }
   show();
   return {
-    tools, draw, blurs, key, typed,
+    tools, picks, draw, blurs, key, typed,
     // the edit with the words being typed on it, as they would be written
     get whole() {
       if (!typed()) return ed.recipe;

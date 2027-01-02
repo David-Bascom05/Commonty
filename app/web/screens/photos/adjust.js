@@ -12,6 +12,7 @@ import { mixer } from "./mixer.js";
 import { graph } from "./graph.js";
 import { masks } from "./masks.js";
 import { newest } from "./looked.js";
+import { card } from "./editorphone.js";
 
 // name, symbol, the edit's own name, then its least, most and step
 const GROUPS = [
@@ -24,7 +25,7 @@ const OWN = { curves, mixer, masks: (ed) => masks(ed, GROUPS.slice(0, 3)), graph
 const AUTO = "auto";
 
 export function adjust(ed) {
-  let group = "Light", much = 100, panel = null;
+  let group = "Light", before = "Light", much = 100, panel = null;
   const at = { Light: "exposure", Colour: "temperature", Detail: "sharpen", Advanced: "curves" };
   const own = Object.fromEntries(Object.entries(OWN).map(([name, open]) => [name, open(ed)]));
   // (let go and not answered yet: a step once it is)
@@ -44,7 +45,27 @@ export function adjust(ed) {
       oninput: (e) => { ed.use(name, e.detail ? { amount: e.detail } : null); dots(); }, onchange: () => ed.done() });
   }
 
+  const sliders = () => (at[group] === AUTO ? el("c-slider", { label: "How much", min: 0, max: 100, reset: 100, value: much, oninput: (e) => autoAt(e.detail, false), onchange: (e) => autoAt(e.detail, true) })
+    : slider(GROUPS.find(([g]) => g === group)[1].find((t) => t[2] === at[group])));
+  const opened = () => { panel = own[at[group]]; return panel.tools(() => dots()); };
   return {
+    // a phone's: every tool in one row, by name, and the one in hand over it.
+    // A tool with a page of its own has the room to itself, and a way back
+    phone() {
+      if (OWN[at[group]]) {
+        picks = [];
+        const back = iconButton("Back to Adjust", "back", () => { put(); group = before; ed.again(); });
+        return [[back, el("span", { className: "pe-title", text: GROUPS[3][1].find((t) => t[2] === at[group])[0] })], opened()];
+      }
+      const named = (label, symbol, name, g) => {
+        const b = iconButton(label, symbol, () => { put(); if (OWN[name]) before = group; group = g ?? group; at[group] = name; if (name === AUTO) autoAt(100, true); ed.again(); });
+        b.value = name;
+        return card(b);
+      };
+      picks = [named("Auto", "spark", AUTO), ...GROUPS.flatMap(([g, list]) => list.map(([label, symbol, name]) => named(label, symbol, name, g)))];
+      dots();
+      return [[sliders()], picks];
+    },
     tools() {
       const list = GROUPS.find(([g]) => g === group)[1];
       const tabs = el("c-tabs", { className: "ph-groups", active: group, tabs: GROUPS.map(([key]) => ({ key, label: key })), onchange: (e) => { put(); group = e.detail; ed.again(); } });
@@ -52,10 +73,7 @@ export function adjust(ed) {
       wand.value = AUTO;
       picks = [wand, ...list.map(([label, symbol, name]) => Object.assign(iconButton(label, symbol, () => { put(); at[group] = name; ed.again(); }), { value: name }))];
       dots();
-      const picked = at[group];
-      let shown;
-      if (picked === AUTO) shown = [el("c-slider", { label: "How much", min: 0, max: 100, reset: 100, value: much, oninput: (e) => autoAt(e.detail, false), onchange: (e) => autoAt(e.detail, true) })];
-      else if (OWN[picked]) { panel = own[picked]; shown = [panel.tools(() => dots())]; } else shown = [slider(list.find((t) => t[2] === picked))];
+      const picked = at[group], shown = [OWN[picked] ? opened() : sliders()];
       return [el("div", { className: "ph-adjust" }, tabs, el("div", { className: "ph-adjusts" }, ...picks, ...(OWN[picked] ? [] : [el("i", { className: "ph-ed-line" }), ...shown])), ...(OWN[picked] ? shown : []))];
     },
     let() { panel?.let?.(); },

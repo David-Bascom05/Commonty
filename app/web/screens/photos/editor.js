@@ -1,5 +1,6 @@
-// The editor (docs/design/photos.md, Editing): the photo over the window, its
-// tabs and the ways out above it, and one strip with the tab's tools under it. What is
+// The editor (docs/design/photos.md, Editing): the photo, its tabs, the tab's
+// tools and the ways out. How they stand is a layout's: a computer's
+// (editordesk.js) or a phone's (editorphone.js); all else is here. What is
 // done is a recipe; the original is never touched. Every step can be undone,
 // Reset too, and nothing is kept until Save. Loaded by
 // photos.js only.
@@ -22,10 +23,10 @@ import { markup } from "./markup.js";
 import { TABS } from "./tabs.js";
 import { looked } from "./looked.js";
 import { pen } from "./pen.js";
+import { deskView } from "./editordesk.js";
+import { phoneView, card } from "./editorphone.js";
+import { phonePages } from "./phone.js";
 
-// the room left around the photo, on the page
-const EDGE = 16;
-const ROUND = 36; // and round the crop's frame: its handles, and what is left out
 const PER_DEGREE = 20; // the angle dial's pixels to a degree
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
@@ -77,8 +78,8 @@ export const photoEdit = {
     for (const t of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) compare.addEventListener(t, () => comparing(false));
     for (const t of ["keydown", "keyup"]) compare.addEventListener(t, (e) => { if (e.key !== " " && e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); comparing(t === "keydown"); });
     compare.addEventListener("contextmenu", (e) => e.preventDefault());
-    const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits, compare);
-    const strip = el("div", { className: "ph-ed-strip" });
+    const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits);
+    let view = null; // the layout it has now
 
     const ed = {
       stage, id: p.id,
@@ -166,12 +167,10 @@ export const photoEdit = {
     const drawn = looked((seen, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...laid } }).then((l) => lookUrl(p.id, l.n)),
       (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
-    // the strip's own place, so it never covers the photo as it is fitted
-    const under = () => (strip.childNodes.length ? stage.getBoundingClientRect().bottom - strip.getBoundingClientRect().top + 12 : 92);
     let space = false;
     const eye = look(stage, {
       twice: false,
-      room: () => { const e = part === "Crop" ? ROUND : EDGE; return { l: e, t: e, r: e, b: under() + e - EDGE }; },
+      room: () => view.room(part === "Crop"),
       mine: (e) => e.button === 1 || space || (part === "Markup" ? marks.idle(e) : own[part]?.idle?.(e) ?? true),
       drawn: () => draw(),
     });
@@ -297,14 +296,18 @@ export const photoEdit = {
       if (part === "Crop") {
         // the dial stays where it is while it is in hand
         if (stage.classList.contains("turning")) return;
-        if (persp.open) { if (strip.firstChild !== persp.tools) strip.replaceChildren(persp.tools); persp.show(); fit(); return; }
-        strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
-          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ ...mirroredPerspective(recipe), flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), act("Straighten by itself", "level", () => persp.auto("straighten")), persp.button, el("i", { className: "ph-ed-line" }), cut.tools);
+        if (persp.open) { if (!persp.tools.isConnected) view.put([persp.tools], "Perspective"); persp.show(); fit(); return; }
+        const turns = [act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
+          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ ...mirroredPerspective(recipe), flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); })];
+        const more = [act("Straighten by itself", "level", () => persp.auto("straighten")), persp.button, el("i", { className: "ph-ed-line" }), cut.tools];
+        if (view.phone) card(cut.swap, "Turn");
+        view.put(view.phone ? [[angle()], [...turns.map((b) => card(b)), card(more[0], "Auto"), card(more[1]), more[2], more[3]]] : [...turns, angle(), ...more], part);
         cut.show();
         persp.show();
-      } else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
-      else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
-      else strip.replaceChildren(marks.tools);
+      } else if (part === "Filters") {
+        if (src) { const all = filters(ed, invoke); view.put(view.phone ? [[all.at(-1)], all[0], all.slice(1, -1).map((b) => card(b))] : all, part); }
+      } else if (own[part]) { if (src) view.put(view.phone && own[part].phone ? own[part].phone() : own[part].tools(), part); }
+      else { if (view.phone) marks.picks.forEach((b) => card(b)); view.put([marks.tools], part); }
       fit();
     }
 
@@ -491,7 +494,8 @@ export const photoEdit = {
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
-      flush() { if (p.handed) { if (src && unsaved()) p.handed.give(sendable(recipe)); } else draft(); return drafts; },
+      // (who was handed the edit may take a moment to keep it: a lock waits for that)
+      flush() { const given = p.handed && src && unsaved() ? p.handed.give(sendable(recipe)) : null; if (!p.handed) draft(); return Promise.all([drafts, given]); },
       async settle() {
         stepped();
         if (!unsaved()) return true;
@@ -540,7 +544,6 @@ export const photoEdit = {
     document.addEventListener("keyup", keys);
     const seen = new ResizeObserver(fit);
     seen.observe(stage);
-    seen.observe(strip); // tools that come later take their room too
     photoEdit.leave = () => {
       stepped();
       if (due) draft();
@@ -551,6 +554,7 @@ export const photoEdit = {
       document.removeEventListener("keydown", keys);
       document.removeEventListener("keyup", keys);
       seen.disconnect();
+      phonePages.removeEventListener("change", arrange);
       marks.leave();
       for (const t of Object.values(own)) t.leave?.();
       drawn.leave();
@@ -559,6 +563,18 @@ export const photoEdit = {
       if (src) invoke("photos", { action: { do: "deepDone", id: p.id } }).catch(() => {}); // only tells the app its tiles may go
       leftHidden();
     };
+
+    // the layout for the window as it is now, with the same photo and tools in it
+    const page = el("div"), cancel = act("Cancel", "x", back, "Esc");
+    function arrange() {
+      view = (phonePages.matches ? phoneView : deskView)({ stage, tabs: parts, cancel, compare, steps: [undo, redo, reset, another], save });
+      page.className = `ph-edit c-dark${view.phone ? " phone" : ""}`;
+      page.replaceChildren(...view.nodes);
+      if (view.grows) seen.observe(view.grows); // tools that come later take their room too
+      if (src) controls();
+    }
+    arrange();
+    phonePages.addEventListener("change", arrange);
 
     // the photo and what was saved of its edits, both from this device
     ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), p.handed ? { edits: p.handed.recipe } : invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
@@ -608,9 +624,7 @@ export const photoEdit = {
       buttons();
     }, fail);
     buttons();
-    return el("div", { className: "ph-edit c-dark" },
-      // the same five in the same places whatever the tab
-      el("div", { className: "ph-ed-top" }, act("Cancel", "x", back, "Esc"), parts, el("div", { className: "ph-ed-do" }, undo, redo, reset, another, save)), stage, strip);
+    return page;
   },
 };
 hold("photos", photoEdit.holds);

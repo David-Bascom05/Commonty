@@ -1,5 +1,6 @@
-// The editor at a phone's width: with every tool of every tab the whole photo
-// is seen, and it has nearly half (at least 9 in 20) of what stands between the bar and the foot.
+// The editor at a phone's width, with a finger (a phone's own layout) and with a
+// mouse (a computer's): with every tool of every tab the whole photo is seen, and
+// it has nearly half (at least 9 in 20) of what it shares with the tools.
 //   node photos-room.mjs <app/web> <chromium> [folder for pictures]
 // The app's own pages with a made-up device (photos-device.mjs); nothing is
 // asked of any network.
@@ -28,7 +29,8 @@ const EDITOR = `(${() => {
 }})();`;
 
 const site = await serve(web), b = await browser(chromium);
-for (const size of [{ width: 412, height: 870, coarse: true }, { width: 390, height: 844, coarse: true }]) {
+for (const size of [{ width: 412, height: 870, coarse: true }, { width: 390, height: 844, coarse: true }, { width: 412, height: 870 }]) {
+  const by = `${size.width}${size.coarse ? "" : " with a mouse"}`;
   const p = await page(b, { ...size, script: `${DEVICE({ photos: 60, years: 1 })}${EDITOR}` });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
@@ -38,13 +40,14 @@ for (const size of [{ width: 412, height: 870, coarse: true }, { width: 390, hei
   const look = async (name) => {
     await p.rest();
     const r = await p.run(`(() => { const at = (q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height }; };
-      const strip = document.querySelector('.ph-ed-strip'); return { photo: at('.ph-ed-frame'), stage: at('.ph-ed-stage'), strip: strip.offsetHeight ? at('.ph-ed-strip') : null }; })()`);
-    const end = r.strip?.t ?? r.stage.b;
+      const q = ${size.coarse ? "'.pe-tools'" : "'.ph-ed-strip'"}, strip = document.querySelector(q); return { photo: at('.ph-ed-frame'), stage: at('.ph-ed-stage'), strip: strip.offsetHeight ? at(q) : null }; })()`);
+    // (a phone's tools stand under the photo's box, a computer's on its foot)
+    const all = size.coarse ? r.stage.h + (r.strip?.h ?? 0) : r.stage.h, end = Math.min(r.stage.b, r.strip?.t ?? r.stage.b);
     const room = end - r.stage.t;
-    console.log(`${size.width} ${name}: the photo ${Math.round(r.photo.h)} px high in ${Math.round(room)} of ${Math.round(r.stage.h)}, the tools ${Math.round(r.strip?.h ?? 0)}`);
-    hold(r.photo.l >= 0 && r.photo.r <= size.width && r.photo.t >= r.stage.t - 1 && r.photo.b <= end + 1, `the whole photo is seen with ${name} at ${size.width}`);
-    hold(room >= r.stage.h * 0.45, `the photo has nearly half the stage with ${name} at ${size.width}: ${Math.round(room)} of ${Math.round(r.stage.h)}`);
-    if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `room-${name.replaceAll(" ", "-")}-${size.width}.png`), await p.shot()); }
+    console.log(`${by} ${name}: the photo ${Math.round(r.photo.h)} px high in ${Math.round(room)} of ${Math.round(all)}, the tools ${Math.round(r.strip?.h ?? 0)}`);
+    hold(r.photo.l >= 0 && r.photo.r <= size.width && r.photo.t >= r.stage.t - 1 && r.photo.b <= end + 1, `the whole photo is seen with ${name} at ${by}`);
+    hold(room >= all * 0.45, `the photo has nearly half the stage with ${name} at ${by}: ${Math.round(room)} of ${Math.round(all)}`);
+    if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `room-${name.replaceAll(" ", "-")}-${size.width}${size.coarse ? "" : "-mouse"}.png`), await p.shot()); }
   };
   const tabs = await p.run("[...document.querySelectorAll('.ph-ed-parts button')].map((t) => t.textContent.trim())");
   hold(tabs.length === 6, `the six tabs, ${tabs}`);

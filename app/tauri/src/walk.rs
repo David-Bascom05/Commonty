@@ -6290,8 +6290,9 @@ pub fn run(app: tauri::AppHandle) {
                     // a common phone: the photo whole, the tools under it
                     &[(412, 870)]
                 } else if !sizes.is_empty() && EDITOR.contains(&st.name) {
-                    // and a phone's, without its keyboard and with it
-                    &[(1280, 720), (412, 870), (412, 570)]
+                    // and as narrow as a phone, where a computer keeps its own page (a phone's:
+                    // tests/window/photos-editor-phone.mjs)
+                    &[(1280, 720), (412, 870)]
                 } else if st.name.starts_with("PhoneEdit") {
                     &[(412, 870)]
                 } else if matches!(st.name, "PhotoRoomPortrait" | "PhotoRoomRemove" | "PhonePhotoRemove") {

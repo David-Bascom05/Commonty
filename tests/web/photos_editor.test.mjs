@@ -71,10 +71,17 @@ globalThis.page = {
   TABS: [{ name: "Crop" }, { name: "Adjust" }, { name: "Filters" }, { name: "Markup" }, { name: "Test", open: (ed) => (page.ed = ed, { tools: () => [el("div", { className: "test-tools" })], let: () => page.lets++, leave: () => page.gone++ }) }],
   lets: 0, gone: 0, lookUrl: (id, n) => `${id}/${n}`, looked: (ask, show) => ({ want: (tools) => { page.wanted = tools; }, on: false, leave() {}, ask, show }),
   filters: () => [el("div")], lookOf: () => "none",
-  cropper: () => ({ cut: el("div"), tools: el("div"), show() {}, by() {}, let() {}, forget() {} }),
+  cropper: () => ({ cut: el("div"), tools: el("div"), swap: el("button"), show() {}, by() {}, let() {}, forget() {} }),
   corrector: () => ({ button: el("button"), tools: el("div"), open: false, show() {}, draw() {}, auto() {}, close() {}, let() {}, rest: () => null }),
-  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
+  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), picks: [], idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
+// both layouts as they are, and a window that is made narrow
+const swaps = new Set();
+page.phonePages = { matches: false, addEventListener: (_, f) => swaps.add(f), removeEventListener: (_, f) => swaps.delete(f) };
+for (const name of ["editordesk", "editorphone"]) {
+  const code = readFileSync(new URL(`../../app/web/screens/photos/${name}.js`, import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+  Object.assign(page, await import(`data:text/javascript,${encodeURIComponent(code)}`));
+}
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
   .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replaceAll('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
 assert.ok(!/^import /m.test(code));
@@ -632,6 +639,16 @@ test("a recipe handed to the editor goes back to who handed it, and the photo's 
   // a lock: it is with who handed it
   await photoEdit.flush();
   assert.deepEqual(given.map((r) => [r.turns, r.made]), [[2, "elsewhere"]]);
+  // and the lock waits until it is kept there
+  let keep, locked = false;
+  const give = handed.give;
+  handed.give = () => new Promise((done) => { keep = done; });
+  const lock = photoEdit.flush().then(() => { locked = true; });
+  await settled();
+  assert.equal(locked, false);
+  keep();
+  await lock;
+  handed.give = give;
   await e.press("Turn right");
   await e.press("Done");
   assert.deepEqual([given.map((r) => r.turns), went, question], [[2, 3], ["collage"], null]);
@@ -654,4 +671,24 @@ test("a recipe handed to the editor goes back to who handed it, and the photo's 
   assert.deepEqual([given, own()], [[null], []]);
   photoEdit.leave();
   kept = null;
+});
+
+test("a phone turned, or a window made one, keeps the edit in the other layout", async () => {
+  const before = swaps.size, e = await opened();
+  await e.press("Turn right");
+  const has = (name) => e.screen.all().some((n) => n.className === name);
+  assert.ok(has("ph-ed-strip") && !has("pe-tools"));
+  page.phonePages.matches = true;
+  for (const f of swaps) f();
+  await settled();
+  assert.ok(has("pe-tools") && has("pe-bar") && !has("ph-ed-strip"));
+  await e.press("Turn right");
+  page.phonePages.matches = false;
+  for (const f of swaps) f();
+  await settled();
+  assert.ok(has("ph-ed-strip") && !has("pe-tools"));
+  await e.press("Save");
+  assert.equal(e.edits().at(-1).recipe.turns, 2);
+  photoEdit.leave();
+  assert.equal(swaps.size, before, "it no longer listens");
 });

@@ -11,6 +11,7 @@ import { colourMenu, swatch } from "../../kit/colour.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { cutoutButton } from "./cutout.js";
 import { others } from "./behind.js";
+import { card } from "./editorphone.js";
 import { lend } from "./lent.js";
 import { month, noted, notMontys } from "./photos.js";
 import { boxOf, inPhoto, onto, tinted, unpacked } from "./picked.js";
@@ -233,10 +234,19 @@ export function remove(ed) {
     return out;
   }
   const bar = el("div", { className: "ph-remove" });
+  let phone = false; // laid out for a phone: the slider in hand over one row of cards
+  function lay() {
+    const all = parts(), was = bar.lastChild?.scrollLeft ?? 0;
+    if (!phone) { bar.replaceChildren(...all); return; }
+    const sliders = all.filter((n) => n.matches("c-slider")), rest = all.filter((n) => !sliders.includes(n));
+    for (const b of rest) if (b.matches(".ph-act:not(.ph-result)")) card(b);
+    bar.replaceChildren(...[sliders, rest].filter((l) => l.length).map((l) => el("div", { className: "pe-row" }, ...l)));
+    bar.lastChild.scrollLeft = was;
+  }
   // whether this tab is the one in the strip
   const shown = () => !over && bar.isConnected;
   // (a strip of more rows leaves the photo less room: it is fitted to that)
-  const again = () => { bar.replaceChildren(...parts()); ed.room(); ed.paint(); };
+  const again = () => { lay(); ed.room(); ed.paint(); };
 
   const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1;
   function down(e) {
@@ -305,13 +315,16 @@ export function remove(ed) {
     async sharper() { await sharp(); return Boolean(ed.tool("sharper")); },
   }, notMontys, ask);
 
+  function shownAs(hand) {
+    // the photo is read before the first tap
+    if (!begun) { begun = true; ask({ do: "selecting" }).catch((e) => { if (shown()) ed.wrong(e); }); setTimeout(looked); }
+    phone = hand;
+    lay();
+    return [bar];
+  }
   return {
-    tools() {
-      // the photo is read before the first tap
-      if (!begun) { begun = true; ask({ do: "selecting" }).catch((e) => { if (shown()) ed.wrong(e); }); setTimeout(looked); }
-      bar.replaceChildren(...parts());
-      return [bar];
-    },
+    tools: () => shownAs(false),
+    phone: () => shownAs(true),
     let() { line = null; shut(); },
     draw(g, b) {
       if (!ed.src) return;

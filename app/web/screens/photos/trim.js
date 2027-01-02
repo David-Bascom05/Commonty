@@ -10,6 +10,9 @@ import { invoke, go, fail, toast } from "../../app.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { ready, videoUrl, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { playIn } from "./viewer.js";
+import { deskView } from "./editordesk.js";
+import { phoneView } from "./editorphone.js";
+import { phonePages } from "./phone.js";
 
 // 83 400 ms: "1:23.4"
 export const clock = (ms) => { const t = Math.round(ms / 100); return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, "0")}.${t % 10}`; };
@@ -32,8 +35,9 @@ export const photoTrim = {
     photoTrim.back = () => { back(); return true; };
     let over = false, film = null, from = 0, to = 0, stop = null, video = null, tick = 0, saving = false;
     const stage = el("div", { className: "ph-ed-stage" });
-    const strip = el("div", { className: "ph-ed-strip" });
-    const kept = el("i"), here = el("b"), time = el("span", { className: "ph-trim-time" });
+    let view = null, bar = [];
+    const put = (...tools) => { bar = tools; if (tools.length) view.put(view.phone ? [[time], tools.filter((t) => t !== time)] : tools); };
+    const kept = el("i"), here = el("b"), time = el("span", { className: "ph-trim-time", role: "status" });
     const end = (label) => el("c-slider", { bare: true, label, min: 0, max: film.duration, step: 1, format: clock });
     let left, right;
     const toggle = iconButton("Play", "play", () => {
@@ -90,7 +94,7 @@ export const photoTrim = {
       left.addEventListener("input", (e) => { from = begins(film.starts, e.detail, from, to); look(from); });
       right.addEventListener("keydown", (e) => { const by = { ArrowRight: 100, ArrowUp: 100, PageUp: 1000, ArrowLeft: -100, ArrowDown: -100, PageDown: -1000 }[e.key]; if (by) { e.preventDefault(); ends(to + by); } });
       right.addEventListener("input", (e) => ends(e.detail));
-      strip.replaceChildren(toggle, el("div", { className: "ph-trim" }, kept, here, left, right), time);
+      put(toggle, el("div", { className: "ph-trim" }, kept, here, left, right), time);
       draw();
     }
     const ends = (v) => { to = Math.min(film.duration, Math.max(from + Math.min(100, film.duration - from), v)); look(Math.max(from, to - 40)); };
@@ -99,7 +103,7 @@ export const photoTrim = {
       else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".c-veil")) { e.preventDefault(); back(); }
     };
     document.addEventListener("keydown", keys);
-    photoTrim.leave = () => { over = true; cancelAnimationFrame(tick); document.removeEventListener("keydown", keys); stop?.(); leftHidden(); };
+    photoTrim.leave = () => { over = true; cancelAnimationFrame(tick); document.removeEventListener("keydown", keys); phonePages.removeEventListener("change", arrange); stop?.(); leftHidden(); };
     ready().then(() => {
       if (over) return;
       stop = playIn(stage, videoUrl(p.id), p.id, performance.now(), { id: p.id });
@@ -117,8 +121,16 @@ export const photoTrim = {
         controls();
         runs();
       });
-    }).catch((e) => { if (!over) { strip.replaceChildren(el("span", { className: "ph-trim-time", role: "status", text: "This video can't be trimmed" })); fail(e); } });
-    return el("div", { className: "ph-edit ph-trims c-dark" },
-      el("div", { className: "ph-ed-top" }, iconButton("Cancel", "x", back, { key: "Esc" }), el("div", { className: "ph-ed-do" }, save)), stage, strip);
+    }).catch((e) => { if (!over) { time.textContent = "This video can't be trimmed"; put(time); fail(e); } });
+    const page = el("div"), cancel = iconButton("Cancel", "x", back, { key: "Esc" });
+    function arrange() {
+      view = (phonePages.matches ? phoneView : deskView)({ stage, cancel, save });
+      page.className = `ph-edit ph-trims c-dark${view.phone ? " phone" : ""}`;
+      page.replaceChildren(...view.nodes);
+      put(...bar);
+    }
+    arrange();
+    phonePages.addEventListener("change", arrange);
+    return page;
   },
 };
