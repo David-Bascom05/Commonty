@@ -131,6 +131,10 @@ pub enum Role {
     // a phone's add key, for a name of its own drop alone and only to put or
     // to ask after a part (adders.rs); a stranger for everything else
     Adder,
+    // a recovery contact's device, while it is open: to read the pieces and
+    // stripe records the person's lists name (contacts.rs); a stranger for
+    // everything else
+    Contact,
 }
 
 // A stripe in an owner's space, at one box (every disk of it answers here)
@@ -239,6 +243,8 @@ pub struct PieceServer {
     adders: crate::adders::Adders,
     // members' inboxes for what other people send them (people.rs)
     pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>,
+    // recovery contacts (contacts.rs)
+    pub contacts: std::sync::OnceLock<Arc<crate::contacts::Contacts>>,
     nonces: Mutex<ReplayCache>,
     // held from looking at what is under a name to putting it (`one_put`), so
     // two puts of it cannot both find it free; by the name, so others do not
@@ -428,6 +434,7 @@ impl PieceServer {
             listed: None,
             copies: std::sync::OnceLock::new(),
             people: std::sync::OnceLock::new(),
+            contacts: std::sync::OnceLock::new(),
             name_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             adders,
@@ -936,6 +943,7 @@ impl PieceServer {
         } else {
             match (self.role(&req.from, owner.as_ref()), owner.as_ref()) {
                 (Role::Stranger, Some(o)) if adds(req, inner) && self.adders.stands(o, &req.from, now()) => Role::Adder,
+                (Role::Stranger, Some(o)) if self.contacts.get().is_some_and(|c| c.reads(o, req.op, inner, &req.from, now())) => Role::Contact,
                 (r, _) => r,
             }
         };
@@ -954,7 +962,7 @@ impl PieceServer {
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
         if role == Role::Stranger
-            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability|Op::People)
+            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability|Op::People|Op::Contact)
             && join_parts(&req.name).is_none()
             && !account_put
         {
@@ -986,6 +994,8 @@ impl PieceServer {
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
+                    // each ask looks at the log itself (contacts.rs)
+                    Op::Contact => Purpose::ReadExisting,
                     Op::Put | Op::Place | Op::People | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
@@ -1027,6 +1037,12 @@ impl PieceServer {
             return match (owner, self.people.get()) {
                 (Some(o), Some(p)) if inner == crate::people::INBOX => p.answer(&o, req, now()),
                 _ => Answer::status(Status::Bad, "this box keeps no such inbox"),
+            };
+        }
+        if req.op == Op::Contact {
+            return match (owner, self.contacts.get()) {
+                (Some(o), Some(c)) if inner == crate::contacts::NAME => c.answer(&o, role == Role::Owner, req, now()),
+                _ => Answer::status(Status::Bad, "this box keeps nothing for a contact"),
             };
         }
         if !allowed(role, req.op, inner, &req.name) {
@@ -1260,7 +1276,7 @@ impl PieceServer {
             }
             Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People | Op::Contact => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1861,7 +1877,9 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Adder, _) => matches!(op, Op::Put | Op::Exists) && commonty_storage::adder::drop_parts(inner).is_some(),
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach | Op::Home | Op::Place | Op::People) => false,
+        // what it names was looked up as its role was
+        (Role::Contact, _) => matches!(op, Op::Get | Op::Range | Op::Exists) && crate::shared::referenced_bundle(inner).is_some(),
+        (_, Op::Reach | Op::Home | Op::Place | Op::People | Op::Contact) => false,
         (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own

@@ -9,6 +9,7 @@
 pub mod access;
 pub mod away;
 pub mod budget;
+pub mod contacts;
 pub mod content;
 pub mod ordered;
 pub mod codes;

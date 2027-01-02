@@ -85,11 +85,11 @@ fn id(storage: &Key, index: u64) -> String {
     format!("{}:{index}", hex(storage))
 }
 
-fn bad(m: &str) -> io::Error {
+pub(crate) fn bad(m: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.to_string())
 }
 
-fn nonce() -> io::Result<[u8; 32]> {
+pub(crate) fn nonce() -> io::Result<[u8; 32]> {
     commonty_storage::crypto::random_bytes::<32>().map_err(|_| bad("no randomness for a time challenge"))
 }
 
