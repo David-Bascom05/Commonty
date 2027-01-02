@@ -159,7 +159,7 @@ fn who_may_only_look_at_an_album_saves_no_picture_to_it() {
     assert!(why.contains("may not add"), "{why}");
     assert_eq!(asked.get(), 0);
     assert_eq!(ravi.with_client(|c| Ok(c.list_under("photos/drawn/").len())).unwrap(), 0);
-    assert_eq!(entries(&ann, &w.album), [w.photo.clone()]);
+    assert_eq!(entries(&ann, &w.album), std::slice::from_ref(&w.photo));
 }
 
 // "Only to my library" holds with photos that go in by themselves: an edited

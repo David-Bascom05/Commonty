@@ -321,7 +321,7 @@ fn marks_are_as_solid_on_every_device() {
     let both = on(&w, 0);
     assert_eq!(both, on(&w, 1), "the same on both");
     assert!(both.unseen(&[]).len() == 2 && both.unseen(&[recipe(0.2, 0.4), recipe(0.3, 0.6)]).is_empty(), "{both:?}");
-    for d in 0..2 { assert_eq!(w.devices[d].1.library().get(&id).unwrap().edits, both.edits, "the one shown"); }
+    for d in &w.devices { assert_eq!(d.1.library().get(&id).unwrap().edits, both.edits, "the one shown"); }
     // refused: nothing of it is kept
     assert!(edit(&mut w, 0, T + 10, Some(recipe(0.2, 1.5))).is_err());
     assert_eq!(on(&w, 0), both);

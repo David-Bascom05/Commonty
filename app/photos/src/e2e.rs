@@ -1183,7 +1183,7 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
     let before = state(&laptop);
     // told that it is not kept, it did not happen: not at once, not with the
     // next change, and not after another unlock
-    let full = |what: &dyn Fn() -> Result<serde_json::Value, String>| { let _full = crate::e2e_alone::Full::of(&laptop); what() };
+    let full = |what: &dyn Fn() -> Result<serde_json::Value, String>| { let _full = commonty_records_store::full::Full::of(&laptop.storage_dir().join("records")); what() };
     for what in [&(|| of("hide", &ids[0])) as &dyn Fn() -> _, &|| of("trash", &ids[1]), &|| ask(serde_json::json!({ "do": "emptyTrash" })), &|| of("restore", &ids[2])] {
         let said = full(what);
         assert!(said.is_err(), "no room, and nothing was said: {said:?}");

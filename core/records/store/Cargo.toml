@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# a disk without room, for the tests of what stands on the store (full.rs)
+testing = []
+
 [dependencies]
 commonty-records = { path = "../core" }
 commonty-storage = { path = "../../storage/store" }

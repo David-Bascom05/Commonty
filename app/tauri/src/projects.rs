@@ -31,12 +31,12 @@ fn photos(d: &Device, holds: impl Fn(&str, &str) -> bool, most: usize) -> Result
         return Ok(vec![]);
     }
     let lib = commonty_app_photos::photos::library_of(d)?.read();
-    let mut found: Vec<_> = lib.library().items.iter().filter(|(_, i)| !i.hidden && i.trashed.is_none())
-        .map(|(id, i)| (i.taken, id, i.caption.as_deref().filter(|c| !c.is_empty()).unwrap_or(&i.name)))
+    let mut found: Vec<_> = lib.library().items.values().filter(|i| !i.hidden && i.trashed.is_none())
+        .map(|i| (i.taken, hex::encode(i.id), i.caption.as_deref().filter(|c| !c.is_empty()).unwrap_or(&i.name)))
         .filter(|(_, id, name)| holds(id, name))
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
-    Ok(found.into_iter().take(most).map(|(_, id, name)| (("photo", id.clone()), name.to_string())).collect())
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    Ok(found.into_iter().take(most).map(|(_, id, name)| (("photo", id), name.to_string())).collect())
 }
 
 // one app that cannot be read now leaves the others' titles

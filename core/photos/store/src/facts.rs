@@ -124,7 +124,7 @@ pub(crate) enum State { Library, Trash, Gone }
 struct Holds { library: bool, kept: bool, other: bool }
 
 impl Holds {
-    fn of<'a>(members: &mut dyn Iterator<Item = &'a [u8]>) -> Holds {
+    fn of(members: &mut dyn Iterator<Item = &[u8]>) -> Holds {
         let mut h = Holds::default();
         for m in members {
             if m == LIBRARY.as_bytes() { h.library = true } else if m == KEPT.as_bytes() { h.kept = true } else { h.other = true }

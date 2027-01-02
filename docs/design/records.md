@@ -402,7 +402,9 @@ another device wrote, one at a time, over all the account's boxes in the same or
 | An app can | How | What holds |
 | --- | --- | --- |
 | open | it does not: each app names its tables and indexes before the store opens | the first list shows from the copy on the device while the store loads |
-| read | `app.read(\|db\| …)`: list, get, find, filter, search, a whole column at once | never waits for a box or a sync |
+| read | `app.read(\|db\| …)`: list, get, find, filter, search, a whole column or a few of each record (`rows`) at once | never waits for a box or a sync |
+| know whether to read again | `db.turn()`: another number whenever what is read may differ, and each time the store opens | the same number is the same answer |
+| judge as it writes | in an edit `e.holds`, `e.bytes`, `e.kept`: the store as it is then, what another device did and no screen showed yet included | nothing comes between the judgement and the change |
 | write | `app.edit(&TABLE, \|e\| …)` | on the disk when it returns; whole or not at all |
 | take back | `app.edit_undo(…)`, then `app.undo(&undo)` | puts back only what nobody wrote over since, and can itself be undone |
 | hear | `Service::synced`, as for its files | an app reads again only what is its own |

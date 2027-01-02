@@ -64,7 +64,7 @@ commonty-shared-take = { path = "../shared/take" }
 # storage's protection.rs, for the tests of the protection itself
 home-loss-protection = ["commonty-storage/home-loss-protection", "commonty-accounts-keys/home-loss-protection", "commonty-storage-net/home-loss-protection"]
 # what the end-to-end tests of the device and its services share (testing.rs)
-testing = ["dep:tempfile"]
+testing = ["dep:tempfile", "commonty-records-store/testing"]
 
 [dev-dependencies]
 tempfile = "3"

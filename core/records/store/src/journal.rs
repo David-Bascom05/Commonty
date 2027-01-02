@@ -61,6 +61,8 @@ impl Disk for Journal {
         self.pages.clone()
     }
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(feature = "testing")]
+        crate::full::room(&self.path)?;
         let done = self.file()?.write_all(bytes);
         sure(folder(&self.path), done)
     }
@@ -75,6 +77,8 @@ impl Disk for Journal {
         fs::read(&self.path)
     }
     fn replace(&mut self, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(feature = "testing")]
+        crate::full::room(&self.path)?;
         let next = self.path.with_extension("next");
         let mut f = File::create(&next)?;
         #[cfg(unix)]

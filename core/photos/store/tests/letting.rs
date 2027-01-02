@@ -239,6 +239,22 @@ fn a_putting_back_that_did_not_know_of_the_deletion_stands() {
     }
 }
 
+// its new days in Trash are not ended by who deleted it from the time before
+#[test]
+fn one_put_back_and_in_trash_again_is_not_deleted_by_who_knew_of_neither() {
+    let Two { b, mut one, mut two, .. } = two();
+    let x = add(&mut one, &b, 1);
+    one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
+    two.refresh(&b).unwrap();
+    two.change(&b, &x, T + DAY, |l| l.restore(&x)).unwrap();
+    two.change(&b, &x, T + 2 * DAY, |l| l.trash(&x, T + 2 * DAY)).unwrap();
+    assert_eq!(one.purge(&b, T + 3 * DAY, true, false).unwrap(), 1);
+    one.refresh(&b).unwrap();
+    two.refresh(&b).unwrap();
+    for p in [&one, &two] { assert_eq!(p.library().get(&x).unwrap().trashed, Some(T + 2 * DAY)); }
+    assert_eq!(daily(&one, &b, T, 60).0, 0);
+}
+
 #[test]
 fn a_device_long_away_puts_back_and_the_original_comes_from_the_history() {
     let Two { b, mut one, mut two, .. } = two();

@@ -10,6 +10,8 @@ pub mod chain;
 pub mod envelope;
 pub mod files;
 pub mod home;
+#[cfg(feature = "testing")]
+pub mod full;
 mod journal;
 mod pages;
 pub mod rejoin;

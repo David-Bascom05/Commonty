@@ -445,7 +445,8 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
     std::thread::scope(|s| {
         let (out_tx, out_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let away = s.spawn(move || laptop.with_client_away(|_| {
+        // (after one of its own that is under way)
+        let away = s.spawn(move || laptop.client_away(true, |_| {
             out_tx.send(()).unwrap();
             done_rx.recv_timeout(SYNC_HELD).is_ok()
         }));
