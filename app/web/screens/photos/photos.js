@@ -496,9 +496,10 @@ export const photos = {
   frame: "app",
   service: "Photos",
   ...searched,
+  asTyped: inOrg, // the timeline hears its own
   render(p) {
     if (inOrg()) {
-      const page = photoShared.render({ space: currentSpace() });
+      const page = photoShared.render({ space: currentSpace(), shared: p.shared });
       photos.leave = photoShared.leave;
       return page;
     }
@@ -992,6 +993,8 @@ function duration(ms) {
 // A shared album's picture: its tile ("t") or its screen picture ("s"),
 // read by the device through the album (photos_albums.rs)
 const sharedUrl = (album, kind, id) => `${base}a/${album}/${kind}/${id}`;
+// one the search found in a space's library, as the device names it (photos_family_find.rs)
+export const spaceUrl = (picture) => `${base}a/${picture}`;
 // an entry's tile (named by its hash, so a changed tile is a new picture),
 // else its screen picture
 export const sharedTile = (album, id, tile) => (tile ? sharedUrl(album, "t", `${id}-${tile}`) : sharedUrl(album, "s", id));
@@ -1189,6 +1192,9 @@ export const photoShared = {
         v = sharedViews.get(album) ?? kept.view;
       } else if (!v) v = await invoke("photos", { action: { do: "sharedOpen", album } });
       if (v) sharedViews.set(album, v);
+      // one the search found
+      at = p.shared ? v?.entries.findIndex((e) => e.id === p.shared) ?? -1 : -1;
+      if (at >= 0) mode = "photo";
       draw();
       // read again from the boxes; drawn again only when something changed
       invoke("photos", { action: space ? { do: "sharedFamilySync", org: space.id } : { do: "sharedSync", album } }).then((fresh) => {

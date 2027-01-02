@@ -103,6 +103,24 @@ app that runs, and is not shown there meanwhile, as the library says what may sh
 These run with a model of a few kilobytes made by hand (`core/looks/src/made_up.rs`), which knows
 three colours, in the real process.
 
+## The family library
+
+A space's library is found in the one search beside the person's own photos, and from its own page (`app/photos/src/photos_family_find.rs`):
+by day, by who added a photo, and by what it shows. What is found opens in the library.
+
+- Every member's own device looks at it, after the person's own photos: the libraries of the spaces that give them Photos,
+  opened there before or not, asked of the boxes at most every ten minutes, and at once when the change feed tells of one.
+- It looks at the tiles this device keeps of shared albums, or at the screen picture where a tile was let go.
+- What is learned stays on that device: `photos-family-<account>/texts`, sealed to its key, as Files' pictures are. A member
+  with two computers has it looked at on both; nothing of it goes to the other members, or to the person's other devices.
+- A photo taken out of the library, or a library that is no longer the person's, is found no more and its numbers go at the next
+  look. The switch takes all of them, and so does the end of the device's membership of the account.
+- Shared albums are not looked at. A program is given nothing of a family library.
+
+| Threat | Test (`app/photos/src/e2e_family_find.rs`) |
+|---|---|
+| Found or kept after it was taken out, the person left the family, the switch went off, or the device left the account; learned numbers in the person's storage; a program reads it | `photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else` |
+
 ## Files
 
 Pictures among the person's files (JPEG, PNG, WebP, GIF, up to 32 MB) are found by what they show too, after those

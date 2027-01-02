@@ -103,7 +103,21 @@ impl Query {
 
     /// `town`: the one it was taken near; `albums`: those it is in; `people`: who is in it, by name
     pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String]) -> bool {
-        let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
+        self.holds(i.taken, i.offset_minutes, |w| {
+            town.is_some_and(|t| says(t, w))
+                || albums.iter().any(|a| says(a, w))
+                || people.iter().any(|p| says(p, w))
+                || i.camera.as_deref().is_some_and(|c| says(c, w))
+                || i.caption.as_deref().is_some_and(|c| says(c, w))
+                || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
+                || (w.len() >= 3 && types(i).iter().any(|t| begins(t, w)))
+                || (w.len() >= 3 && says(&i.name, w))
+        })
+    }
+
+    /// Whether every word is of this day, or what `is` says
+    pub fn holds(&self, taken: i64, offset_minutes: i16, is: impl Fn(&str) -> bool) -> bool {
+        let (y, m, d) = civil((taken + i64::from(offset_minutes) * 60).div_euclid(86_400));
         !self.words.is_empty() && self.words.iter().zip(&self.months).all(|(w, months)| {
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
             if let Some(n) = number {
@@ -113,14 +127,7 @@ impl Query {
             }
             months.contains(&m)
                 || (w.len() >= 7 && w.as_bytes()[4] == b'-' && format!("{y:04}-{m:02}-{d:02}").starts_with(w.as_str()))
-                || town.is_some_and(|t| says(t, w))
-                || albums.iter().any(|a| says(a, w))
-                || people.iter().any(|p| says(p, w))
-                || i.camera.as_deref().is_some_and(|c| says(c, w))
-                || i.caption.as_deref().is_some_and(|c| says(c, w))
-                || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
-                || (w.len() >= 3 && types(i).iter().any(|t| begins(t, w)))
-                || (w.len() >= 3 && says(&i.name, w))
+                || is(w)
         })
     }
 }

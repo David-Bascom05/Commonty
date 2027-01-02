@@ -43,7 +43,7 @@ const KEPT: Duration = Duration::from_secs(20);
 /// The window asked for no picture for so long: the person looks at none come in
 const QUIET: Duration = Duration::from_millis(400);
 /// People's turn is this long before new photos are asked after again
-const PEOPLE: Duration = Duration::from_secs(60);
+pub(crate) const PEOPLE: Duration = Duration::from_secs(60);
 /// So many new photos one device looks at without asking who looks: a few at once cost nothing twice
 const FEW: usize = 64;
 /// How long a device says it looks, each time
@@ -82,7 +82,7 @@ impl Here {
 }
 
 fn model() -> Model { looks::files().model() }
-fn on(device: &Device) -> bool { crate::photos_switches::on(device, KEY) }
+pub(crate) fn on(device: &Device) -> bool { crate::photos_switches::on(device, KEY) }
 
 /// Which picture of it is looked at: another once it is edited
 fn state_of(i: &Item) -> u64 { shown_as(i).map_or(0, |t| t as u64) }
@@ -142,7 +142,10 @@ pub(crate) fn turn(s: &Sitting, here: &Here) -> Result<bool, String> {
         more = photos(s, here)?;
         if !more { videos(s, here)?; }
     }
+    // (the person's own come first)
+    let family = if more { Ok(()) } else { crate::photos_family_find::pass(s, on(d)) };
     people(s)?;
+    family?;
     Ok(more)
 }
 
@@ -206,6 +209,7 @@ pub(crate) fn forget(device: &Device) -> Result<(), String> {
     let here = parts(device)?.of::<Here>();
     *held(&here.shown) = None;
     looks::remove(device)?;
+    crate::photos_family_find::forget(device);
     let mut work = held(&here.work);
     *work = None;
     index::clear(&Store(device), AT)?;
@@ -239,7 +243,7 @@ fn device_mark(device: &Device) -> Result<String, String> {
 // ---- when ----
 
 /// Waits while the person looks at photos, the battery is low or the processor hot. An error: not now
-fn calm(s: &Sitting, heat: &mut Heat) -> Result<(), String> {
+pub(crate) fn calm(s: &Sitting, heat: &mut Heat) -> Result<(), String> {
     let p = parts(s.device())?.of::<Glances>();
     while s.now() && !p.quiet(QUIET) { rest(s, QUIET / 4); }
     if !heat.plugged() { return Err(UNPLUGGED.into()); }
@@ -250,14 +254,14 @@ fn calm(s: &Sitting, heat: &mut Heat) -> Result<(), String> {
 fn battery() -> Option<commonty_power::OnBattery> { commonty_power::on_battery(std::path::Path::new("/sys/class/power_supply")) }
 
 /// Half as long as it worked, and it has the lowest priority; on a battery three times as long
-fn breathe(s: &Sitting, worked: Duration) {
+pub(crate) fn breathe(s: &Sitting, worked: Duration) {
     if cfg!(test) { return; }
     rest(s, if battery().is_some() { worked * 3 } else { worked / 2 }.min(Duration::from_secs(10)));
 }
 
 /// How often the processor had to slow down since it was last asked, as Linux counts it
 #[derive(Default)]
-struct Heat { at: Option<Instant>, n: Option<u64>, phone: Option<(Instant, Phone)> }
+pub(crate) struct Heat { at: Option<Instant>, n: Option<u64>, phone: Option<(Instant, Phone)> }
 /// What a phone says of itself
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Phone { pub charging: bool, pub hot: bool }
@@ -280,7 +284,7 @@ impl Heat {
         Some(now)
     }
     /// A phone looks only while it charges
-    fn plugged(&mut self) -> bool { self.phone().is_none_or(|p| p.charging) }
+    pub(crate) fn plugged(&mut self) -> bool { self.phone().is_none_or(|p| p.charging) }
     fn rose(&mut self) -> bool {
         if let Some(p) = self.phone() { return p.hot; }
         if self.at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { return false; }
@@ -390,9 +394,9 @@ fn photos(s: &Sitting, here: &Here) -> Result<bool, String> {
 
 /// Whether the network costs money, asked now and then
 #[derive(Default)]
-struct Dear(Option<(Instant, bool)>);
+pub(crate) struct Dear(Option<(Instant, bool)>);
 impl Dear {
-    fn now(&mut self) -> bool {
+    pub(crate) fn now(&mut self) -> bool {
         match self.0 {
             Some((t, is)) if t.elapsed() < Duration::from_secs(10) => is,
             _ => self.0.insert((Instant::now(), commonty_app_device::metered::metered())).1,

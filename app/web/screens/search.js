@@ -80,6 +80,8 @@ export const search = {
       if (app === "people") return mine && asks !== null ? [mine] : [];
       if (!built().some((a) => a.key === app) || !hasScreen(byKey(app).screen)) return [];
       if (["files", "git"].includes(app)) return selected.filter((s) => s.sections.includes(app) && appOn(app, s));
+      // beside the person's own photos, each space's library
+      if (app === "photos") return selected.filter((s) => (s.id ? s.sections.includes(app) : true) && appOn(app, s.id ? s : null));
       return mine && appOn(app, null) && (app !== "mail" || status.account) ? [mine] : [];
     };
     const all = () => [...new Set([...inHomeOrder(catalog).map((a) => a.key), "people"])].filter((a) => (can.includes(a) || older[a]) && inSpaces(a).length);
@@ -92,15 +94,15 @@ export const search = {
       if (h.line) { b.classList.add("said"); b.append(lineOf({ ...h.line, query: q })); }
       return b;
     };
-    const shot = (h, url) => el("button", { type: "button", ariaLabel: h.title, title: [h.title, h.under].filter(Boolean).join(" · "), onclick: () => go(...h.open) }, // a picture is all there is to press
-      el("img", { src: url(h.picture), alt: "", loading: "lazy", draggable: false, onerror: (e) => e.target.remove() }));
+    const shot = (h, url) => el("button", { type: "button", ariaLabel: h.title, title: [h.title, h.under].filter(Boolean).join(" · "), onclick: async () => { await pickSpace(h.space.id); go(...h.open); } }, // a picture is all there is to press
+      el("img", { src: url(h), alt: "", loading: "lazy", draggable: false, onerror: (e) => e.target.remove() }));
 
     const group = (g, alone, q) => {
       const name = appOf(g.app).name, shots = g.app === "photos";
       const shown = alone ? g.hits : g.hits.slice(0, shots ? SHOTS : ROWS);
       const total = many(g), rest = total > shown.length || g.more;
       // all of them: the app's own page, or with chips of its own this one
-      const view = p.chips.some((c) => c.app === g.app && c.kind) ? null : ownView(g.app, q);
+      const view = p.chips.some((c) => c.app === g.app && c.kind) || (shots && g.hits.some((h) => h.space.id)) ? null : ownView(g.app, q);
       const allOf = rest && (view || !alone) ? el("c-button", { label: ["Show all", ...(g.n === undefined ? [] : [said(total)])].join(" "), variant: "secondary", size: "small",
         onclick: () => (view ? go(...view) : narrow(addChip(p.chips, { app: g.app }))) }) : null;
       return el("section", { className: "sect", dataset: { app: g.app } }, el("div", { className: "sect-head" }, el("h2", { text: name }), allOf),
@@ -135,7 +137,7 @@ export const search = {
         if (bad && my === running) { console.info("search:", app, bad.reason); failed(app, bad.reason); }
         const known = parts.every((f) => f.n !== undefined);
         const g = { app, hits: parts.flatMap((f) => f.hits), chips: parts.flatMap((f) => f.chips ?? []), more: parts.some((f) => f.more), n: known ? parts.reduce((n, f) => n + f.n, 0) : undefined };
-        if (app === "photos" && g.hits.length) { const ph = await import("./photos/photos.js"); await ph.ready(); g.url = ph.tileUrl; }
+        if (app === "photos" && g.hits.length) { const ph = await import("./photos/photos.js"); await ph.ready(); g.url = (h) => (h.space.id ? ph.spaceUrl : ph.tileUrl)(h.picture); }
         g.good = goodness(g.hits, q);
         return g;
       };

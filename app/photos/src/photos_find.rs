@@ -12,7 +12,7 @@ use std::collections::HashMap;
 type Id = [u8; 32];
 
 /// chips of one kind
-const CHIPS: usize = 3;
+pub(crate) const CHIPS: usize = 3;
 
 /// The person's whole library, or, for a program, only these albums of it (by
 /// their ids): the name of no other is said, and nothing counted
@@ -20,9 +20,11 @@ pub(crate) struct Photos {
     pub(crate) albums: Option<Vec<String>>,
     /// whether the names of who is in a photo may find it: a program is let into them apart (Grant.people)
     pub(crate) people: bool,
+    /// whether a family library may be looked in
+    pub(crate) family: bool,
 }
 
-pub(crate) static ALL: Photos = Photos { albums: None, people: true };
+pub(crate) static ALL: Photos = Photos { albums: None, people: true, family: true };
 
 fn day(i: &Item) -> (i64, i64, i64) { civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400)) }
 
@@ -43,8 +45,9 @@ impl Finder for Photos {
     fn ready(&self, device: &commonty_app_device::device::Device) { if used_here(device) { commonty_app_looks::ready(device); } }
 
     fn find(&self, ask: &Ask) -> Result<Found, String> {
-        // a shared space's library is the page's own, until it is read here too
-        if !ask.space.is_empty() || !used_here(ask.device()) { return Ok(Found::default()); }
+        if !used_here(ask.device()) { return Ok(Found::default()); }
+        // a space's library is the person's to look in, never a program's
+        if !ask.space.is_empty() { return if self.family { crate::photos_family_find::find(ask) } else { Ok(Found::default()) }; }
         // before the library is held: it reads it too
         let named = if self.people { crate::photos_people::names(ask.device()) } else { HashMap::new() };
         // the words are read beside the names, which answer first
