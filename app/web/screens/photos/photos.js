@@ -395,8 +395,8 @@ export function warm() {
 
 
 const VIEWS = [
-  { key: "timeline", label: "Photos", icon: "photos", foot: true },
-  { key: "albums", label: "Albums", icon: "all", foot: true },
+  { key: "timeline", label: "Photos", icon: "photos" },
+  { key: "albums", label: "Albums", icon: "all" },
   { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock", apart: true },
@@ -464,15 +464,16 @@ function hiddenAsk(nav) {
 }
 
 export function side(at) {
-  const nav = el("c-sidenav", { className: "ph-nav", dataset: { monty: "photos.nav" }, foot: true,
-    acts: [{ label: "Search", icon: "search", onpick: () => document.querySelector("c-header .search-open").click() }],
-    more: ["-", { label: "Ask Monty", icon: "comments", onpick: () => document.querySelector("#monty .m-btn")?.click() }] });
+  const nav = el("c-sidenav", { className: "ph-nav", dataset: { monty: "photos.nav" } });
   // a family's or an organisation's space has its library and its albums;
   // the rest is the person's own
   nav.tabs = inOrg() ? VIEWS.filter((v) => ["timeline", "albums"].includes(v.key)) : VIEWS;
+  // on a phone his corner is the photos', and he is in the list (corner.css)
+  if (innerWidth <= 720) nav.tabs = [...nav.tabs, { key: "monty", label: "Ask Monty", icon: "comments", apart: true }];
   nav.active = at;
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
+    if (v === "monty") { nav.active = at; return document.querySelector("#monty .m-btn")?.click(); }
     if (v === "albums") return go("photoAlbums");
     if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
