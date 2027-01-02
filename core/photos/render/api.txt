@@ -33,8 +33,8 @@ crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use background::
-crate: pub use cutout::
 crate: pub use copy::
+crate: pub use cutout::
 crate: pub use deep::Deep
 crate: pub use edit::
 crate: pub use filters::looks_sheet
@@ -151,16 +151,17 @@ crate::ask: pub trait Seen :: fn size(&self) -> Result<(u32, u32), String>
 crate::ask: pub trait Seen :: fn sticker(&self, _of: &str) -> Result<(), String>
 crate::background: pub fn cutout(img: &RgbImage, whole: (u32, u32), recipe: &Recipe, mask: &Mask) -> Result<Vec<u8>, String>
 crate::background: pub fn stays(r: &Recipe) -> Result<Mask, String>
-crate::cutout: pub const MOST_SIDE: u32
-crate::cutout: pub const NOTHING: &str
-crate::cutout: pub fn cut(img: &RgbImage, cover: &GrayImage, line: Option<([u8; 4], f32)>) -> RgbaImage
-crate::cutout: pub fn sticker(picture: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, mask: &Mask, outline: Option<&str>, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy
 crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub developed: bool
 crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub format: Format
 crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub side: Option<u32>
 crate::copy: pub fn copy(original: &[u8], recipe: Option<&Recipe>, how: &Copy) -> Result<Vec<u8>, String>
+crate::copy: pub fn copy_with(original: &[u8], recipe: Option<&Recipe>, how: &Copy, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::copy: pub fn format(word: &str) -> Option<(Format, &'static str)>
+crate::cutout: pub const MOST_SIDE: u32
+crate::cutout: pub const NOTHING: &str
+crate::cutout: pub fn cut(img: &RgbImage, cover: &GrayImage, line: Option<([u8; 4], f32)>) -> RgbaImage
+crate::cutout: pub fn sticker(picture: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, mask: &Mask, outline: Option<&str>, kept: &dyn Kept) -> Result<Vec<u8>, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn edited_with(original: &[u8], recipe: &Recipe, kept: &dyn commonty_photos_pieces::Kept) -> Result<Deep, String>

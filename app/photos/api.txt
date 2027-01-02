@@ -621,6 +621,7 @@ crate::photos_talk: pub trait PhotosTalkExt
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk(&self, action: &Value) -> Result<Value, String>
 crate::photos_talk: pub trait PhotosTalkExt :: fn photos_talk_send(&self)
 crate::photos_towns: pub fn of_days<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<(u32, u8, &'static str)>
+crate::photos_types: impl Asked
 crate::photos_undo: impl OfSitting for Lately
 crate::photos_words: #[derive(Default)] pub struct Held
 crate::photos_words: impl Held
@@ -642,8 +643,6 @@ crate::photos_words: pub struct Picture :: pub height: u32
 crate::photos_words: pub struct Picture :: pub item: Item
 crate::photos_words: pub struct Picture :: pub rgb: Vec<u8>
 crate::photos_words: pub struct Picture :: pub width: u32
-crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
-crate::photos_types: impl Asked
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
