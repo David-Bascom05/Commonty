@@ -70,10 +70,15 @@ impl See<'_> {
     pub fn amount(&self, tool: &str) -> f32 { self.recipe.tool(tool).map_or(0.0, |t| t.amount()) }
 }
 
+// the photo a picture is drawn of, the same for every stage (`See`)
+#[derive(Clone, Copy)]
+struct On<'a> { whole: (u32, u32), taken: [&'a Picture; 2], masks: Option<&'a crate::masks::Memo> }
+
 // one after another, what is measured on as well: a stage sees what those
 // before it made. `kept` is what was measured of `small`; without it the small one
 // is taken through the last stage too, and given back
-fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, kept: Option<&Kept>, taken: [&Picture; 2], masks: Option<&crate::masks::Memo>) -> Result<Picture, String> {
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, on: On, small: &Picture, kept: Option<&Kept>) -> Result<Picture, String> {
+    let On { whole, taken, masks } = on;
     let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut small = std::borrow::Cow::Borrowed(small);
     for (i, s) in stages.iter().enumerate() {
@@ -96,9 +101,9 @@ fn runs(s: &Stage, r: &Recipe) -> bool { s.tools.iter().any(|t| r.tool(t).is_som
 pub struct Photo {
     taken: Begun,
     whole: (u32, u32),
-    // what the stages before Adjust made last, and of which tools: they are
-    // slow, and while a slider moves they make the same again and again
-    before: Mutex<Option<Before>>,
+    // what each stage before Adjust made last, and of which tools: they are
+    // slow, and while a slider moves those before its own make the same again
+    before: Mutex<Vec<Before>>,
     // the memory the last one was drawn in, for the next: a slider asks for
     // one after another, and new memory takes longer than the sums
     spare: Mutex<Vec<[f32; 3]>>,
@@ -108,8 +113,8 @@ type Before = (Vec<Option<Tool>>, Arc<Begun>);
 // a picture, the small one of it that is measured on, and what was measured
 struct Begun { p: Picture, small: Picture, around: Kept }
 impl Begun { fn pair(&self) -> [&Picture; 2] { [&self.p, &self.small] } }
-// the stages before this one are kept
-const KEPT: usize = 1;
+// the stages before this one are kept: those before light and colour
+const KEPT: usize = 4;
 
 impl Photo {
     /// A picture of it, upright, and the size of its original.
@@ -122,18 +127,27 @@ impl Photo {
         Self { taken: Begun { small: taken.small(MEASURED), p: taken, around: Kept::default() }, whole, before: Mutex::default(), spare: Mutex::default(), masks: crate::masks::Memo::default() }
     }
 
+    fn on<'a>(&'a self, masks: Option<&'a crate::masks::Memo>) -> On<'a> { On { whole: self.whole, taken: self.taken.pair(), masks } }
+
     // the photo as Adjust gets it: kept where a stage before it did something
     fn begun(&self, recipe: &Recipe) -> Result<Option<Arc<Begun>>, String> {
-        let first: Vec<&Stage> = STAGES[..KEPT].iter().filter(|s| runs(s, recipe)).collect();
-        if first.is_empty() { return Ok(None); }
-        let set: Vec<Option<Tool>> = STAGES[..KEPT].iter().flat_map(|s| s.tools).map(|t| recipe.tool(t).cloned()).collect();
         let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, made)) = before.as_ref().filter(|(was, _)| *was == set) { return Ok(Some(made.clone())); }
-        let mut p = self.taken.p.clone();
-        let small = through(&first, &mut p, recipe, self.whole, &self.taken.small, None, self.taken.pair(), None)?;
-        let made = Arc::new(Begun { p, small, around: Kept::default() });
-        *before = Some((set, made.clone()));
-        Ok(Some(made))
+        let (mut last, mut n) = (None::<Arc<Begun>>, 0);
+        for i in (0..KEPT).filter(|i| runs(&STAGES[*i], recipe)) {
+            let set: Vec<Option<Tool>> = STAGES[..=i].iter().flat_map(|s| s.tools).map(|t| recipe.tool(t).cloned()).collect();
+            if before.get(n).is_none_or(|(was, _)| *was != set) {
+                // (and nothing made of what was there before)
+                before.truncate(n);
+                let b = last.as_deref().unwrap_or(&self.taken);
+                let mut p = b.p.clone();
+                let small = through(&[&STAGES[i]], &mut p, recipe, self.on(None), &b.small, None)?;
+                before.push((set, Arc::new(Begun { p, small, around: Kept::default() })));
+            }
+            last = Some(before[n].1.clone());
+            n += 1;
+        }
+        before.truncate(n);
+        Ok(last)
     }
 
     /// Through every stage, and not yet cut to what a screen shows.
@@ -143,7 +157,7 @@ impl Photo {
         let mut px = std::mem::take(&mut *self.spare.lock().unwrap_or_else(|e| e.into_inner()));
         px.clone_from(&b.p.px);
         let mut p = Picture { width: b.p.width, height: b.p.height, px };
-        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &b.small, Some(&b.around), self.taken.pair(), Some(&self.masks))?;
+        through(&STAGES[KEPT..].iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.on(Some(&self.masks)), &b.small, Some(&b.around))?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
@@ -180,7 +194,7 @@ fn look(p: &mut Picture, see: &See) -> Result<(), String> {
     // where the photo's places go stays the edit's: a vignette in it asks
     for n in PLACED { own.set(n, see.recipe.tool(n).cloned()); }
     let stages: Vec<_> = STAGES.iter().filter(|s| runs(s, &own) && !s.tools.contains(&LOOK)).collect();
-    through(&stages, p, &own, see.whole, see.small, Some(&Kept::default()), [see.taken, see.taken_small], see.masks).map(|_| ())
+    through(&stages, p, &own, On { whole: see.whole, taken: [see.taken, see.taken_small], masks: see.masks }, see.small, Some(&Kept::default())).map(|_| ())
 }
 
 // Adjust's, in one pass (adjust/mod.rs)
@@ -249,8 +263,28 @@ mod tests {
         let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
         let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
         let small = p.clone();
-        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None, [&small, &small], None).unwrap();
+        through(&[&twice, &most], &mut p, &Recipe::default(), On { whole: (2, 1), taken: [&small, &small], masks: None }, &small, None).unwrap();
         assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
+    }
+
+    // while a slider moves, what stands before its stage is not made again:
+    // each of those is slow
+    #[test]
+    fn the_stages_before_adjust_are_each_kept() {
+        assert_eq!(STAGES[KEPT].tools, ["noise"], "the first of light and colour");
+        let photo = Photo::of(&RgbImage::from_fn(64, 48, |x, y| Rgb([x as u8 * 3, y as u8 * 4, 90])), (64, 48));
+        let blur = |n: i32| Tool::new(1, json!(n));
+        let mut r = with("exposure", 1, 1.0);
+        r.set("sharper", Some(blur(40)));
+        let made = |r: &Recipe| { photo.light(r).unwrap(); photo.before.lock().unwrap().iter().map(|b| b.1.clone()).collect::<Vec<_>>() };
+        let first = made(&r);
+        assert_eq!(first.len(), 1);
+        r.set("exposure", with("exposure", 1, 0.5).tool("exposure").cloned());
+        assert!(Arc::ptr_eq(&first[0], &made(&r)[0]), "a slider of Adjust");
+        r.set("sharper", Some(blur(60)));
+        assert!(!Arc::ptr_eq(&first[0], &made(&r)[0]), "its own");
+        r.set("sharper", None);
+        assert!(made(&r).is_empty(), "and none is held that is not asked for");
     }
 
     // nothing is cut off between two stages: what one makes too bright the

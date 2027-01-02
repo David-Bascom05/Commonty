@@ -109,7 +109,7 @@ mod tests {
         let c = closed(&w.lib, &w.looks);
         assert_eq!((c.of(&[1; 32]).unwrap().len(), c.over(&[2; 32]), c.over(&[1; 32]), c.over(&[9; 32])), (3, Some(&[1; 32]), None, None));
         let b = c.bytes();
-        assert_eq!(Closed::read(&b), Some(c));
+        assert_eq!(Closed::read(&b), Some(c.clone()));
         assert_eq!(c.only(|i| i[0] != 2), Closed::new([([1; 32], vec![[1; 32], [3; 32]])]));
         assert!(c.only(|i| i[0] != 1).is_empty(), "the one on top went");
         for cut in [1, 31, 33, 40, b.len() - 1] { assert_eq!(Closed::read(&b[..cut]), None); }

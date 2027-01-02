@@ -120,7 +120,6 @@ fn a_save_that_stops_leaves_the_album_with_all_of_it_or_none() {
     assert_eq!(entries(&ravi, &w.album).len(), 1);
     // the disk gives out at each write in turn
     let full = Arc::new(commonty_storage::boxes::Faults::default());
-    let mut failed = 0;
     for n in 0..200 {
         ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
         full.crash_after(n);
@@ -134,10 +133,9 @@ fn a_save_that_stops_leaves_the_album_with_all_of_it_or_none() {
         if let Ok(done) = r {
             assert_eq!(there.len(), 2);
             assert!(done.iter().all(|s| s.before.is_empty()), "a try that failed left an entry");
-            assert!(failed > 0, "no write was made to fail");
+            assert!(n > 0, "no write was made to fail");
             return;
         }
-        failed += 1;
     }
     panic!("never saved");
 }
@@ -159,7 +157,7 @@ fn who_may_only_look_at_an_album_saves_no_picture_to_it() {
     assert!(why.contains("may not add"), "{why}");
     assert_eq!(asked.get(), 0);
     assert_eq!(ravi.with_client(|c| Ok(c.list_under("photos/drawn/").len())).unwrap(), 0);
-    assert_eq!(entries(&ann, &w.album), [w.photo.clone()]);
+    assert_eq!(entries(&ann, &w.album), std::slice::from_ref(&w.photo));
 }
 
 // "Only to my library" holds with photos that go in by themselves: an edited

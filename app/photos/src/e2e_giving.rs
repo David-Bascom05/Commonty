@@ -50,7 +50,7 @@ fn only_what_a_person_chose_goes_into_the_family_library_and_what_comes_out_stay
     does(&ann, json!({ "do": "sharedGivingSet", "on": true, "since": 1_740_000_000 }));
     comes_to(&ann, &[&new]);
     round(&ravi);
-    assert_eq!(there(&ravi), [new.clone()]);
+    assert_eq!(there(&ravi), std::slice::from_ref(&new));
     assert!(ravi.photos(&json!({ "do": "sharedGiving", "album": album })).unwrap()["on"] == false, "one's choice is not another's");
 
     // a later photo goes too; taken out, it stays out
