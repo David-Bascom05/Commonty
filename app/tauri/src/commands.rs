@@ -929,25 +929,25 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // the system's dialog; the Ente key, when given, comes as `pin` and
         // is used once in memory
         // backup from this computer (photos_backup.rs) or this phone (photos_phone.rs)
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         Some("backupView") => {
-            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            use crate::this_phone::{send, ThisPhone};
             let view = device.phone_backup_view(&ThisPhone)?;
             // the person just answered Android's question, or took a photo
             if view["anew"] == true { send(&device); }
             Ok(view)
         }
-        #[cfg(target_os = "android")]
+        #[cfg(mobile)]
         Some("backupSet") => {
-            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            use crate::this_phone::{send, ThisPhone};
             device.photos_unlocked()?;
             // the phone asks the person itself; what they answered is in the view
-            if action["on"] == true { commonty_app_device::android::gallery_ask(action["settings"] == true)?; }
+            if action["on"] == true { commonty_app_device::phone::gallery_ask(action["settings"] == true)?; }
             let view = device.phone_backup_set(&ThisPhone, &action);
             send(&device);
             view
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(desktop)]
         Some("backupView") => device.photos_backup_view(),
         Some("backupRemove") => device.photos_backup_remove(action["at"].as_u64().unwrap_or(u64::MAX) as usize),
         #[cfg(not(target_os = "android"))]

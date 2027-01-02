@@ -30,6 +30,8 @@ pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
+#[cfg(any(target_os = "ios", all(test, unix)))]
+pub mod photos_iphone;
 pub mod photos_draft;
 pub mod photos_filing;
 pub mod photos_locked;
@@ -84,11 +86,13 @@ impl Service for Photos {
         // photos picked before a lock or a stop (photos_adding.rs)
         device.photos_add_resume();
         // new files in the watched folders go up (photos_backup.rs)
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
         // and a phone's, behind the rest: a first backup takes hours
         #[cfg(target_os = "android")]
         photos_phone::send(device);
+        #[cfg(target_os = "ios")]
+        photos_iphone::send(device);
         // what a phone of the account sent while it was locked (photos_filing.rs)
         device.photos_file_in();
         // dates and pictures an earlier version left out (photos_mend.rs)

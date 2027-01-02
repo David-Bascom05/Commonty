@@ -41,6 +41,12 @@ impl Drop for Adding {
     }
 }
 
+/// What became of files that went in by themselves, for the page to say once
+#[cfg(any(target_os = "ios", all(test, unix)))]
+pub(crate) fn say_later(d: &Device, became: Vec<Value>) {
+    if let Some(s) = d.this_sitting() { s.memory(|h: &mut Here| h.later.extend(became)); }
+}
+
 /// What photos_adding.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosAddingExt {
     fn photos_add_paths(&self, paths: Vec<PathBuf>) -> Result<Value, String>;

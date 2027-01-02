@@ -9,7 +9,7 @@ use std::io::Write;
 /// the person closed the dialog, and then nothing was made
 pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Value, String> {
     let name = commonty_app_core::message::safe_file_name(name);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     {
         use crate::places::Places;
         use tauri_plugin_dialog::DialogExt;
@@ -18,6 +18,26 @@ pub fn save(app: &tauri::AppHandle, name: &str, make: impl FnOnce(&mut dyn Write
         let Some(place) = dialog.over(app).blocking_save_file() else { return Ok(json!({ "saved": false })) };
         let place = place.into_path().map_err(|e| format!("Nothing can be saved in that place: {e}"))?;
         write(&place, make)
+    }
+    // an iPhone's share sheet takes a file: a copy in the app's temporary
+    // folder, gone when the sheet closes, whatever became of it
+    #[cfg(target_os = "ios")]
+    {
+        let _ = app;
+        // each its own, as two can be made at once
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("sharing-{at}"));
+        let gone = || match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{name} was not saved: {e}")),
+            _ => Ok(()),
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{name} was not saved: {e}"))?;
+        let shared = write(&dir.join(&name), make).and_then(|_| commonty_app_device::ios::share(&dir.join(&name)));
+        gone()?;
+        Ok(match shared? {
+            true => json!({ "saved": true, "name": name }),
+            false => json!({ "saved": false }),
+        })
     }
     // Android's dialog gives a place to write to once, not a path
     #[cfg(target_os = "android")]

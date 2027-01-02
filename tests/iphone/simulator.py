@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 
 APP_ID = "org.commonty.app"
@@ -169,6 +170,15 @@ def fleet(admin, names):
                        "usersNamesKey": names, "sshDomain": "commonty.org"})
 
 
+def picture(n, w=900, h=600):
+    """A made-up picture, each its own, as a PNG"""
+    def part(kind, data):
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    rows = b"".join(b"\0" + bytes(v for x in range(w) for v in (x * n >> 2 & 255, y * n >> 1 & 255, n * 60 & 255)) for y in range(h))
+    head = w.to_bytes(4, "big") + h.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+
+
 def sign_in(phone, users):
     admin = subprocess.run([users, "admin-key"], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
     service = subprocess.Popen([users, "invite", USERS, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -184,6 +194,12 @@ def sign_in(phone, users):
         # its later lines read too, or a full pipe would stop it
         threading.Thread(target=service.stdout.read, daemon=True).start()
         face = FaceID(phone)
+        photos = [phone.pictures / f"made-{i}.png" for i in (1, 2)]
+        for i, p in enumerate(photos, 1):
+            p.write_bytes(picture(i))
+        simctl("addmedia", phone.id, *photos)
+        # (`simctl privacy grant photos` left the library closed on iOS 26.5)
+        phone.allow("kTCCServicePhotos", 2)
 
         def each(line):
             if line.startswith("signin: asks for the person"):

@@ -141,6 +141,11 @@ MAY = {
     "app/passwords/src/passwords.rs": {
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
+    "app/photos/src/photos_iphone.rs": {
+        # by itself: the library says it holds the same bytes, or that it went in just now
+        "the copy iOS made of a photo another app shared, once the library holds that photo": "shared_in",
+        OWN: "gone",
+    },
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
@@ -148,6 +153,7 @@ MAY = {
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
     "app/tauri/src/monty.rs": {ASKED: "memory"},
+    "app/tauri/src/save.rs": {"the copy the share sheet was given, once it closed": "save"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
     "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
     "app/translate/src/models.rs": {OWN: "one take"},
