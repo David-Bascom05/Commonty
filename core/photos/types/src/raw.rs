@@ -27,7 +27,11 @@ fn within(file: &[u8], kind: Kind, most: u64) -> Result<Photo, String> {
     guarded(|| {
         let image = sensor(file, kind, most)?;
         let mut photo = photo(image, raw::details(file, None).orientation.unwrap_or(1))?;
-        if let Ok(inside) = inside(file) { photo.brighter(brightness(&photo.brightness(), &inside.brightness())); }
+        if let Ok(inside) = inside(file) {
+            let camera = inside.brightness();
+            photo.brighter(brightness(&photo.brightness(), &camera));
+            photo.camera = Some(camera);
+        }
         Ok(photo)
     })
 }

@@ -950,6 +950,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
             }
+            if let Some(look) = named.get("raw") { tools.insert("raw".into(), look.as_str().into()); }
             let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
             let preview = named.get("preview");
             let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });

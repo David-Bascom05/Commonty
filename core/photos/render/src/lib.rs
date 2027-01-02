@@ -12,6 +12,7 @@ mod copy;
 mod deep;
 mod edit;
 mod hdr;
+mod raw_look;
 pub mod light;
 pub mod stages;
 mod taken;

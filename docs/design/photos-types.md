@@ -31,7 +31,7 @@ the matrices in the file or rawler's list of cameras, the lens corrections a DNG
 asks for. Where a colour was too bright for the sensor it is taken from those that
 were not, so a white sky is not pink. The photo is made as bright as the camera's own
 picture of it, but pushes no more than one pixel in a hundred past white. No curve,
-sharpening or noise reduction: those are the editor's. `open_or_inside` gives the
+sharpening or noise reduction here (the look: "A raw file's look"). `open_or_inside` gives the
 camera's picture where the raw data can't be developed, and says why: a camera or a
 way of packing that isn't known, or colours nobody has measured.
 
@@ -50,8 +50,7 @@ Measured with a photo from each of 12 cameras, on 4 busy cores: 1 to 4 s and 0.3
 for a DNG of 45 million pixels packed as JPEG XL, 21 s for a Fujifilm X-T3, whose
 sensor takes the longest to work out.
 
-Open: a developed photo has less contrast than the camera's picture, as it has no
-curve; a limit on time and memory by the system, as it runs in the app itself.
+Open: a limit on time and memory by the system, as it runs in the app itself.
 
 ## TIFF
 
@@ -277,6 +276,40 @@ Left: the switch in Photos' settings (`dynamic-range-limit: standard` on the ope
 where it is off), Android's colour mode while such a photo is open, and a look at each on
 a real HDR screen.
 
+## A raw file's look
+
+The edit's tool `raw` is `camera` or `plain` (`core/photos/core/src/developed.rs`), and
+`core/photos/render/src/raw_look.rs` draws it, before the rest of light and colour. In
+Adjust it is the switch "Camera look", which is on; for a program it is `raw` of
+`photos.edit`, and `commonty photos edit <id> --raw plain`.
+
+`camera` is one curve, y = (1 + k / w^1.5) x^1.5 / (x^1.5 + k), flatter towards both ends.
+Middle grey stays where it is, before the photo is made as light as the camera's own
+picture in its middle and brighter part. w is the brightest there is in the photo, which
+comes out as white, so nothing larger than a point is cut off. Hue is kept. `plain` is the
+light as it was developed.
+
+An edit keeps the look it was saved with: one that says none was saved before there was
+a look, and stays plain. Every new one says its look. A raw file whose edit is taken off
+has the camera's look again. The pictures kept of it are made for the look its edit has.
+
+Measured on the 12 cameras' files (Canon 2, Nikon, Sony, Fujifilm, Olympus, Panasonic,
+Pentax, Leica, Samsung, DJI, and one DNG) against the JPEG in each, in CIE's lightness of
+0 to 100, over 99 parts of the photo from its darkest to its brightest:
+
+| | plain | camera look | the camera's JPEG |
+|---|---|---|---|
+| away from the JPEG, on average | 6.1 | 1.9 | |
+| the worst file | 14.1 (Sony) | 5.0 (the DNG) | |
+| from the darkest tenth to the brightest (contrast) | 47.9 | 53.8 | 57.7 |
+| pixels past white, on average and at most | 2.2%, 5.8% | 0.004%, 0.02% | |
+
+An exponent of 1.6 was a little nearer still (1.6 against 1.8 in the trial); 1.5 leaves
+more for the editor. It takes 0.05 to 0.12 s on a picture of 2560 wide. The colours are
+less strong than some cameras make them, most of all in that DNG. With this look a
+developed photo has no part brighter than white, and so nothing for an HDR screen; the
+plain one has.
+
 ## Which picture a raw file shows
 
 Until it has an edit, its camera's own picture, and the details say "Camera's picture".
@@ -290,8 +323,8 @@ Taking the edit off does not change it back.
 
 - The editor's photo is what they are made from, so a save waits for no second developing.
   A program's first edit develops the file, which takes as long as opening it in the editor.
-- With the boxes out of reach the edit is saved and drawn on the camera's picture, and the
-  next save asks again.
+- With the boxes out of reach the edit is saved and drawn on the pictures it has (the
+  camera's, or those of the other look), and the next save asks again.
 - A raw file that is not read here keeps its camera's picture, and the details say that it
   can't be edited yet. The editor's tools work on the camera's picture then, and so does
   the export.

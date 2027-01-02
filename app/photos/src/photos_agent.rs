@@ -382,8 +382,10 @@ impl PhotosAgentExt for Device {
                     let mut to = was.edits.clone().unwrap_or_default();
                     let screen = Screen::of(&lib, Store(self), grant, i);
                     let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
+                    let to = crate::photos_types::with_look(&item, Some(to), was.edits.as_ref());
                     if e.preview {
-                        let bytes = commonty_photos_render::edited_of(&screen.bytes()?, &to, (item.width, item.height))?;
+                        let to = to.unwrap_or_default();
+                        let bytes = commonty_photos_render::edited_of(&crate::photos_types::tried(&item, &to, || screen.bytes(), || commonty_photos_store::library::read_original(&b, &lib.original_at(&i, false)?))?, &to, (item.width, item.height))?;
                         let mut said = json!({ "size": bytes.len(), "was": edit_of(&item) });
                         for (k, v) in done { said[k] = v; }
                         return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
@@ -393,14 +395,14 @@ impl PhotosAgentExt for Device {
                 let (was, to, done) = made;
                 // asked before the library is held (others wait on it meanwhile)
                 edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
-                crate::photos_types::develop(self, &i, None);
+                crate::photos_types::develop(self, &i, to.as_ref(), None);
                 let mut lib = p.write();
                 // the question may have stood long: still one it reaches
                 if reached(&lib, grant, &i).is_none() { return Err("no such photo".into()); }
                 // what was there stays beside it, one Undo away in the editor
                 let seen = was.unseen(&[]);
-                let before: Vec<_> = was.edits.iter().filter(|r| **r != to).cloned().collect();
-                if lib.edit_over(&b, &i, now, Some(to), was.edits.clone(), &seen, &before)?.is_some() { return Err(changed()); }
+                let before: Vec<_> = was.edits.iter().filter(|r| Some(*r) != to.as_ref()).cloned().collect();
+                if lib.edit_over(&b, &i, now, to, was.edits.clone(), &seen, &before)?.is_some() { return Err(changed()); }
                 let mut said = json!({ "edit": lib.get(&i, false).map_or(0, edit_of) });
                 for (k, v) in done { said[k] = v; }
                 Ok(Reply::Json(said))

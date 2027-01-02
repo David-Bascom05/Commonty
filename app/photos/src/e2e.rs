@@ -1271,6 +1271,15 @@ fn a_raw_file_is_developed_by_its_first_edit(laptop: &Device, entry: &dyn Fn(&st
     ask(json!({ "do": "edit", "id": id, "recipe": null, "over": brighter }));
     assert_eq!((green(), says()), ([true; 3], json!("developed")));
     assert_eq!(laptop.photos_original(&json!({ "id": id })).unwrap().1, file);
+    // developed plain on asking, and with its camera's look again without an edit
+    let middle = || image::load_from_memory(&laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap().0).unwrap().into_rgb8().pixels().map(|p| u64::from(p.0[1])).sum::<u64>();
+    let camera = middle();
+    let (flat, more) = (json!({ "tools": { "raw": { "v": 1, "look": "plain" } } }), json!({ "tools": { "raw": { "v": 1, "look": "plain" }, "exposure": { "v": 1, "amount": 1 } } }));
+    ask(json!({ "do": "edit", "id": id, "recipe": flat, "over": null }));
+    assert_ne!(middle(), camera);
+    assert!(ask(json!({ "do": "edit", "id": id, "recipe": more, "over": flat }))["edit"].is_i64());
+    ask(json!({ "do": "edit", "id": id, "recipe": null, "over": more }));
+    assert_eq!(middle(), camera);
     // one stored in a way that is not read keeps its camera's, edited or not
     let mut other = file;
     let packing = other.windows(8).position(|w| w == [3, 1, 3, 0, 1, 0, 0, 0]).unwrap();
@@ -1286,7 +1295,7 @@ fn a_raw_file_is_developed_by_its_first_edit(laptop: &Device, entry: &dyn Fn(&st
     let before = all();
     ask(json!({ "do": "trash", "id": id }));
     ask(json!({ "do": "emptyTrash" }));
-    assert_eq!(before - all(), 4, "its camera's two and the two developed");
+    assert_eq!(before - all(), 6, "its camera's two and the two of each way it was developed");
 }
 
 // what a program's request is answered, and the bytes that come with it

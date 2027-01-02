@@ -104,6 +104,7 @@
 /* its width leaves Monty's corner free, the same on both sides */
 .ph-ed-strip:empty { display: none; }
 .ph-ed-line { width: 1px; height: 28px; margin: 0 6px; background: var(--line); flex: none; }
+.ph-raw-look { display: flex; align-items: center; gap: 10px; padding: 0 8px; white-space: nowrap; }
 .ph-ed-strip c-slider { width: 260px; flex: none; padding: 0 10px; }
 .ph-angle { display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: var(--t-sm); color: var(--ink-3); }
 .ph-angle c-field { width: 60px; flex: none; }

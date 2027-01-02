@@ -1,7 +1,7 @@
 //! What a program may ask of the editor (photos.md, `photos.edit`), a tool by
 //! its name, by numbers: each is changed into the same edit its buttons make,
 //! with the same limits, and answers what was done.
-use commonty_photos_core::{recipe::Recipe, tools::{Tool, TOOLS}};
+use commonty_photos_core::{developed::Look, recipe::Recipe, tools::{Tool, TOOLS}};
 use commonty_photos_select::Mask;
 use image::RgbImage;
 use serde_json::{json, Map, Value};
@@ -28,6 +28,7 @@ pub struct Ask {
 
 /// Everything `photos.edit` takes, in the order it is done.
 pub const ASKS: &[Ask] = &[
+    Ask { name: "raw", apply: raw },
     Ask { name: "adjust", apply: adjust },
 ];
 
@@ -43,6 +44,13 @@ pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> 
     to.check()?;
     *recipe = to;
     Ok(out)
+}
+
+// how a camera's raw file is developed, by the look's name
+fn raw(r: &mut Recipe, v: &Value, _: &dyn Seen) -> Result<Value, String> {
+    let look = v.as_str().and_then(Look::named).ok_or("camera or plain")?;
+    look.put(r);
+    Ok(json!(look.name()))
 }
 
 // Adjust's sliders
@@ -67,6 +75,15 @@ mod tests {
 
     struct Nothing;
     impl Seen for Nothing { fn picture(&self) -> Result<&RgbImage, String> { Err("not looked at".into()) } }
+    #[test]
+    fn a_raw_files_look_is_asked_by_its_name() {
+        let mut r = Recipe::default();
+        assert_eq!(asked(&mut r, json!({ "raw": "plain" })).unwrap(), json!({ "raw": "plain" }));
+        assert_eq!(r, Look::Plain.alone());
+        for odd in [json!("flat"), json!(1), json!(null)] { assert!(asked(&mut r, json!({ "raw": odd })).is_err()); }
+        assert_eq!(r, Look::Plain.alone());
+    }
+
     fn asked(r: &mut Recipe, v: Value) -> Result<Value, String> { ask(r, v.as_object().unwrap(), &Nothing).map(Value::Object) }
 
     #[test]

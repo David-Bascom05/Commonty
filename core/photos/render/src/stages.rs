@@ -4,6 +4,7 @@
 //! neither the crop nor the size it is shown at changes what it does. Turning,
 //! straightening and cropping come after them all, then the marks (edit.rs).
 use crate::light::Picture;
+use crate::raw_look::Raw;
 use commonty_photos_core::recipe::Recipe;
 use image::RgbImage;
 
@@ -19,6 +20,7 @@ pub struct Stage {
 pub const STAGES: &[Stage] = &[
     // 1 what is taken out of the photo or mended in it: Remove, Portrait
     // 2 light and colour: Adjust
+    Stage { tools: &[commonty_photos_core::developed::TOOL], draw: crate::raw_look::draw },
     Stage { tools: &["exposure"], draw: exposure },
     // 3 looks: Filters
     // 4 what lies over it all: vignette, grain
@@ -36,6 +38,8 @@ pub struct See<'a> {
     /// side: what is measured of the photo is measured on this, whatever size
     /// is drawn
     pub small: &'a Picture,
+    /// a camera's raw file from its sensor's data
+    pub(crate) raw: Option<&'a Raw>,
 }
 pub const MEASURED: u32 = 512;
 
@@ -46,14 +50,14 @@ impl See<'_> {
 
 // one after another, what is measured on as well: a stage sees what those
 // before it made
-fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture) -> Result<(), String> {
+fn through(stages: &[&Stage], p: &mut Picture, recipe: &Recipe, whole: (u32, u32), small: &Picture, raw: Option<&Raw>) -> Result<(), String> {
     let scale = |p: &Picture| whole.0.max(whole.1) as f32 / p.width.max(p.height).max(1) as f32;
     let mut small = std::borrow::Cow::Borrowed(small);
     for (i, s) in stages.iter().enumerate() {
-        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small })?;
+        (s.draw)(p, &See { recipe, whole, scale: scale(p), small: &small, raw })?;
         if i + 1 < stages.len() {
             let mut next = small.as_ref().clone();
-            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small })?;
+            (s.draw)(&mut next, &See { recipe, whole, scale: scale(&small), small: &small, raw })?;
             small = std::borrow::Cow::Owned(next);
         }
     }
@@ -71,7 +75,7 @@ pub struct Photo {
     small: Picture,
     whole: (u32, u32),
     // a raw file from its sensor's data
-    developed: bool,
+    raw: Option<Raw>,
 }
 
 impl Photo {
@@ -82,16 +86,16 @@ impl Photo {
     pub fn taken(taken: Picture, whole: (u32, u32)) -> Self {
         // (a size nobody knew)
         let whole = if whole.0 == 0 || whole.1 == 0 { (taken.width, taken.height) } else { whole };
-        Self { small: taken.small(MEASURED), taken, whole, developed: false }
+        Self { small: taken.small(MEASURED), taken, whole, raw: None }
     }
-    pub(crate) fn developed(self, developed: bool) -> Self { Self { developed, ..self } }
-    pub(crate) fn is_developed(&self) -> bool { self.developed }
+    pub(crate) fn raw(self, raw: Option<Raw>) -> Self { Self { raw, ..self } }
+    pub(crate) fn is_developed(&self) -> bool { self.raw.is_some() }
     pub(crate) fn whole(&self) -> (u32, u32) { self.whole }
 
     /// Through every stage, and not yet cut to what a screen shows.
     pub fn light(&self, recipe: &Recipe) -> Result<Picture, String> {
         let mut p = self.taken.clone();
-        through(&STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &self.small)?;
+        through(&STAGES.iter().filter(|s| runs(s, recipe)).collect::<Vec<_>>(), &mut p, recipe, self.whole, &self.small, self.raw.as_ref())?;
         Ok(p)
     }
     /// The same as a screen shows it, not turned, not cropped, without marks:
@@ -142,7 +146,7 @@ mod tests {
         let most = Stage { tools: &[], draw: |p, see| { let m = see.small.px.iter().map(|p| p[0]).fold(0.0, f32::max); p.each(|_| [m; 3]); Ok(()) } };
         let mut p = Picture { width: 2, height: 1, px: vec![[0.1; 3], [0.4; 3]] };
         let small = p.clone();
-        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small).unwrap();
+        through(&[&twice, &most], &mut p, &Recipe::default(), (2, 1), &small, None).unwrap();
         assert!(p.px.iter().all(|p| (p[0] - 0.8).abs() < 1e-6), "{:?}", p.px);
     }
 

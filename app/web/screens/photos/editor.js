@@ -20,6 +20,7 @@ import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 import { TABS } from "./tabs.js";
 import { looked } from "./looked.js";
+import { rawLook } from "./rawtool.js";
 
 // the room left around the photo, on the page
 const EDGE = 16;
@@ -131,6 +132,7 @@ export const photoEdit = {
     const cut = cropper(ed);
     frame.append(cut.cut);
     const marks = markup(ed);
+    const raw = rawLook(ed, () => saved, () => { draw(); controls(); });
     // the tabs that are files of their own, by name (tabs.js)
     const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
@@ -163,7 +165,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(recipe.tools);
+      drawn.want(raw.tools());
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
@@ -267,7 +269,7 @@ export const photoEdit = {
       const [label] = ADJUSTS.find(([, key]) => key === adjusting), s = slider(label, adjusting);
       s.addEventListener("input", dots);
       dots();
-      return [...picks, el("i", { className: "ph-ed-line" }), s];
+      return [...picks, el("i", { className: "ph-ed-line" }), s, ...raw.controls()];
     }
     const slider = (label, key) => el("c-slider", { label, min: -100, max: 100, from: 0, reset: 0, value: Math.round(recipe[key] * 100),
       oninput: (e) => { recipe = { ...recipe, [key]: e.detail / 100 }; draw(); }, onchange: () => ed.done() });
@@ -525,6 +527,7 @@ export const photoEdit = {
       img.alt = "";
       img.draggable = false;
       taken = img;
+      raw.opened(d.media);
       picture.replaceChildren(img, pieces);
       fit();
       paint();

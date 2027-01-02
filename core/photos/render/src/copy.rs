@@ -2,7 +2,7 @@
 //! Export), for programs, the command and an export. Where its edit allows,
 //! all the file holds goes in: colours wider than a screen's, 16 bits.
 use crate::{edit, light::Picture, stages, Photo};
-use commonty_photos_core::{kept, raw, recipe::Recipe};
+use commonty_photos_core::{developed::Look, kept, raw, recipe::Recipe};
 use commonty_photos_types::{self as types, Format, Light, Space};
 
 /// What is asked for
@@ -31,8 +31,9 @@ pub fn format(word: &str) -> Option<(Format, &'static str)> {
 /// The photo, with its edit where there is one, as another file. One that
 /// hides something this version cannot draw is refused, as everywhere.
 pub fn copy(original: &[u8], recipe: Option<&Recipe>, how: &Copy) -> Result<Vec<u8>, String> {
-    let none = Recipe::default();
-    let recipe = recipe.unwrap_or(&none);
+    // (a raw file without an edit, developed, has its camera's look)
+    let none = if how.developed && raw::is_raw(kept::sniff(original)) { Look::Camera.alone() } else { Recipe::default() };
+    let recipe = recipe.filter(|r| !r.is_empty()).unwrap_or(&none);
     recipe.check()?;
     if recipe.uncovers() { return Err(edit::NEWER.into()); }
     let (light, space) = if in_light(recipe) { lit(original, recipe, how)? } else {
@@ -55,14 +56,14 @@ fn in_light(r: &Recipe) -> bool {
 fn lit(original: &[u8], recipe: &Recipe, how: &Copy) -> Result<(Picture, Space), String> {
     let camera = raw::is_raw(kept::sniff(original)) && !how.developed && !stages::any(recipe);
     let (photo, missing) = if camera { types::open_inside(original).map(|p| (p, None)) } else { types::open_or_inside(original) }?;
-    if let (true, Some(why)) = (how.developed, missing) { return Err(format!("its raw file can't be developed yet: {why}")); }
+    if let (true, Some(why)) = (how.developed, &missing) { return Err(format!("its raw file can't be developed yet: {why}")); }
     let (whole, space) = (photo.size(), photo.space());
-    let plain = recipe.is_empty();
+    let (plain, raw) = (recipe.is_empty(), if camera { None } else { crate::taken::of_raw(&photo, missing.is_some(), original) });
     let l = match how.side { Some(side) if plain => photo.fitted(side), _ => photo.light() };
     drop(photo);
     let mut p = Picture { width: l.width, height: l.height, px: l.pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() };
     if plain { return Ok((p, space)); }
-    if stages::any(recipe) { p = Photo::taken(p, whole).light(recipe)?; }
+    if stages::any(recipe) { p = Photo::taken(p, whole).raw(raw).light(recipe)?; }
     p = framed(&p, recipe);
     if let Some(side) = how.side { p = p.small(side); }
     Ok((p, space))
