@@ -150,5 +150,5 @@ export function cropper(ed) {
   let pinched = 1;
   hear("gesturestart", (e) => { e.preventDefault(); pinched = 1; });
   hear("gesturechange", (e) => { e.preventDefault(); by(e.scale / pinched, e); pinched = e.scale; });
-  return { cut, tools, show, by, let: letGo, forget() { wanted = null; } };
+  return { cut, tools, swap, show, by, let: letGo, forget() { wanted = null; } };
 }

@@ -130,9 +130,22 @@ levels, and noise of 1 level to 1.4.
 
 ## On a phone
 
-The whole photo is seen while a tool is used, above the tools. It keeps 200 px where the window
-is low, such as over the keyboard; the tools are then scrolled to. The walk looks at each of the
-editor's steps at 412 by 870, and at 412 by 570 for the keyboard (`walk_layout.js`).
+A phone has a layout of its own: `editorphone.js` and `editorphone.css`; a computer's is
+`editordesk.js`, with `photos.css`. `editor.js` has what both share: the recipe, the steps, the
+drawing and the saving. Which one it is, is decided in one place, `phonePages` in `phone.js`: a
+narrow screen used by finger. A computer's narrow window keeps the computer's page.
+
+From the top: Cancel, the steps and Save; the photo; the slider of the tool in hand; the tab's
+tools as cards; the tabs. On its side the tabs are in the top row and the slider beside the cards.
+
+A tab gives its phone controls with `phone()` beside `tools()` (`tabs.js`). It returns rows: what
+the tool in hand has first, the tools to pick from last, each a list of nodes on one line or a
+node that lays itself out. `card(button)` puts a button's word under its symbol. Without `phone()`
+the tab's `tools()` is shown whole. The tab's phone styles go in the phone's sheet, under `.phone`.
+
+`tests/window/photos-editor-phone.mjs` uses every tool by touch at 412 by 867 and 360 by 740, on a
+wide and an upright photo, and the trimmer. After each it checks that the photo is whole, in the
+middle, as large as its room and uncovered, and that Cancel and Save can be reached.
 
 Android's web view did not always paint a canvas that the graphics card keeps. So each canvas
 a person looks at takes its pen from `pen.js`, which keeps it in memory there.

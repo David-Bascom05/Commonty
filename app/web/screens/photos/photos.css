@@ -152,7 +152,7 @@
 .ph-masks { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; } .ph-edit .ph-masks c-slider { width: 170px; }
 .ph-graph { padding: 4px 8px; } .ph-graph canvas { display: block; width: 256px; height: 88px; border-bottom: 1px solid var(--line); }
 .ph-lost { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 36px; font-size: var(--t-xs); color: var(--amber); } .ph-lost .bright { text-align: right; }
-.ph-edit .ph-compare { position: absolute; top: 8px; right: 12px; background: var(--paper); touch-action: none; -webkit-touch-callout: none; } .ph-compare[hidden] { display: none; }
+.ph-ed-stage .ph-compare { position: absolute; top: 8px; right: 12px; background: var(--paper); touch-action: none; -webkit-touch-callout: none; } .ph-compare[hidden] { display: none; }
 .ph-ed-line { width: 1px; height: 28px; margin: 0 6px; background: var(--line); flex: none; }
 .ph-ed-strip c-slider { width: 260px; flex: none; padding: 0 10px; }
 .ph-angle { display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: var(--t-sm); color: var(--ink-3); }
@@ -226,8 +226,7 @@
   .ph-timeline .ph-head { padding-right: 0; }
   .ph-timeline .ph-sizer { margin-right: 0; }
   /* above Monty's corner, in as many rows as it takes */
-  /* (and the photo keeps 200 px of a low window, such as over the keyboard: more tools than that are scrolled to) */
-  .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; max-height: max(124px, calc(100% - 385px)); overflow-y: auto; }
+  .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
   .ph-trims .ph-ed-stage { margin-bottom: 196px; }
   .ph-trim { order: 9; flex: 1 0 100%; width: auto; } .ph-trim-time { margin-left: auto; }
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }
@@ -239,7 +238,7 @@
   .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
 }
 /* low, and wide enough: beside Monty's corner, so the photo keeps the room */
-@media (min-width: 560px) and (max-width: 720px) and (max-height: 620px) { .ph-ed-strip { right: 88px; bottom: 8px; max-height: none; } }
+@media (min-width: 560px) and (max-width: 720px) and (max-height: 620px) { .ph-ed-strip { right: 88px; bottom: 8px; } }
 .ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-progress { width: 100%; height: 10px; accent-color: var(--green); }
 .ph-status { font-size: 14px; }

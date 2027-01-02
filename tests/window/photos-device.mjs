@@ -96,6 +96,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     // look on many photos makes a copy of each
     filters: async (a) => {
       const looks = ["Clear", "Bright", "Warm", "Cool", "Land", "Film", "Faded", "Golden", "Teal", "Slide", "Mono", "Noir"].map((name) => ({ name, draws: true })), said = { own: [{ id: "l1", name: "Beach day", draws: true }], looks };
+      if (a.ask) return { recipe: { ...a.recipe, tools: { ...a.recipe.tools, look: { v: 1, name: a.ask.look.name, strength: 100 } } } };
       if (a.side) {
         const c = new OffscreenCanvas(14 * a.side, a.side), g = c.getContext("2d");
         for (let i = 0; i < 14; i++) { g.filter = `hue-rotate(${i * 25}deg)`; g.drawImage(drawn(a.side, a.side, 3), i * a.side, 0); }
@@ -114,6 +115,17 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       undos.set(word, { back: ["trash"], ids: [...(undos.get(word)?.ids ?? []), ...made] });
       return changed({ changed: made, error: null, undo: word });
     },
+    // the editor: nothing saved yet, each answer a picture, a few sums made up
+    edits: () => ({ edits: null, made: null, apart: [], draft: null, albums: [] }),
+    look: (a) => ({ n: a.recipe ? 1 : 0 }),
+    graph: () => ({ levels: Array.from({ length: 4 }, (_, k) => Array.from({ length: 256 }, (_, i) => Math.round(900 * Math.sin((i + 20 * k) / 81) ** 2))), lost: { dark: 0, bright: 2.4 } }),
+    auto: (a) => ({ exposure: 0.4 * a.much / 100, shadows: Math.round(20 * a.much / 100) }),
+    crop: (a) => ({ recipe: a.crop.auto ? { ...a.recipe, straighten: 1.5 } : { ...a.recipe, tools: { ...a.recipe.tools, perspective: { v: 1, vertical: 4, horizontal: 0, guides: a.crop.guides } } }, did: { clear: { straighten: true, perspective: true } } }),
+    textLayer: (a) => { const [width, height] = [Math.round(0.5 * a.px * a.text.length), Math.round(a.px)]; return { width, height, left: Math.round(a.x), top: Math.round(a.y - 0.8 * a.px), renderUs: 900, cover: btoa("\xff".repeat(width * height)) }; },
+    // a film of 10 s that can begin at each whole second
+    trim: (a) => (a.to === undefined ? { duration: 10000, starts: Array.from({ length: 10 }, (_, i) => i * 1000) } : { id: a.id }),
+    colours: () => ({ saved: [], recent: [] }), colourUsed: (a) => ({ saved: [], recent: [a.color] }),
+    copy: (a) => { const e = { ...byId.get(a.id), id: a.id.slice(0, 24) + hex(all.length, 40), recipe: a.recipe }; all.push(e); byId.set(e.id, e); return { id: e.id, edit: 1 }; },
     places: () => [], emptyTrash: () => changed({ gone: 0 }), openHidden: () => ({ ok: true }), closeHidden: () => ({ ok: true }),
   };
   for (const what of Object.keys(DO)) answers[what] = (a) => { DO[what](byId.get(a.id), a.on ?? true); return changed({ ok: true }); };
@@ -150,7 +162,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const of = (id) => parseInt(id.slice(0, 16), 16) - 1;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
-    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?)\/([0-9a-f]{64})/.exec(url);
+    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?|l\/\d+)\/([0-9a-f]{64})/.exec(url);
     if (!at) return src.set.call(this, url);
     const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;
     const c = document.createElement("canvas");
