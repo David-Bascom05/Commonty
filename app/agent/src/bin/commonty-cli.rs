@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{PhotosEdit, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -804,6 +804,60 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, where it has the same name
+const EDITS: &[(&str, &str)] = &[("exposure", "adjust")];
+
+fn number(v: &str) -> Result<serde_json::Value, String> { v.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(Into::into).ok_or_else(|| format!("not a number: {v}")) }
+
+// what of `photos edit` is a person's: photos.edit's "portrait"
+fn portrait(named: &std::collections::BTreeMap<String, String>) -> Result<Option<serde_json::Value>, String> {
+    let mut one = serde_json::Map::new();
+    for group in ["skin", "plump", "eyes", "teeth", "brows", "hair", "makeup", "face", "nose", "mouth", "body"] {
+        let Some(all) = named.get(group) else { continue };
+        let mut sliders = serde_json::Map::new();
+        for s in all.split(',') {
+            let (name, v) = s.split_once('=').ok_or_else(|| format!("--{group} takes name=value"))?;
+            // 40, or what is painted with its colour and style: 40/#a8323e/matt
+            let (name, mut v) = (name.trim(), v.split('/').map(str::trim));
+            let (slider, side) = name.split_once('.').unwrap_or((name, "much"));
+            let mut how = serde_json::Map::new();
+            how.insert(side.into(), number(v.next().unwrap_or_default())?);
+            for more in v { how.insert(if more.starts_with('#') || more == "own" { "colour" } else { "style" }.into(), more.into()); }
+            let to = sliders.entry(slider).or_insert_with(|| json!({}));
+            for (k, v) in how { to[k] = v; }
+        }
+        one.insert(group.into(), sliders.into());
+    }
+    if let Some(v) = named.get("smooth") { one.entry("skin").or_insert_with(|| json!({}))["smooth"] = number(v)?; }
+    if let Some(v) = named.get("face-look") {
+        // Evening, or Evening/70; "none" takes it off
+        let (name, much) = v.split_once('/').map_or((v.as_str(), None), |(n, k)| (n, Some(k)));
+        // (or the makeup in another photo: from:<id>/70)
+        one.insert("look".into(), match (name.trim(), much) { (n, k) if n.starts_with("from:") => { let mut l = json!({ "from": n[5..].trim() }); if let Some(k) = k { l["much"] = number(k)?; } l } ("none", None) => serde_json::Value::Null, ("", Some(k)) => json!({ "much": number(k)? }), (n, None) => n.into(), (n, Some(k)) => json!({ "name": n, "much": number(k)? }) });
+    }
+    if let Some(v) = named.get("ready-shape") { let (name, much) = v.split_once('/').unwrap_or((v, "100")); one.insert("shape".into(), json!({ "name": name.trim(), "much": number(much)? })); }
+    if let Some(v) = named.get("auto") { one.insert("auto".into(), number(v)?); }
+    let numbers = |v: &str| v.split(',').map(number).collect::<Result<Vec<_>, _>>();
+    let line = |v: &str| { let n = numbers(v)?; if n.len() < 3 || n.len() % 2 == 0 { return Err("a brush line is r,x,y,...".to_string()); } Ok(json!([{ "r": n[0], "at": n[1..].chunks(2).collect::<Vec<_>>() }])) };
+    if let Some(v) = named.get("spots") {
+        let n = numbers(v)?;
+        if n.len() % 3 != 0 { return Err("--spots takes x,y,r for each".into()); }
+        one.insert("spots".into(), n.chunks(3).collect::<Vec<_>>().into());
+    }
+    if let Some(v) = named.get("conceal") { one.insert("conceal".into(), line(v)?); }
+    if let Some(v) = named.get("push") { one.insert("push".into(), line(v)?); }
+    let who = named.get("person");
+    if who.is_some() && one.is_empty() { return Err("say what to do with this person".into()); }
+    let mut all = Vec::new();
+    if !one.is_empty() {
+        one.insert("person".into(), match who.map(String::as_str) { None | Some("all") => "all".into(), Some(n) => n.parse::<u32>().map_err(|_| "--person takes a number, or all")?.into() });
+        all.push(serde_json::Value::Object(one));
+    }
+    if let Some(v) = named.get("hold") { all.push(json!({ "hold": line(v)? })); }
+    Ok((!all.is_empty()).then(|| all.into()))
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -927,6 +981,37 @@ fn photos(args: &[String]) -> Result<(), String> {
             let req = if what == "album-add" { Request::PhotosAlbumAdd { album, ids } } else { Request::PhotosAlbumRemove { album, ids } };
             req.check()?;
             Client::connect(Service::Photos)?.call(&req)?;
+            Ok(())
+        }
+        "edit" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let mut tools = serde_json::Map::new();
+            for (option, tool) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = n.into();
+            }
+            if let Some(p) = portrait(&named)? { tools.insert("portrait".into(), p); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let req = Request::PhotosEdit(PhotosEdit { id, was, preview: preview.is_some(), tools });
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            let size = v["size"].as_u64().unwrap_or(0);
+            if dest == "-" {
+                let mut out = Bytes::new();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
+        "faces" => {
+            let req = Request::PhotosFaces { id: plain.first().ok_or("which photo?")?.clone() };
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
             Ok(())
         }
         "trash" => {
@@ -1277,6 +1362,22 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn what_is_painted_has_its_colour_and_style() {
+        let named = |o: &[(&str, &str)]| o.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let all = portrait(&named(&[("person", "2"), ("makeup", "lips=40/#a8323e/matt, blush.left=20,blush.right=10/lifted"), ("brows", "fill=30/own")])).unwrap().unwrap();
+        assert_eq!(all, json!([{ "person": 2, "makeup": { "lips": { "much": 40.0, "colour": "#a8323e", "style": "matt" }, "blush": { "left": 20.0, "right": 10.0, "style": "lifted" } }, "brows": { "fill": { "much": 30.0, "colour": "own" } } }]));
+        let look = |v: &str| portrait(&named(&[("face-look", v)])).map(|p| p.unwrap()[0]["look"].clone());
+        assert_eq!((look("evening/70").unwrap(), look("none").unwrap(), look("/30").unwrap()), (json!({ "name": "evening", "much": 70.0 }), json!(null), json!({ "much": 30.0 })));
+        assert_eq!((look("from:ab12").unwrap(), look("from:ab12/40").unwrap()), (json!({ "from": "ab12" }), json!({ "from": "ab12", "much": 40.0 })));
+        assert!(look("evening/much").is_err() && look("from:ab12/much").is_err());
+        let bent = portrait(&named(&[("person", "1"), ("face", "width=-20,v=10"), ("nose", "wings=-30"), ("mouth", "smile=15"), ("eyes", "size.left=10")])).unwrap().unwrap();
+        assert_eq!((&bent[0]["face"], &bent[0]["nose"]["wings"], &bent[0]["mouth"]["smile"], &bent[0]["eyes"]["size"]["left"]), (&json!({ "width": { "much": -20.0 }, "v": { "much": 10.0 } }), &json!({ "much": -30.0 }), &json!({ "much": 15.0 }), &json!(10.0)));
+        let shaped = portrait(&named(&[("ready-shape", "slim/60"), ("body", "waist=-10"), ("push", "0.1,0.4,0.5,0.45,0.5")])).unwrap().unwrap();
+        assert_eq!((&shaped[0]["shape"], &shaped[0]["push"]), (&json!({ "name": "slim", "much": 60.0 }), &json!([{ "r": 0.1, "at": [[0.4, 0.5], [0.45, 0.5]] }])));
+        assert!(portrait(&named(&[("makeup", "lips")])).is_err() && portrait(&named(&[("makeup", "lips=#a8323e")])).is_err());
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

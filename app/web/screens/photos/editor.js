@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
-import { ready, screenUrl, decoded, deepUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { ready, screenUrl, decoded, deepUrl, lookUrl, forgetMonths, noted, nowIn, hiddenView, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
@@ -18,13 +18,14 @@ import { cropper } from "./cropper.js";
 import { filters, lookOf } from "./filters.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
+import { TABS } from "./tabs.js";
+import { looked } from "./looked.js";
 
 // the room left around the photo, on the page
 const EDGE = 16;
 const ROUND = 36; // and round the crop's frame: its handles, and what is left out
 const PER_DEGREE = 20; // the angle dial's pixels to a degree
-// the tabs, and what Adjust adjusts: each a symbol
-const PARTS = [["Crop", "crop"], ["Adjust", "adjust"], ["Filters", "filters"], ["Markup", "pen"]];
+// what Adjust adjusts: each a symbol
 const ADJUSTS = [["Brightness", "brightness"], ["Contrast", "contrast"], ["Warmth", "warmth"], ["Saturation", "saturation"]];
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
@@ -73,6 +74,8 @@ export const photoEdit = {
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
+      // the strip under it has another height: the photo is fitted to what is left
+      room: () => fit(),
       // its colours changed: the photo stays where it is looked at
       set(to) { recipe = { ...recipe, ...to }; draw(); },
       marking: () => part === "Markup" && !space && Boolean(src),
@@ -83,6 +86,14 @@ export const photoEdit = {
       // a note over the photo; with `was`, only in that one's place
       waits(text, was = waits.textContent) { if (waits.textContent === was) waits.textContent = text; },
       wrong: (e) => fail(e),
+      // one of the edit's tools as it is set (photos-core, TOOLS), and set anew:
+      // none of it with null. The device draws it; `done` makes it a step
+      tool: (name) => recipe.tools?.[name] ?? null,
+      use(name, settings, v = 1) {
+        const tools = { ...recipe.tools };
+        if (settings) tools[name] = { v, ...settings }; else delete tools[name];
+        ed.set({ tools });
+      },
     };
     // the crop's frame as it is moved, before the photo is fitted to it anew
     let held = null, going = 0;
@@ -120,6 +131,12 @@ export const photoEdit = {
     const cut = cropper(ed);
     frame.append(cut.cut);
     const marks = markup(ed);
+    // the tabs that are files of their own, by name (tabs.js)
+    const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
+    // the photo through its tools, in the place of the one as taken
+    let taken = null;
+    const drawn = looked((tools) => invoke("photos", { action: { do: "look", id: p.id, recipe: { tools } } }).then((l) => lookUrl(p.id, l.n)),
+      (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
     // the strip's own place, so it never covers the photo as it is fitted
     const under = () => (strip.childNodes.length ? stage.getBoundingClientRect().bottom - strip.getBoundingClientRect().top + 12 : 92);
@@ -127,7 +144,7 @@ export const photoEdit = {
     const eye = look(stage, {
       twice: false,
       room: () => { const e = part === "Crop" ? ROUND : EDGE; return { l: e, t: e, r: e, b: under() + e - EDGE }; },
-      mine: (e) => e.button === 1 || space || part !== "Markup" || marks.idle(e),
+      mine: (e) => e.button === 1 || space || (part === "Markup" ? marks.idle(e) : own[part]?.idle?.(e) ?? true),
       drawn: () => draw(),
     });
     stage.addEventListener("dblclick", (e) => { if (part === "Adjust" || part === "Filters") eye.toggle(eye.point(e)); });
@@ -146,6 +163,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
+      drawn.want(recipe.tools);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
@@ -164,12 +182,15 @@ export const photoEdit = {
       const g = canvas.getContext("2d");
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, pw, ph);
-      marks.draw(g, { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio });
+      const on = { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio };
+      marks.draw(g, on);
+      own[part]?.draw?.(g, on);
     }
     // zoomed in, the original's own pixels, as in the viewer
     function closer(b, k) {
       // (or cropped to less than the screen's picture has pixels for)
-      pieces.hidden = eye.view.s === 1 && !(recipe.crop && src.w * k * devicePixelRatio > picture.firstChild.naturalWidth * 1.1);
+      // (its pieces are as it was taken: not under a tool)
+      pieces.hidden = drawn.on || eye.view.s === 1 && !(recipe.crop && src.w * k * devicePixelRatio > picture.firstChild.naturalWidth * 1.1);
       if (pieces.hidden) return;
       if (!asked) {
         asked = true;
@@ -200,7 +221,7 @@ export const photoEdit = {
     };
     // turned by the dial and not a step yet: it is one now
     let turning = null;
-    const stepped = () => { turning?.(); cut.let(); };
+    const stepped = () => { turning?.(); cut.let(); own[part]?.let?.(); };
     const quarter = (way) => { stepped(); cut.forget(); turnTo({ turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
 
     // the free angle: a dial dragged under its needle, or typed
@@ -261,6 +282,7 @@ export const photoEdit = {
         cut.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
       else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
+      else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
       else strip.replaceChildren(marks.tools);
       fit();
     }
@@ -411,7 +433,7 @@ export const photoEdit = {
         return answer === "discard";
       },
     };
-    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: PARTS.map(([name, ic]) => ({ key: name, label: name, icon: ic })), active: part, onchange: (e) => {
+    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: TABS.map(({ name, icon }) => ({ key: name, label: name, icon })), active: part, onchange: (e) => {
       stepped();
       part = e.detail;
       marks.let();
@@ -433,7 +455,7 @@ export const photoEdit = {
         else if (k === "s") hit(() => { stepped(); if (!save.disabled) done(); });
         return;
       }
-      if (part === "Markup" && marks.key(e)) { e.preventDefault(); return; }
+      if (part === "Markup" ? marks.key(e) : own[part]?.key?.(e)) { e.preventDefault(); return; }
       const nearer = (by) => (part === "Crop" ? cut.by(by) : eye.by(by));
       if (k === "+" || k === "=") hit(() => nearer(1.5));
       else if (k === "-") hit(() => nearer(1 / 1.5));
@@ -456,6 +478,8 @@ export const photoEdit = {
       document.removeEventListener("keyup", keys);
       seen.disconnect();
       marks.leave();
+      for (const t of Object.values(own)) t.leave?.();
+      drawn.leave();
       sharp?.d.clear();
       // the eyedropper reads the original too
       if (src) invoke("photos", { action: { do: "deepDone", id: p.id } }).catch(() => {}); // only tells the app its tiles may go
@@ -500,6 +524,7 @@ export const photoEdit = {
       }
       img.alt = "";
       img.draggable = false;
+      taken = img;
       picture.replaceChildren(img, pieces);
       fit();
       paint();
