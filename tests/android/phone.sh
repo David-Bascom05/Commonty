@@ -121,9 +121,10 @@ fill() {
   $adb shell input text "$2"
   # shellcheck disable=SC2310 # asked until it does
   until holds "$1" "$2"; do
-    say "sign-in: field $1 holds ${#held} of ${#2} characters"
-    if [ "$(date +%s)" -ge "$end" ]; then dump >&2; return 1; fi
+    if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: field $1 never held it: ${#held} of ${#2} characters"; dump >&2; return 1; fi
     field "$1" || return 1
+    # said each time: a page that loses what a person types shows here
+    say "sign-in: typed again: field $1 held ${#held} of ${#2} characters"
     # all of it, as Ctrl and A select it
     $adb shell input keycombination 113 29
     $adb shell input keyevent KEYCODE_DEL
