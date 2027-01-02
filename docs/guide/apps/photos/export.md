@@ -3,7 +3,7 @@ title: Export your photos
 description: Save your whole library as ordinary files, on a computer.
 ---
 
-1. Open **Photos**, then **Settings**, and click **Export** in the **Export** card.
+1. In Photos, open the menu at the top right, choose "Photos settings" and click **Export**.
 2. Choose all photos, an album or a year.
 3. Beside **Folder**, click **Choose** and pick where the zips go.
 4. Choose how large a zip may be.

@@ -66,7 +66,7 @@ built of it, and how.
 
 ## Asked for
 
-- **The page** is `app/web/screens/photos/export.js`, opened from Settings. The folder is picked in the
+- **The page** is `app/web/screens/photos/export.js`, opened from Photos settings. The folder is picked in the
   system's own dialog, and an export from the page goes to no other
   (`photos_an_export_from_the_page_goes_only_where_the_person_picked`). `go("photoExport", { ids })`
   opens it for photos that are selected.

@@ -36,7 +36,7 @@ const site = await serve(web), b = await browser(chromium);
 for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coarse: true }]) {
   const p = await page(b, { ...size, scale: 2, script: APP }), at = ` at ${size.width}`;
   const picture = async (name) => { if (!pictures) return; await p.rest(); await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}-${size.width}.png`), await p.shot()); };
-  const button = (label) => `[...document.querySelectorAll('.ph-main button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)} && x.checkVisibility())`;
+  const button = (label) => `[...document.querySelectorAll('.ph-main button, c-settings c-row button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)} && x.checkVisibility())`;
   const settles = async (what, why) => { try { await p.until(what, why + at); } catch { hold(false, why + at); } };
   const press = async (label) => { await p.until(`${button(label)} && !${button(label)}.disabled`, `a button ${label}${at}`); await p.run(`${button(label)}.click()`); };
   const says = (text) => `document.querySelector('.ph-main').innerText.includes(${JSON.stringify(text)})`;
@@ -45,8 +45,8 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   const last = (what) => p.run(`window.__dev.asked.filter((a) => a.do === ${JSON.stringify(what)}).at(-1)`);
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
-  await p.run("import('./app.js').then((m) => m.go('photoSettings', {}))");
-  await p.until(button("Export"), "the card");
+  await p.run("import('./app.js').then((m) => m.go('photosSettings', {}))");
+  await p.until(button("Export"), "the row in Photos settings");
   await p.run(`${button("Export")}.scrollIntoView({ block: "center" })`);
   await picture("export-settings");
   await press("Export");
