@@ -242,6 +242,8 @@
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
 .ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ph-cards.import { grid-template-rows: auto; align-content: start; }
+.ph-cards.import .ph-line { flex-wrap: wrap; }
+.ph-cards.import .ph-picked { min-width: 90px; }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
 /* Settings is higher than a low window: one page that scrolls */

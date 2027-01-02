@@ -111,6 +111,9 @@ fn the_xmp_says_what_is_known_and_reads_as_xml_whatever_the_words() {
     let p = Photo { albums: vec!["A/B|C".into(), "Z & Z".into()], people: vec!["Ann".into()], edits: i.edits.clone(), ..Photo::of(&i) };
     let x = parsed(&xmp::of(&p));
     assert_eq!(has(&x, "photoshop:DateCreated").unwrap(), "2026-12-24T19:02:05+01:00");
+    // digiKam shows another hour, or day, where most of the dates have the zone on them
+    for k in ["xmp:CreateDate", "exif:DateTimeOriginal"] { assert_eq!(has(&x, k).unwrap(), "2026-12-24T19:02:05"); }
+    assert_eq!(has(&x, "exif:OffsetTimeOriginal").unwrap(), "+01:00");
     assert_eq!((has(&x, "exif:GPSLatitude").unwrap(), has(&x, "exif:GPSLongitude").unwrap()), ("42,21.600000S".into(), "71,3.492000E".into()));
     assert_eq!((has(&x, "xmp:Rating").unwrap(), has(&x, "commonty:Favourite").unwrap()), ("5".into(), "True".into()));
     assert_eq!(serde_json::from_str::<Recipe>(&has(&x, "commonty:Edits").unwrap()).unwrap().turns, 1);
@@ -135,7 +138,7 @@ fn a_corrected_date_has_the_files_own_beside_it_and_a_place_taken_away_is_said_n
     let p = Photo::of(&i);
     assert_eq!((p.sure.as_str(), p.taken.as_str(), p.file_taken.as_deref(), p.date_corrected), ("decade", "1970-01-01T00:00:00+01:00", Some(when(T, 60).as_str()), Some(T)));
     let x = parsed(&xmp::of(&p));
-    assert_eq!((has(&x, "exif:DateTimeOriginal"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
+    assert_eq!((has(&x, "photoshop:DateCreated"), has(&x, "commonty:DateSure"), has(&x, "commonty:FileDate")), (Some(p.taken.clone()), Some("decade".into()), Some(when(T, 60))));
     assert_eq!((&p.place, &p.file_place, p.place_corrected), (&None, &None, Some(T + 1)));
     for (n, f) in side_files(&Library { photos: vec![p.clone()], ..Library::default() }, &|_| None).unwrap() { assert!(!String::from_utf8(f).unwrap().contains("47.56"), "{n}"); }
     let mut back = item(1, serde_json::json!({}));
