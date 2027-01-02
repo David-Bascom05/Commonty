@@ -254,7 +254,7 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
     seconds.saturating_add(512 << 10).clamp(1 << 20, MOST_HEAD).min(total)
 }
 // "photos/p/<size>/<month>-<n>": the month a pack holds
-fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
+pub(crate) fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
@@ -594,6 +594,20 @@ impl Photos {
 
     // what INDEX holds as it stands in storage now, where this device is behind
     // false when there is one and it did not come
+    /// The month of each photo (its id in hex) whose pack's table is here:
+    /// known from before, or among what `read` has
+    pub(crate) fn months_told(&self, read: &crate::shared::Read<'_>) -> Result<BTreeMap<String, u32>, String> {
+        let mut months = BTreeMap::new();
+        for (at, name) in &self.packs.at {
+            if let (Some((_, id)), Some(m)) = (at.split_once('/'), pack_month(name)) { months.insert(id.to_string(), m); }
+        }
+        for (name, _) in read.list("photos/p/")? {
+            let Some(m) = pack_month(&name).filter(|_| read.has(&name)) else { continue };
+            for id in Self::pack_ids(read, &name).unwrap_or_default() { months.insert(hex::encode(id), m); }
+        }
+        Ok(months)
+    }
+
     fn take_index(&mut self, b: &dyn Blobs) -> bool {
         let i: Index = match b.list(INDEX).map(|l| !l.is_empty()) {
             Ok(true) => match read_json(b, INDEX) {
@@ -1409,13 +1423,15 @@ impl Photos {
     /// is what asks for Hidden), then `gc`. None when it is not due; a pass
     /// that fails is tried again next time.
     pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String> {
-        if now.saturating_sub(self.last_weekly) < WEEK && now >= self.last_weekly { return Ok(None); }
+        if !self.weekly_due(now) { return Ok(None); }
         let left_trash = self.purge(b, now, false, false)?;
         let originals = self.gc(b, now)?;
         self.last_weekly = now;
         self.save()?;
         Ok(Some(Freed { left_trash, originals }))
     }
+
+    pub(crate) fn weekly_due(&self, now: i64) -> bool { now.saturating_sub(self.last_weekly) >= WEEK || now < self.last_weekly }
 
     pub fn is_empty(&self) -> bool { self.lib.items.is_empty() }
 }

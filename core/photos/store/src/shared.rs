@@ -5,9 +5,10 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{INDEX, LATER};
+use crate::library::{pack_month, Freed, INDEX, LATER};
 use crate::{Blobs, Photos};
 use commonty_storage::merged;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -71,19 +72,36 @@ impl Shared {
             tried = 0;
         }
     }
+
+    /// `Photos::weekly`, the library read before it is held: what a device
+    /// has yet to read (all of it, on a new one) keeps no change waiting. Only
+    /// of a library read wholly: an original that only an unread entry refers
+    /// to looks like nobody's. Otherwise nothing is done, and the pass stays due.
+    pub fn weekly(&self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String> {
+        if !self.read().weekly_due(now) { return Ok(None); }
+        let whole = |p: &Photos| if p.unread() > 0 { Err("some of the library could not be read, so nothing is freed".to_string()) } else { Ok(()) };
+        self.refresh(b)?;
+        whole(&self.read())?;
+        let mut held = self.write();
+        // what changed since, which is little
+        held.refresh(b)?;
+        whole(&held)?;
+        held.weekly(b, now)
+    }
 }
 
 // how often a refresh reads what changes meanwhile left to read
 const TRIES: usize = 2;
-// how many entries and packs a refresh reads before it shows them, and how
-// many of them at once
+// how many entries a refresh reads before it shows them, how many into a
+// library that has none yet, and how many of them at once
 const PORTION: usize = 64;
+const FIRST: usize = 8;
 const AT_ONCE: usize = 8;
 
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more; `later`, for no entry or
 // pack beyond the portion read
-struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool, later: AtomicBool }
+pub(crate) struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool, later: AtomicBool }
 struct Had { stamp: String, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
 
 impl Read<'_> {
@@ -98,8 +116,13 @@ impl Read<'_> {
         got
     }
 
-    // The next portion of what `lib` lacks, read side by side; whether there
-    // is more. An error when none of it came and more is to come
+    // the bytes of it that came already
+    pub(crate) fn has(&self, name: &str) -> bool { self.had.lock().unwrap_or_else(|e| e.into_inner()).get(name).is_some_and(|h| h.parts.values().any(Result::is_ok)) }
+
+    // The next portion of what `lib` lacks, read side by side, the newest
+    // months first as far as the packs' tables tell (an entry's name says
+    // nothing of its month); whether there is more. An error when none of it
+    // came and more is to come
     fn portion(&self, lib: &Photos) -> Result<bool, String> {
         self.later.store(false, Relaxed);
         if let Some(h) = self.had.lock().unwrap_or_else(|e| e.into_inner()).get_mut(INDEX) { h.parts.retain(|_, got| got.is_ok()); }
@@ -108,16 +131,37 @@ impl Read<'_> {
             let had = self.had.lock().unwrap_or_else(|e| e.into_inner());
             want.retain(|n| had.get(n).is_none_or(|h| h.parts.is_empty()));
         }
-        let more = want.len() > PORTION;
-        want.truncate(PORTION);
-        let (next, came, why) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(String::new()));
-        std::thread::scope(|s| for _ in 0..AT_ONCE.min(want.len()) { s.spawn(|| while let Some(name) = want.get(next.fetch_add(1, Relaxed)) {
-            let got = if name.starts_with("photos/p/") { Photos::pack_ids(self, name).map(|_| ()) } else { self.get(name).map(|_| ()) };
-            match got {
-                Ok(()) => { came.fetch_add(1, Relaxed); }
-                Err(e) => *why.lock().unwrap_or_else(|e| e.into_inner()) = e,
+        let most = if lib.was_read() { PORTION } else { FIRST };
+        let all = want.len();
+        let (mut packs, mut entries): (Vec<String>, Vec<String>) = want.into_iter().partition(|n| n.starts_with("photos/p/"));
+        let (came, why) = (AtomicUsize::new(0), Mutex::new(String::new()));
+        let side_by_side = |names: &[String]| {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|s| for _ in 0..AT_ONCE.min(names.len()) { s.spawn(|| while let Some(name) = names.get(next.fetch_add(1, Relaxed)) {
+                let got = if name.starts_with("photos/p/") { Photos::pack_ids(self, name).map(|_| ()) } else { self.get(name).map(|_| ()) };
+                match got {
+                    Ok(()) => { came.fetch_add(1, Relaxed); }
+                    Err(e) => *why.lock().unwrap_or_else(|e| e.into_inner()) = e,
+                }
+            }); });
+        };
+        if all > most {
+            packs.sort_by_key(|n| Reverse(pack_month(n)));
+            if !lib.was_read() {
+                let newest = packs.first().and_then(|n| pack_month(n));
+                packs.retain(|n| pack_month(n) == newest);
             }
-        }); });
+            packs.truncate(if entries.is_empty() { most } else { AT_ONCE });
+            side_by_side(&packs);
+            let months = lib.months_told(self)?;
+            entries.sort_by_key(|n| Reverse(n.get(9..73).and_then(|id| months.get(id))));
+            entries.truncate(most);
+            side_by_side(&entries);
+        } else {
+            packs.append(&mut entries);
+            side_by_side(&packs);
+        }
+        let more = all > packs.len() + entries.len();
         if more && came.into_inner() == 0 { return Err(format!("not read yet: {}", why.into_inner().unwrap_or_else(|e| e.into_inner()))); }
         self.later.store(more, Relaxed);
         Ok(more)

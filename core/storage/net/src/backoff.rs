@@ -43,7 +43,17 @@ impl Backoff {
 
     // a failure at `now`: the seconds until the next try
     pub fn failed(&self, now: u64, retry_after: Option<u64>) -> u64 {
+        Self::fail(&mut self.st.lock().unwrap_or_else(|e| e.into_inner()), now, retry_after)
+    }
+
+    // the same for requests that failed together: one failure, None for the
+    // rest of them
+    pub fn failed_together(&self, now: u64) -> Option<u64> {
         let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        (now >= st.until).then(|| Self::fail(&mut st, now, None))
+    }
+
+    fn fail(st: &mut State, now: u64, retry_after: Option<u64>) -> u64 {
         st.fails = st.fails.saturating_add(1);
         let doubled = BASE.saturating_mul(1u64 << (st.fails - 1).min(20)).min(CAP);
         let mut r = [0u8; 8];

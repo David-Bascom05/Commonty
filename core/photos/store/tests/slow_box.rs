@@ -209,3 +209,79 @@ fn much_to_read_is_shown_and_kept_as_it_comes() {
     assert_eq!(lib.read().library().items.len(), 300);
     assert_eq!(lib.read().unread(), 0);
 }
+
+// the first photos a new phone shows are few, so they come soon, and the
+// newest month's are among them
+#[test]
+fn a_new_phone_shows_the_newest_month_first() {
+    let (dir, phone, mem) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Mem::default());
+    let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let up = |n: u8| Upload { name: format!("{n}.jpg"), bytes: commonty_photos_render::sample(64, 48, n), from: None, modified: T + i64::from(n / 24) * 31 * 86_400, given: Given::default() };
+    p.add(&mem, (0..20).map(|n| up(n * 12)).collect(), T).unwrap();
+    let all: Vec<_> = p.library().items.values().map(|i| (i.id, i.taken)).collect();
+    assert_eq!(all.len(), 20);
+    let last = all.iter().map(|i| i.1).max().unwrap();
+    let lib = Shared::new(Photos::open(phone.path(), [1; 32], [2; 32]).unwrap());
+    let (stuck, is_stuck) = channel();
+    // the first portion's tables, entries and settings, and a little of the next
+    let b = Some { mem: &mem, left: 14.into(), stuck: Mutex::new(stuck), go: Default::default() };
+    std::thread::scope(|s| {
+        let held = b.go.write().unwrap();
+        s.spawn(|| lib.refresh(&b).unwrap());
+        is_stuck.recv_timeout(HANGS).unwrap();
+        let now = lib.read();
+        drop(held);
+        assert_eq!(now.library().items.len(), 8);
+        for (id, _) in all.iter().filter(|i| i.1 > last - 86_400) { assert!(now.get(id, false).is_some(), "one of the newest month is missing"); }
+    });
+    assert_eq!(lib.read().library().items.len(), 20);
+}
+
+// The freeing pass reads what the device lacks with nothing held: a new
+// device lacks all of it, and its boxes can be slow
+#[test]
+fn the_freeing_pass_keeps_no_change_waiting_while_it_reads() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (_, ids) = library(dir.path(), &mem);
+    let there = tempfile::tempdir().unwrap();
+    let lib = Shared::new(Photos::open(there.path(), [1; 32], [2; 32]).unwrap());
+    while_waiting(&mem, |b| { lib.weekly(b, T).unwrap().expect("due"); }, || {
+        lib.write().album(&mem, "0123456789abcdef0123456789abcdef", |l| l.album_new("0123456789abcdef0123456789abcdef", "Summer", T)).unwrap();
+    });
+    assert!(lib.read().get(&ids[0], false).is_some() && lib.read().library().albums.len() == 1);
+    assert_eq!(lib.weekly(&mem, T + 1).unwrap(), None, "it ran");
+}
+
+// An entry no box gives: another photo of the same file leaves Trash by time,
+// and the file is not marked, now or later, until all was read
+#[test]
+fn a_library_read_in_part_frees_nothing() {
+    struct Without<'a>(&'a Mem, String);
+    impl Blobs for Without<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n == self.1 { Err("no box has it".into()) } else { self.0.get(n) } }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (mut p, ids) = library(dir.path(), &mem);
+    let name = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
+    // the second photo is of the first one's file
+    let content = p.get(&ids[0], false).unwrap().content.clone();
+    let mut second: serde_json::Value = serde_json::from_slice(&mem.get(&name(&ids[1])).unwrap()).unwrap();
+    second["content"] = content.into();
+    mem.put(&name(&ids[1]), &serde_json::to_vec(&second).unwrap()).unwrap();
+    p.refresh(&mem).unwrap();
+    p.change(&mem, &ids[0], T, |l| l.trash(&ids[0], T)).unwrap();
+    let there = tempfile::tempdir().unwrap();
+    let lib = Shared::new(Photos::open(there.path(), [1; 32], [2; 32]).unwrap());
+    let later = T + 400 * 86_400;
+    let marks = || mem.list("photos/gone/").unwrap().len();
+    assert!(lib.weekly(&Without(&mem, name(&ids[1])), later).is_err());
+    assert!(mem.get(&name(&ids[0])).is_ok(), "left Trash");
+    assert_eq!(marks(), 0, "a file still in use is marked");
+    // read wholly, the same pass runs, and the file stays the second's
+    assert_eq!(lib.weekly(&mem, later).unwrap().expect("still due").left_trash, 1);
+    assert_eq!(marks(), 0);
+}

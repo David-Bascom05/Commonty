@@ -75,6 +75,16 @@ impl Hurry {
         HURRIED.with(|h| h.replace(was));
         out
     }
+
+    /// Whether a box was gone on without since the try began
+    pub fn left(&self) -> bool {
+        self.0.as_ref().is_some_and(|left| left.load(Ordering::Relaxed))
+    }
+}
+
+/// Whether this thread's read would rather go on without a slow box
+pub fn hurried() -> bool {
+    HURRIED.with(|h| h.borrow().is_some())
 }
 
 /// A store about to wait for a connection asks first: true when the read does

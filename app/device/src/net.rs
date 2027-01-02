@@ -206,6 +206,7 @@ pub struct Net {
     /// tests shorten it
     pub tell_first_ms: std::sync::atomic::AtomicU64,
     /// a test holds back the transport's start while this is set
+    #[cfg(any(test, feature = "testing"))]
     pub transport_held: std::sync::atomic::AtomicBool,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
@@ -408,6 +409,7 @@ impl Net {
     /// since (`stop_transport` with a later one) wins, and the endpoint made
     /// here is closed at once. A failure leaves the other routes
     pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64) {
+        #[cfg(any(test, feature = "testing"))]
         while self.transport_held.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }

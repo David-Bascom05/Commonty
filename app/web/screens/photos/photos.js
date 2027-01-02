@@ -644,7 +644,8 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      const key = JSON.stringify(o.summary);
+      const loading = !!o.reading && !o.summary.length;
+      const key = loading ? "loading" : JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
       if (o.first) {
@@ -654,8 +655,8 @@ export const photos = {
       if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
-      count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      count.textContent = loading ? "" : total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: loading ? "Loading…" : view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -681,11 +682,13 @@ export const photos = {
         show(o);
         // a new device is still reading the library: what has come is shown
         clearTimeout(again);
-        if (o.reading) again = setTimeout(open, 2000);
+        // (the device answers with the first photos as they come, so it is asked on at once)
+        if (o.reading) again = setTimeout(open, o.summary.length ? 2000 : 100);
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;
-        note.textContent = shown ? "Not up to date" : "Photos could not be read just now";
+        if (shown === "loading") { shown = ""; sizer.replaceChildren(); }
+        note.textContent = shown ? "Not up to date" : /^no box in reach/.test(String(e)) ? "Your boxes can't be reached just now" : "Photos could not be read just now";
         console.info("photos: open", e);
         clearTimeout(again);
         again = setTimeout(open, 3000);

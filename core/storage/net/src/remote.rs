@@ -158,6 +158,9 @@ pub struct RemoteStore {
     // how long this box is left alone through the relay after the relay
     // refused or failed for it alone (its mailbox spent, not connected)
     box_backoff: crate::backoff::Backoff,
+    // how long a read other boxes can serve goes on without this one, after
+    // it left such a read unanswered through the relay
+    slow: crate::backoff::Backoff,
     // when its holds were last cleared on a guess (ask_again_hourly)
     guessed: AtomicU64,
 }
@@ -170,6 +173,16 @@ pub const PROBE_EVERY: u64 = 60;
 // also for a frame the relay's budget then holds back, and a round asks for
 // every stripe. The next round tries them again
 const UNREACHED_FOR: u64 = 300;
+// A relay request's usual time on this device's line, in µs, whichever box it
+// was for: a box that never answered has none of its own (0: none answered yet)
+static USUAL: AtomicU64 = AtomicU64::new(0);
+
+// How long a read that other boxes can serve waits for this one through the
+// relay: several times what the line usually takes, and its bytes at 128 KiB/s
+fn patience(usual: u64, bytes: u64) -> Duration {
+    let wait = if usual == 0 { Duration::from_secs(5) } else { Duration::from_micros(usual.saturating_mul(4)) + Duration::from_secs(1) };
+    wait.clamp(Duration::from_secs(2), Duration::from_secs(20)) + Duration::from_millis(bytes.min(4 << 20) / 128)
+}
 // past every route's own limit for a connection (link::DIAL)
 const LONGEST_DIAL: Duration = Duration::from_secs(12);
 
@@ -206,6 +219,7 @@ impl RemoteStore {
             probed: AtomicU64::new(0),
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
+            slow: crate::backoff::Backoff::new(),
             guessed: AtomicU64::new(0),
         }
     }
@@ -262,7 +276,7 @@ impl RemoteStore {
         let route = &self.routes[at];
         let url = match route {
             Route::Direct(url) => url,
-            Route::Relay(_) => return self.send_relay(route, frame),
+            Route::Relay(_) => return self.send_relay(route, frame, None),
             Route::Net(to) => {
                 return match &self.link {
                     Some(l) => l.exchange(to, frame),
@@ -348,13 +362,28 @@ impl RemoteStore {
         let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
         let id = request_id(&frame).map_err(other)?;
         let sent = Instant::now();
-        Ok((id, sent, self.send(at, &frame)?))
+        let hurried = req.op == Op::Range && matches!(self.routes.get(at), Some(Route::Relay(_))) && commonty_storage::boxes::hurried();
+        if !hurried {
+            return Ok((id, sent, self.send(at, &frame)?));
+        }
+        let wait = patience(USUAL.load(Ordering::Relaxed), req.b);
+        match self.send_relay(&self.routes[at], &frame, Some(wait)) {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut && commonty_storage::boxes::goes_on_without() => {
+                if let Some(rest) = self.slow.failed_together(now()) {
+                    eprintln!("a box took {} ms and more: reads go on without it for {rest} s", wait.as_millis());
+                }
+                Err(commonty_storage::boxes::unasked("not waited for".into()))
+            }
+            r => Ok((id, sent, r?)),
+        }
     }
 
     // Through the Cloudflare relay, a frame whose turn it is; a refusal or
     // failure from the Worker stops the relay a while. A refusal is
-    // WouldBlock: the box was not asked
-    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // WouldBlock: the box was not asked. With `wait`, TimedOut when no answer
+    // began by then
+    fn send_relay(&self, route: &Route, frame: &[u8], wait: Option<Duration>) -> io::Result<Vec<u8>> {
+        let began = Instant::now();
         let url = route.url(&self.key);
         let budget = self.budget_for(&url);
         let urgency = crate::relay_budget::effective(self.urgency);
@@ -363,8 +392,14 @@ impl RemoteStore {
             .post(&url)
             .header("content-type", "application/octet-stream")
             .header(crate::relay_budget::URGENT_HEADER, if urgency == Urgency::Urgent { "1" } else { "0" })
+            .config()
+            .timeout_recv_response(wait)
+            .build()
             .send(frame)
-            .map_err(other)?;
+            .map_err(|e| match e {
+                ureq::Error::Timeout(_) if wait.is_some() => io::ErrorKind::TimedOut.into(),
+                e => other(e),
+            })?;
         let status = resp.status().as_u16();
         // Who the refusal is about. This box alone (its mailbox spent for
         // everyone or for this node, or the box not connected or not
@@ -397,6 +432,13 @@ impl RemoteStore {
             .limit(MOST_FRAME as u64 + 4096)
             .read_to_vec()
             .map_err(other)?;
+        if status == 200 {
+            self.slow.ok();
+            let (took, was) = (began.elapsed().as_micros() as u64, USUAL.load(Ordering::Relaxed));
+            if body.len() < 128 * 1024 {
+                USUAL.store(if was == 0 { took } else { (was * 3 + took) / 4 }, Ordering::Relaxed);
+            }
+        }
         if status != 200 {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -487,6 +529,11 @@ impl RemoteStore {
                     last = self.dials.error(at);
                     continue;
                 }
+            }
+            // asked last: not at all while the others may do
+            if relayed(at) && req.op == Op::Range && commonty_storage::boxes::hurried() && self.slow.waiting(now()).is_some() && commonty_storage::boxes::goes_on_without() {
+                held = Some(commonty_storage::boxes::unasked("slow, and not waited for".into()));
+                continue;
             }
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
@@ -1058,12 +1105,17 @@ mod tests {
     // A box behind a relay stand-in that hands each frame to `server`, and
     // how many went that way
     fn relay_to(server: Arc<crate::server::PieceServer>) -> (String, Arc<AtomicUsize>) {
+        let seen = Arc::new(AtomicUsize::new(0));
+        (relay_while(server, Default::default(), seen.clone()), seen)
+    }
+
+    // the same, a request taken while `silent` never answered
+    fn relay_while(server: Arc<crate::server::PieceServer>, silent: Arc<std::sync::atomic::AtomicBool>, count: Arc<AtomicUsize>) -> String {
         use std::io::{BufRead, BufReader, Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let seen = Arc::new(AtomicUsize::new(0));
-        let count = seen.clone();
         std::thread::spawn(move || {
+            let mut held = vec![];
             for s in l.incoming().flatten() {
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut len = 0;
@@ -1075,13 +1127,14 @@ mod tests {
                 let mut body = vec![0; len];
                 if r.read_exact(&mut body).is_err() { continue; }
                 count.fetch_add(1, Ordering::SeqCst);
+                if silent.load(Ordering::SeqCst) { held.push(s); continue; }
                 let answer = server.handle(&body);
                 let mut w = &s;
                 let _ = write!(w, "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", answer.len());
                 let _ = w.write_all(&answer);
             }
         });
-        (url, seen)
+        url
     }
 
     fn a_box(dir: &std::path::Path) -> (ed25519_dalek::SigningKey, Arc<dyn KeySigner>, Arc<crate::server::PieceServer>) {
@@ -1150,6 +1203,49 @@ mod tests {
             Err(e)
         });
         assert_eq!((got.unwrap(), tries.load(Ordering::SeqCst)), (0, 3), "twice hurried, then not");
+    }
+
+    #[test]
+    fn a_read_is_as_patient_as_the_line_is_slow() {
+        let ms = |usual: u64, bytes| patience(usual * 1000, bytes).as_millis();
+        assert_eq!(ms(0, 0), 5000);
+        assert_eq!((ms(20, 0), ms(100, 64 << 10)), (2000, 2512));
+        // a connection made anew takes four times an answer's time
+        assert!(ms(600, 0) > 4 * 600 && ms(2000, 0) > 4 * 2000);
+        assert_eq!(ms(60_000, 0), 20_000);
+    }
+
+    // A box that takes a request through the relay and never answers costs
+    // the reads other boxes can serve one wait together; once it answers
+    // anything it is asked again
+    #[test]
+    fn a_silent_box_costs_hurried_reads_one_wait_together() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (key, signer, server) = a_box(&tmp.path().join("box"));
+        let (silent, seen) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let relay = relay_while(server, silent.clone(), seen.clone());
+        let s = RemoteStore::new(key.verifying_key().to_bytes(), signer, vec![Route::Relay(relay)]).urgency(Urgency::Urgent);
+        // how the box answers, when it does: it has no such piece
+        let hurried = || {
+            let tries = AtomicUsize::new(0);
+            let got = commonty_storage::boxes::hurried_first(|| {
+                if tries.fetch_add(1, Ordering::SeqCst) == 2 { return Err(io::ErrorKind::Other.into()); }
+                s.get_range("pieces/x", 0, 100)
+            });
+            got.unwrap_err().kind()
+        };
+        std::thread::scope(|t| {
+            let all: Vec<_> = (0..4).map(|_| t.spawn(hurried)).collect();
+            for h in all { assert_eq!(h.join().unwrap(), io::ErrorKind::Other, "left to the others"); }
+        });
+        assert_eq!(seen.load(Ordering::SeqCst), 4, "each asked it once, all at the same time");
+        for _ in 0..5 { assert_eq!(hurried(), io::ErrorKind::Other); }
+        assert_eq!(seen.load(Ordering::SeqCst), 4, "asked again while it is silent");
+        let first = s.slow.waiting(now()).unwrap();
+        assert!(first <= crate::backoff::BASE * 3 / 2, "four reads counted as four failures: {first} s");
+        silent.store(false, Ordering::SeqCst);
+        s.free().unwrap();
+        assert_ne!(hurried(), io::ErrorKind::Other, "used again once it answered");
     }
 
     // At home nothing goes through the relay; and a relay that is down costs

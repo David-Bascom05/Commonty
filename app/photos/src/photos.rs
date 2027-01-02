@@ -45,6 +45,10 @@ struct Opened {
     // much of the library is being read from the boxes (`first_read`)
     reading: Arc<std::sync::atomic::AtomicBool>,
     readings: Arc<std::sync::atomic::AtomicUsize>,
+    // why the last of them brought nothing, until the next begins
+    failed: Arc<Mutex<Option<String>>>,
+    // when the first of them began
+    since: Arc<std::sync::OnceLock<std::time::Instant>>,
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -331,14 +335,18 @@ impl Blobs for FirstRead<'_> {
 
 /// A library this device has little of (a phone just added) is read behind
 /// Photos when it is opened, and shown as it comes: whether that is going on.
-/// An error while the account's files are not listed here yet, or when
-/// nothing of it came: the page asks again.
+/// An error while the account's files are not listed here yet, or when a
+/// reading ended and nothing of it came, or none in `LONG`: the page asks
+/// again, and the reading goes on.
 fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
     const FEW: usize = 50;
-    const FIRST: std::time::Duration = std::time::Duration::from_secs(10);
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+    const LONG: std::time::Duration = std::time::Duration::from_secs(20);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
     let sitting = device.this_sitting().ok_or("locked")?;
     let b = FirstRead { store: Store(device), sitting: sitting.clone() };
+    // not even photos this device added itself before it read the boxes
+    let nothing = |l: &Photos| !l.was_read() && l.is_empty();
     // once begun, to the last of it; one that never comes is not asked for ever
     let far = |l: &Photos| {
         let (lacks, began) = (l.lacks(&b)?, o.readings.load(SeqCst));
@@ -348,16 +356,16 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
     if b.list("photos/e/")?.is_empty() {
         return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(false) };
     }
-    let (say, ended) = std::sync::mpsc::channel();
     if !o.reading.swap(true, SeqCst) {
         o.readings.fetch_add(1, SeqCst);
+        *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (device, o) = (device.clone(), o.clone());
         std::thread::spawn(move || {
             let began = std::time::Instant::now();
             let read = o.lib.refresh(&FirstRead { store: Store(&device), sitting: sitting.clone() });
             eprintln!("photos: read for the first time here in {} ms, {} not read{}", began.elapsed().as_millis(), o.lib.read().unread(), read.as_ref().err().map_or(String::new(), |e| format!(": {e}")));
             let stopped = (read.is_err() || o.lib.read().unread() > 0) && sitting.now();
-            let _ = say.send(read);
+            if nothing(&o.lib.read()) { *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(read.err().unwrap_or("not read yet".into())); }
             // nothing of the library is held while it waits: a lock lets go of it
             let reading = o.reading.clone();
             drop((o, device, sitting));
@@ -365,20 +373,17 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
             if stopped { std::thread::sleep(AGAIN); }
             reading.store(false, SeqCst);
         });
-    } else { drop(say); }
+    }
+    let since = *o.since.get_or_init(std::time::Instant::now);
     // the first of it, or why not
     let from = std::time::Instant::now();
-    while !o.lib.read().was_read() && from.elapsed() < FIRST {
-        match ended.recv_timeout(std::time::Duration::from_millis(20)) {
-            Ok(read) => { read?; break; }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                if !o.reading.load(SeqCst) { break; }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(_) => {}
-        }
+    while nothing(&o.lib.read()) {
+        if let Some(e) = o.failed.lock().unwrap_or_else(|e| e.into_inner()).clone() { return Err(format!("no box in reach: {e}")); }
+        if since.elapsed() >= LONG { return Err("no box in reach: none has answered yet".into()); }
+        if from.elapsed() >= FIRST { return Ok(true); }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    if o.lib.read().was_read() { far(&o.lib.read()) } else { Err("not read yet".into()) }
+    far(&o.lib.read())
 }
 
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
@@ -421,7 +426,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read();
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, reading: Arc::default(), readings: Arc::default() };
+    let o = Opened { lib: p, token, fitted, reading: Arc::default(), readings: Arc::default(), failed: Arc::default(), since: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -526,8 +531,7 @@ impl PhotosExt for Device {
         // a phone may hold only part of the library: it frees nothing
         if cfg!(target_os = "android") { return; }
         let Ok(p) = photos(self) else { return };
-        let mut lib = p.write();
-        match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
+        match p.weekly(&Store(self), commonty_app_device::device::now() as i64) {
             Ok(Some(f)) => eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals),
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),

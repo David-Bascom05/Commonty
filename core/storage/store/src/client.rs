@@ -4684,7 +4684,17 @@ impl Client {
                         return Ok(b);
                     }
                 }
-                self.read_piece_range(stripe, p, o, l)
+                let got = self.read_piece_range(stripe, p, o, l);
+                if got.is_err() && hurry.left() {
+                    // not waited for: the same range from the others
+                    let mut others = self.piece_distances(stripe);
+                    if let Some(d) = others.get_mut(p as usize) { *d = u64::MAX; }
+                    let others = nearest(&others, stripe.k as u64);
+                    if others.len() == stripe.k as usize && !others.contains(&(p as u64)) {
+                        return self.decode_range(stripe, &others, p, o, l);
+                    }
+                }
+                got
             }))
             .collect::<Result<_, _>>()?;
         Ok(read.concat())

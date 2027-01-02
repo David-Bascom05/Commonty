@@ -11,7 +11,11 @@ use commonty_accounts_worker::service::Service;
 use commonty_app_authn::Fake;
 use commonty_app_core::commands::SignIn;
 use commonty_app_core::lock::Why;
+use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::DeviceKey;
+use commonty_storage_net::remote::{spec, Route};
+use commonty_storage_net::removed::{RootGate, UsersLog};
+use commonty_storage_net::server::PieceServer;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -397,12 +401,32 @@ fn an_unlock_ends_at_the_answer_and_opens_no_removed_device() {
     let owner = [3; 32];
     let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
     let url = format!("http://{addr}");
-    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![], key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    // a box of the fleet's, which a phone signing in reads the account from
+    let key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+    let public = key.verifying_key().to_bytes();
+    let gate = Arc::new(RootGate::new(Box::new(UsersLog::new(&url, owner, vec![admin_public.clone()]).every(0)), 0));
+    let disk = Arc::new(commonty_storage::boxes::DirStore::create(&tmp.path().join("box")).unwrap());
+    let (at, _held) = at_home(Arc::new(PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate.clone())), key);
+    let boxes = vec![BoxRec { place: place_id(&public), path: spec(&public, &[Route::Direct(at)]), region: "r".into(), home: "h".into(), name: "box".into() }];
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(Duration::from_millis(1100));
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes, key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
     let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
     let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let laptop = w.device("laptop");
+    let laptop = Arc::new(w.device("laptop"));
     laptop.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
     let recovery = laptop.test_sign_up(pin()).unwrap().recovery.unwrap();
+    // the box's copy of the log: read now, or the first save is refused and
+    // tried again only much later
+    gate.refresh(crate::device::now());
+    let sending = laptop.clone();
+    std::thread::spawn(move || sending.upload_loop());
+    laptop.save_file("first.txt", b"the first file").unwrap();
+    let began = std::time::Instant::now();
+    while laptop.send_now(Duration::from_secs(1)).is_err() {
+        assert!(began.elapsed() < Duration::from_secs(60), "not stored");
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let me = laptop.with_client(|c| Ok(c.device_key())).unwrap();
     let david = laptop.account_key().unwrap();
     let remove = |d: &Device, key: [u8; 32]| {
