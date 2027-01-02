@@ -12,11 +12,13 @@ says what is built, what was measured and what is left.
   to a screen or command yet: where the lines are comes from Photos' reader of
   text. OWLv2 was tried for that and finds blocks, not lines: with them a board's
   frame and a bat went too.
+  `matte.rs` settles how much of each pixel at an edge is the thing (closed-form
+  matting, Levin and others 2008), and looks further out where the edge is ragged, as
+  hair is. `wire` follows a thin line from a tap, past short gaps, without a model.
 - `core/photos/look`: two models as one `Finder`, run by `core/ai/engine`. SAM 2.1
   tiny knows where a thing ends. OWLv2 base knows where what words name is, a box
   each, for words and the ready ones (`words.rs`).
-- `core/photos/remove`: `spot` finds dust or a wire at a tap, `fill` makes up what
-  was behind a selection, `shadow` finds the
+- `core/photos/remove`: `fill` makes up what was behind a selection, `shadow` finds the
   shadow a thing throws, `Gone` is that as an edit keeps it, `behind` changes what
   is behind a subject and `alone` gives the subject by itself.
   `clear` makes a blurred photo clearer: it measures how wide edges are spread and
@@ -39,6 +41,8 @@ says what is built, what was measured and what is left.
 - A selection is held in memory until the app locks. It belongs to who made it
   and to its photo: another program, the window or another photo is refused it.
   At most 32 are held, the oldest go first.
+- A tap on a wire, a rope or a mast gives that line first, unless the model is sure of
+  something else there (0.85 or more); then the line is the next tap's.
 - `photos.select` only reads. It answers with the selection's id and the photo
   with the selection drawn on it. Hidden photos and Trash are left out, also
   while Hidden is open. Taking something out needs the leave to edit.
@@ -109,6 +113,24 @@ On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
 | Looking for a shadow | 3 to 40 ms |
 | The background blurred, 640 wide / 4000 wide | 0.1 to 0.4 s / 2.6 to 3.1 s |
 | A colour or another photo behind, 640 wide | 0.06 to 0.14 s |
+
+**Edges and wires** were measured on pictures made for it, 1200 by 900: openly licensed
+photos with hair, a wire or a box drawn over them, so that each pixel's true part is known.
+Six of each. How far off the pixels at the edge are, 0 to 1:
+
+| | as the model says it | a guided filter (before) | matting (now) |
+| --- | --- | --- | --- |
+| a box | 0.59 | 0.34 | 0.09 |
+| hair | 0.54 | 0.53 | 0.47 |
+
+The hair stands before busy pictures of food, which is harder than most photos are. A dog's
+fur against a street was looked at and is clean. The strands are found where the model
+marks the hair at all. A plain edge takes about 80 ms, hair 0.3 to 0.5 s.
+
+Of 36 taps on the drawn wires 32 found the wire, about three quarters of its length;
+growing outwards from the tap, as a spot is found, found 14. On two real photos five taps on wires
+and posts found what they were on. Of 100 taps on other things 4 took something for a line,
+one of them a bamboo cane.
 
 On 43 things outlined by people the shadow rule marked ground beside 9: in 7 a
 shadow or the shade under it, in 2 something else dark (a bench by a backpack,

@@ -1,5 +1,5 @@
 //! A selection as it is made, step by step, and as the edit keeps it.
-use crate::{Ask, Mask, Picture, Reading, Why};
+use crate::{wire, Ask, Found, Mask, Picture, Reading, Why};
 use commonty_photos_core::recipe::Point;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +51,8 @@ impl Selection {
 
 /// How far a second tap may be from the first and mean the same place.
 const NEAR: f32 = 0.02;
+/// How sure a finder is of what it need not share with a line there.
+const SURE: f32 = 0.85;
 /// How far an edge is looked for, of the photo's width.
 const EDGE: f32 = 0.006;
 
@@ -133,7 +135,16 @@ impl Selecting {
         let places = match &ask { Ask::Point(p) if how == How::New => vec![(*p, true)], _ => vec![] };
         let mut tapped = None;
         let (found, n) = if let Some(m) = by_hand { (m, 1) } else {
-            let all = reading.find(&ask)?;
+            let mut all = reading.find(&ask)?;
+            let mut thin = None;
+            if let Ask::Point(p) = &ask {
+                // what a model is sure of comes before a line on it, and the line before a guess
+                if let Some(mask) = wire(&self.picture, *p)? {
+                    let at = usize::from(all.first().is_some_and(|f| f.sure >= SURE));
+                    all.insert(at, Found { name: String::new(), sure: 1.0, mask });
+                    thin = Some(at);
+                }
+            }
             if all.is_empty() { return Ok(0); }
             let n = all.len();
             let mut m = Mask::none(w, h)?;
@@ -149,7 +160,8 @@ impl Selecting {
                 if how == How::New { self.things.clear(); }
                 for f in all { m.add(&f.mask)?; if how != How::Take { self.things.push(soft(f.mask, &self.picture)?); } }
             }
-            (soft(m, &self.picture)?, n)
+            // (a line's edge is its own already)
+            (if thin.is_some() && tapped.as_ref().map(|t| t.1) == thin { m } else { soft(m, &self.picture)? }, n)
         };
         let mut mask = match &tapped { Some((_, _, before)) => before.clone(), None => self.mask().clone() };
         match how {

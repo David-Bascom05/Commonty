@@ -264,3 +264,69 @@ fn of_a_line_of_text_its_letters_are_taken_and_not_their_ground() {
     assert!(letters(&plain, &[P(0.1, 0.1), P(0.9, 0.1), P(0.9, 0.4), P(0.1, 0.4)]).unwrap().is_empty(), "nothing is written there");
     assert!(letters(&plain, &[P(f32::NAN, 0.1), P(0.9, 0.1), P(0.9, 0.4), P(0.1, 0.4)]).is_err());
 }
+
+// a dark ball with strands of hair standing off it, on a wall light and dark in turn; how much of each pixel it covers
+fn hairy() -> (Picture, Vec<f32>) {
+    const N: u32 = 300;
+    let cover: Vec<f32> = (0..N * N).map(|i| {
+        // each pixel looked at in 16 places
+        (0..16).filter(|k| {
+            let (x, y) = ((i % N) as f32 + (k % 4) as f32 / 4.0 + 0.125 - 150.0, (i / N) as f32 + (k / 4) as f32 / 4.0 + 0.125 - 150.0);
+            let (r, a) = (x.hypot(y), y.atan2(x) / std::f32::consts::TAU * 60.0);
+            r < 70.0 || (r < 92.0 && (a - a.round()).abs() * r * std::f32::consts::TAU / 60.0 < 0.8)
+        }).count() as f32 / 16.0
+    }).collect();
+    let rgb = cover.iter().enumerate().map(|(i, c)| { let b = 0.5 + 0.2 * ((i as u32 / N) as f32 / 30.0).sin(); [0.05, 0.03, 0.02].map(|f| f * c + b * (1.0 - c)) }).collect();
+    (Picture::new(N, N, rgb).unwrap(), cover)
+}
+
+#[test]
+fn an_edge_found_roughly_is_settled_to_the_strand() {
+    let (p, truth) = hairy();
+    // as a model says it: a ball as large as the hair reaches, in doubt towards its edge
+    let rough = Mask::new(300, 300, (0..90_000).map(|i| (((92.0 - ((i % 300) as f32 - 149.5).hypot((i / 300) as f32 - 149.5)) / 22.0).clamp(0.0, 1.0) * 255.0) as u8).collect()).unwrap();
+    let off = |m: &Mask| {
+        let near: Vec<usize> = (0..90_000).filter(|&i| (72.0..95.0).contains(&((i % 300) as f32 - 149.5).hypot((i / 300) as f32 - 149.5))).collect();
+        near.iter().map(|&i| (f32::from(m.cover()[i]) / 255.0 - truth[i]).abs()).sum::<f32>() / near.len() as f32
+    };
+    let out = commonty_photos_select::soften_to(&rough, &p, 0.006).unwrap();
+    assert!(off(&rough) > 0.3 && off(&out) < 0.08, "{} became {}", off(&rough), off(&out));
+    // the middle and what is far off are as they were
+    assert!(out.at(0.5, 0.5) == 1.0 && out.at(0.05, 0.05) == 0.0);
+}
+
+// a wire across a picture light on one side and dark on the other, hidden for a little way
+fn strung(x: f32, y: f32) -> bool { (y - 100.0 - 0.15 * x - 0.0002 * (x - 400.0).powi(2)).abs() <= 1.3 }
+fn street() -> Picture {
+    Picture::new(800, 500, (0..400_000).map(|i| {
+        let (x, y) = ((i % 800) as f32, (i / 800) as f32);
+        if strung(x, y) && !(500.0..515.0).contains(&x) { [0.02; 3] } else if (x - 200.0).hypot(y - 350.0) < 80.0 { [0.5, 0.1, 0.1] } else if x < 300.0 { [0.3, 0.45, 0.7] } else { [0.12, 0.3, 0.15 + 0.05 * (x * 0.05).sin()] }
+    }).collect()).unwrap()
+}
+
+// a finder that says of every tap: this hill, so sure of it
+struct Hill(f32);
+impl Reading for Hill {
+    fn find(&self, _: &Ask) -> Result<Vec<Found>, Why> { Ok(vec![Found { name: String::new(), sure: self.0, mask: Mask::new(800, 500, (0..400_000).map(|i| if i / 800 > 100 { 255 } else { 0 }).collect())? }]) }
+}
+
+#[test]
+fn a_tap_on_a_wire_selects_it_before_what_is_only_guessed_to_be_there() {
+    let p = street();
+    let on = P(0.5, (100.0 + 60.0) / 500.0);
+    let all: Vec<usize> = (0..400_000).filter(|&i| strung((i % 800) as f32, (i / 800) as f32)).collect();
+    for (sure, first) in [(0.6, 0), (0.95, 1)] {
+        let mut s = Selecting::new("one", p.clone()).unwrap();
+        for tap in 0..2 {
+            assert_eq!(s.ask(&Hill(sure), Ask::Point(on), How::New).unwrap(), 2);
+            if tap == first {
+                let held = all.iter().filter(|&&i| s.mask().cover()[i] > 127).count() as f32 / all.len() as f32;
+                assert!(held > 0.95, "past the gap, from end to end: {held}");
+                assert!(s.mask().part() < 0.015, "and little beside it: {}", s.mask().part());
+            } else { assert!(s.mask().part() > 0.5, "{}", s.mask().part()); }
+        }
+    }
+    // a thing, its edge, a wall, and a place that is none
+    for at in [P(0.25, 0.7), P(0.35, 0.7), P(0.9, 0.9)] { assert!(wire(&p, at).unwrap().is_none(), "{at:?}"); }
+    for bad in [P(1.5, 0.5), P(0.5, f32::NAN)] { assert!(wire(&p, bad).is_err()); }
+}
