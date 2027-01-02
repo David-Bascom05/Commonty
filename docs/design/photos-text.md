@@ -127,7 +127,6 @@ On 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the o
 
 - The first look at a large library: what the photos show is learned of all of them before their text is read, so a new photo is
   found by its text within a minute only after that.
-
 - Curved lines, handwriting, letters under about 10 points high, and spaces between words that stand close.
 - The test set of real receipts, letters and screens, and of Chinese photos, is still to be gathered: the 19 of 20 of the
   spec is shown on made-up pictures only.
