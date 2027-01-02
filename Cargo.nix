@@ -8869,6 +8869,11 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
             name = "commonty-app-org";
             packageId = "commonty-app-org";
           }

@@ -134,6 +134,33 @@ fn only_an_add_key_that_a_device_of_the_account_granted_counts() {
 }
 
 #[test]
+fn the_parts_of_an_unfinished_upload_go_only_once_no_box_takes_more_of_it() {
+    let w = world();
+    w.granted(&phone(1));
+    let (half, whole) = (w.send(&phone(1), b"half sent", &[0, 1]), w.send(&phone(1), b"a photo", &[0, 1]));
+    for b in [0, 1] { w.boxes[b].delete(&drop_name(&half.adder, &half.item, None)).unwrap(); }
+    // one box has lost the photo's header, and the other has it
+    w.boxes[0].delete(&drop_name(&whole.adder, &whole.item, None)).unwrap();
+    // granted by nobody of this account: left where it is
+    w.grant(&phone(2), w.devices[0].owner(), &phone(9), &[0]);
+    let odd = w.send(&phone(2), b"a stranger's", &[0]);
+    w.boxes[0].delete(&drop_name(&odd.adder, &odd.item, None)).unwrap();
+    let drops = w.devices[1].drops();
+    let all = drops.unfinished().unwrap();
+    assert_eq!(all.iter().map(|u| u.item).collect::<Vec<_>>(), [half.item]);
+    let before = w.left();
+    for now in [0, ENDS, ENDS + 86_400] { assert!(!drops.clear_over(&all[0], now)); }
+    assert_eq!(w.left(), before);
+    // a box that is away may have the header
+    w.boxes[2].offline.store(true, Ordering::SeqCst);
+    assert!(drops.unfinished().is_none());
+    w.boxes[2].offline.store(false, Ordering::SeqCst);
+    assert!(drops.clear_over(&all[0], ENDS + 3 * 86_400));
+    assert_eq!(w.left(), before - 2);
+    assert_eq!(w.read(1, &whole).unwrap(), b"a photo");
+}
+
+#[test]
 fn an_upload_without_its_header_is_not_finished() {
     let w = world();
     w.granted(&phone(1));

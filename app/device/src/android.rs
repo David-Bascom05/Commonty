@@ -165,7 +165,7 @@ fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
 }
 
 /// The phone's gallery now: {allowed: "all" | "some" | "none", unmetered,
-/// charging, mark}
+/// charging, saver, mark}
 pub fn gallery_now() -> Result<Value, String> {
     call("galleryNow", "")
 }
@@ -188,6 +188,29 @@ pub fn gallery_open(uri: &str) -> std::io::Result<std::fs::File> {
     // the phone let go of it (Phone.kt): this file's alone, closed with it
     Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
 }
+
+/// When the phone is to send Photos' new ones by itself, also while Commonty
+/// is locked (PhotosJob.kt): {on, wifi, charging, files, bytes}
+pub fn photos_plan(plan: &Value) -> Result<(), String> {
+    call("photosPlan", &plan.to_string()).map(|_| ())
+}
+
+/// For a process of the app's that has no window, before anything here is
+/// asked: the phone's own job (PhotosJob.kt). Once is enough
+pub fn without_a_window(env: &JNIEnv, context: &JObject) -> Result<(), String> {
+    static READY: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    READY.get_or_init(|| {
+        let vm = env.get_java_vm().map_err(|e| e.to_string())?;
+        let context = env.new_global_ref(context).map_err(|e| e.to_string())?;
+        // as the window's start does in the app's own process: for as long as the process is there
+        unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), context.as_raw().cast()) };
+        std::mem::forget(context);
+        Ok(())
+    }).clone()
+}
+
+/// For the functions the phone calls (`Java_..`), in an app's own crate
+pub use jni;
 
 /// What the phone's media controls ask of the player (Media.kt), on a thread
 /// of the media service's own

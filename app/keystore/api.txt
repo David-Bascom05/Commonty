@@ -32,7 +32,9 @@ crate: pub type Result<T> = std::result::Result<T, Error>
 crate: pub type Secret = Zeroizing<Vec<u8>>
 crate: pub use file::
 crate::android: impl AndroidStore
+crate::android: impl AndroidStore :: pub fn for_photos(dir: PathBuf) -> AndroidStore
 crate::android: impl AndroidStore :: pub fn for_tv(dir: PathBuf) -> AndroidStore
+crate::android: impl AndroidStore :: pub fn forget_photos() -> Result<()>
 crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
 crate::android: impl KeyStore for AndroidStore
 crate::android: pub fn kept_in() -> Result<String>

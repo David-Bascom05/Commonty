@@ -7,9 +7,6 @@
 # keystore and the camera's screen are what this proves, not an account.
 # Sourced by walk.sh with the app just installed and showing its first screen
 
-# the app's window and whatever is in front of it
-focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d" | tr -d '\r'; }
-
 # without a screen lock the device can make no key: it says so first, its
 # button opens Android's screen for one, and back with one it goes on by itself
 says "Set a screen lock on this phone first" || { dump >&2; exit 1; }

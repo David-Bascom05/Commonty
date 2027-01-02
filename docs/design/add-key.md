@@ -1,6 +1,6 @@
 # Add key: photos go up while the phone is locked
 
-Being built. Read twice by a second reader on 2026-12-26, who agreed to it;
+Built, and not yet tried on a person's phone. Read twice by a second reader on 2026-12-26, who agreed to it;
 what that changed is in the text, and the answers are at the end.
 
 Asked for by David, 2026-12-26: new photos on a phone go up by themselves,
@@ -110,8 +110,22 @@ adder sends nothing: its budget is for urgent frames.
   the file's length does, the file has changed: the item is given up, and the
   file begins again as a new item with a new name and a new content key. So
   one key never seals two contents as the same part.
-- The parts of an item given up have no header. An unlocked device clears them
-  once the grant they came under has ended.
+- The parts of an item given up have no header. Its own phone, unlocked, puts
+  the item on the list as given up and clears them. Any other device of the
+  account clears parts with no header, at the next look when a box was away,
+  once every box of the account has answered, none has the header, and the last grant of their add key ended two
+  days ago: no box takes more of them then.
+- A large file that was cut off goes on across unlocks: with eight parts or
+  more at a box it stays as it is while the grant holds, and the next run goes
+  on. It does so only while it gets further: no run since found the boxes
+  without room for it, a box took some of it within the last week, and its rest
+  fits the grant and the disks of two of its boxes. Any other, and one with
+  fewer parts, is given up, and the unlocked phone sends it from its beginning.
+  The backup's page names a large one given up, and why, until it is in Photos.
+  One the boxes had no room for is not begun again while locked for a week.
+- A locked phone does not begin a file larger than its grant lets it put down.
+  One the boxes turn out to have no room for holds back no other: a run tries
+  it last.
 
 Each part goes to three boxes, in different homes where there are that many,
 or to all the account can use when they are fewer. While unlocked the phone
@@ -200,20 +214,60 @@ given up is cleared like one filed in.
 
 - A job of Android's own scheduler starts when the gallery changes, or when
   Wi-Fi or charging comes back, by the person's settings. No library is added.
-- It then waits a random time of up to an hour before it sends, so a box does
-  not see to the minute when a photo was taken.
+  It waits too while the battery saver is on and the phone does not charge, and
+  while the battery is low (`app/android`, `PhotosJob.kt`).
+- It runs in a process of its own, which has no window and no device: what the
+  app holds while it is unlocked is never in that process's memory.
+- Android forgets a job that watches the gallery at a restart. One that is kept
+  over it, every four hours, and the phone's own word that it has started, set
+  it up again.
+- What it may send is one record, written in one write: Wi-Fi only, charging
+  only, and the folders the person has chosen, by name. A folder that is not on
+  it is not sent from, whatever else is known of it; the camera's own is one of
+  the list and is turned off as any other. No record, nothing is sent.
+- When the person sets the backup otherwise, the old record goes first, then
+  the setting is written, then the new record, and the jobs are planned again.
+  Only then is it saved. A crash in between leaves no record. When the old one
+  can't be taken away, the Keystore key goes in its place; when that can't
+  either, the setting is not changed and the person is told.
+- A run reads the record again before each part of a file, and ends when it is
+  another one. Of a file cut off like this no device files anything in. One part
+  that is on its way in that moment can still arrive.
+- Many files at once, as at the first backup, go as a transfer the person began
+  (Android 14 and later): planned while the app is on the screen, with a
+  notification, and not held to ten minutes. It does not wait a random time, so
+  it takes no photo of the last hour; those go with the job that does.
+- That job waits a random time of up to an hour before it sends, so a box does
+  not see to the minute when a photo was taken. It takes no photo from after it
+  was planned: when it was held up, by Wi-Fi or by Android, those wait a random
+  time of their own. One dated in the future goes as one of today. While the
+  phone is unlocked photos go up at once.
+- When the unlocked phone's own backup wants to begin, a run ends at its next
+  part and lets it.
+- When this device is no longer the account's, or is set up anew, the records,
+  the Keystore key and the jobs go. The grant at the boxes ends by itself; with
+  the key gone nothing on the phone can use it. Nor is anything made anew
+  before the app locks.
 - Android gives a job about 10 minutes at a time and may put it off for hours
   on a phone lying still. After "Force stop" nothing runs until the app is
   opened, and after a restart nothing until the phone is first unlocked.
+- The record of what was sent names no file: it is a list of hashes of path,
+  size and time, under a random key of its own. It keeps files deleted since
+  too. Android can bring one back out of its trash, and its photo may have been
+  deleted for good: without the list it would be sent as new.
 - The job reads the settings, the record of what was sent, the grant and the
-  boxes' addresses. Those are kept for it under the Keystore key above. It has
+  boxes' addresses. Those are sealed with a random key, and that key with the
+  Keystore key above, which would take minutes for the records themselves. A
+  file on its way has a record of its own. When the Keystore has lost its key
+  the next unlock begins anew; when it only does not answer, nothing is sent,
+  as what was sent before is then not known. The job has
   no way to the device key, the catalog or any file of the account.
 
 ## Threats
 
 | Threat | Met by | What is left |
 | --- | --- | --- |
-| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit and never the account's last room, until the device is removed. The thief learns the storage name, the boxes' addresses and what was not sent yet, which is on the phone anyway |
+| A stolen phone, unlocked once since its restart, its Keystore broken | the add key reads, lists and deletes nothing; content keys are wiped once sent | junk in a drop, up to the grant's limit and never the account's last room, until the device is removed. The thief learns the storage name, the boxes' and relays' addresses, the account's chain with its devices' public keys, the names of the chosen folders, and name, size, time and SHA-256 of each file that waits to be filed in. Of one sent before they can only test a guess: this path, size and time, was it sent. A file that only one box has can be opened, as the phone keeps its content key for a second one. Code that runs as the app can also put back an older choice of folders and networks |
 | A box makes up a photo | the header is signed by the add key, the grant by the device | none |
 | A box drops, swaps or changes parts | hashes in the signed header; three boxes; the phone sends again what never reached the library | a late photo |
 | A box brings back an item filed in before | its name is on the list of items filed in, also after the photo was deleted for good | none |

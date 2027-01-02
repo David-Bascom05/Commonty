@@ -109,8 +109,9 @@ FILES = {
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/android/tv.sh": None,  # the android-tv-vm check, above
-    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh and lost.sh
-    "tests/android/phone.sh": None,  # sourced by walk.sh and lost.sh
+    "tests/android/emulator.sh": None,  # sourced by walk.sh, tv.sh, lost.sh and photos.sh
+    "tests/android/phone.sh": None,  # sourced by walk.sh, lost.sh and photos.sh
+    "tests/android/photos.sh": ("app/tauri/src/e2e_every_device_lost/backup.rs", "../../tests/android/photos.sh"),
     "tests/android/lost.sh": ("app/tauri/src/e2e_every_device_lost/phone.rs", "../../tests/android/lost.sh"),
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network

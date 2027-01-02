@@ -19,6 +19,11 @@ why() {
     $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
     $adb shell top -b -n 1 -m 12 2>/dev/null
     $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
+    # whether the phone locks, and why not
+    $adb shell 'locksettings get-disabled; settings get global device_provisioned; settings get secure user_setup_complete' 2>/dev/null
+    $adb shell dumpsys window policy 2>/dev/null | grep -iE "keyguard|showing|secure|interactive|screenOn" | head -30
+    $adb logcat -d -v time -s KeyguardViewMediator:V KeyguardService:V PowerManagerService:I PhoneWindowManager:I WindowManager:W LockSettingsService:I 2>/dev/null | tail -40
+    $adb logcat -d -v time -b events -s screen_toggled:I power_screen_state:I power_sleep_requested:I wm_set_keyguard_shown:I 2>/dev/null | tail -20
     # the screens started and closed lately, by whom, and what the app's page said
     $adb logcat -d -v time -s ActivityTaskManager:I ActivityManager:W chromium:I Console:I 2>/dev/null | tail -40
     $adb shell dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|Hist  #" | head -8
@@ -45,6 +50,15 @@ until_ok() {
   done
 }
 
+# An emulator `$1` that ends before the script `$2` does ends it, and says so:
+# some of adb's commands wait for a phone for ever
+ended_by_itself() {
+  while kill -0 "$1" 2>/dev/null; do sleep 1; done
+  say "the emulator ended by itself; the last it said:"
+  tail -40 emulator.log >&2
+  kill "$2"
+}
+
 # The machine `$1` (android-<number>/<kind>/<processor>) at `$2` x `$3`, density
 # `$4`: started, and its package manager answering
 emulator() {
@@ -62,7 +76,7 @@ hw.cpu.arch=${image##*/}
 hw.cpu.ncore=4
 hw.ramSize=4096
 vm.heapSize=256
-disk.dataPartition.size=2G
+disk.dataPartition.size=${PHONE_DATA:-2G}
 hw.lcd.width=$width
 hw.lcd.height=$height
 hw.lcd.density=$density
@@ -77,7 +91,9 @@ EOF
   "$sdk/emulator/emulator" -avd walk -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
     -gpu swiftshader_indirect -no-metrics -port 5554 -memory 4096 -accel "${ACCEL:-on}" > emulator.log 2>&1 &
   emu=$!
-  trap 'kill $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
+  ended_by_itself $emu $$ &
+  watch=$!
+  trap 'kill $watch $emu 2>/dev/null || true; $adb kill-server 2>/dev/null || true' EXIT
   export ANDROID_SERIAL=emulator-5554
   most=600 until_ok "the emulator booting" booted || { tail -40 emulator.log >&2; exit 1; }
   # the package manager answers once boot has really settled

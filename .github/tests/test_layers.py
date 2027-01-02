@@ -117,6 +117,8 @@ KEEPS = {
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_phone.rs": (["KEEPING"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_locked.rs": (["CHOOSING"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_job.rs": (["JOBS"], "no: the numbers of the phone's jobs, whether each is to stop and how many files it has left, in their own process"),
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
