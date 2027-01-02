@@ -49,15 +49,16 @@ BUDGET = {
     "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
     "nix-crates": 0.6 * GB,
+    "nix-maven": 0.25 * GB,
     "shapes": 0.3 * GB,
 }
-ROOM = 9 * GB
+ROOM = 9.2 * GB
 # storage.yml's own cache (Swatinem/rust-cache), kept like the others
 STORAGE = "v0-rust-storage-feedback-"
 # the program that draws a STEP file (app.yml, linux)
 SHAPES = "shapes-"
 # kept.yml's, and passed.yml's
-NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
+NIX = ("nix-crates-", "nix-kept-", "nix-maven-", "nix-passed-")
 
 
 def git(*args):

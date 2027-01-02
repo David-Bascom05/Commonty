@@ -178,7 +178,7 @@ pub struct RemoteStore {
     agent: ureq::Agent,
     latency: Option<(u64, Arc<Latency>)>,
     // a Noise connection per direct route, kept while it works
-    direct: Mutex<HashMap<usize, crate::noise::Client>>,
+    dials: Arc<crate::dials::Dials>,
     // which of the box's disks this asks (0: the box's own place)
     disk: u64,
     // the transport, for Net routes
@@ -199,6 +199,9 @@ pub struct RemoteStore {
     box_backoff: crate::backoff::Backoff,
     // when its holds were last cleared on a guess (ask_again_hourly)
     guessed: AtomicU64,
+    // kept of a box's room: its last answer, and when (room, keeping_room)
+    keeps_room: bool,
+    room: Mutex<Option<(std::time::Instant, Vec<u8>)>>,
 }
 
 // a relay preferred since the last answer: the routes before it are tried
@@ -209,6 +212,11 @@ pub const PROBE_EVERY: u64 = 60;
 // also for a frame the relay's budget then holds back, and a round asks for
 // every stripe. The next round tries them again
 const UNREACHED_FOR: u64 = 300;
+// A sync asks each box for its room several times, each a request of the few
+// the relay has: one answer stands so long there, while the box answers
+const ROOM_FOR: Duration = Duration::from_secs(120);
+// past every route's own limit for a connection (link::DIAL)
+const LONGEST_DIAL: Duration = Duration::from_secs(12);
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -235,7 +243,7 @@ impl RemoteStore {
             preferred: AtomicUsize::new(0),
             agent,
             latency: None,
-            direct: Mutex::new(HashMap::new()),
+            dials: Arc::default(),
             disk: 0,
             link: None,
             budget: None,
@@ -245,6 +253,8 @@ impl RemoteStore {
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
             guessed: AtomicU64::new(0),
+            keeps_room: false,
+            room: Mutex::new(None),
         }
     }
 
@@ -257,6 +267,14 @@ impl RemoteStore {
     // how urgent its relay requests are (relay_budget::Urgency)
     pub fn urgency(mut self, urgency: Urgency) -> RemoteStore {
         self.urgency = urgency;
+        self
+    }
+
+    // for a person's device: one answer of the box's room stands for ROOM_FOR
+    // through the relay. Never for a box, which tells from it whether another
+    // one is away
+    pub fn keeping_room(mut self) -> RemoteStore {
+        self.keeps_room = true;
         self
     }
 
@@ -308,11 +326,7 @@ impl RemoteStore {
                 }
             }
         };
-        let kept = self
-            .direct
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&at);
+        let kept = self.dials.take(at);
         // a kept connection may have been closed: then one new try
         let (mut c, fresh) = match kept {
             Some(c) => (c, false),
@@ -325,11 +339,37 @@ impl RemoteStore {
             }
             r => r?,
         };
-        self.direct
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(at, c);
+        self.dials.keep(at, c);
         Ok(answer)
+    }
+
+    fn ready(&self, at: usize) -> bool {
+        self.dials.ready(at, &self.routes[at], self.link.as_ref())
+    }
+
+    // The routes a device's request takes: those with a connection open now
+    // (a moment is waited for the first, when nothing better is known), the
+    // relay, and how many that is; then the rest, for when the relay fails
+    fn quickly(&self, direct: &[usize], relays: &[usize]) -> (Vec<usize>, usize) {
+        let first = self.preferred.load(Ordering::Relaxed);
+        let by_relay = relays.contains(&first);
+        let any = || direct.iter().any(|at| self.ready(*at));
+        let t = now();
+        let due = t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY;
+        if !any() && (due || !by_relay) {
+            self.probed.store(t, Ordering::Relaxed);
+            for at in direct {
+                self.dials.start(*at, &self.routes[*at], self.key, self.link.clone());
+            }
+            if !by_relay {
+                self.dials.wait(crate::dials::GRACE, any);
+            }
+        }
+        let (mut order, rest): (Vec<usize>, Vec<usize>) = direct.iter().partition(|at| self.ready(**at));
+        order.extend(relays);
+        let quick = order.len();
+        order.extend(rest);
+        (order, quick)
     }
 
     fn budget_for(&self, url: &str) -> Option<Arc<RelayBudget>> {
@@ -435,6 +475,31 @@ impl RemoteStore {
     // the preferred route first, then the others; an answer that is not the
     // box's own counts as no answer
     pub fn call(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer> {
+        let ans = self.call_signed(op, name, a, b, body);
+        self.forget_room(&ans);
+        ans
+    }
+
+    // a box that did not answer may be gone, and one that refused may be full
+    fn forget_room(&self, ans: &io::Result<Answer>) {
+        if !matches!(ans, Ok(Answer { status: Status::Ok | Status::NotFound, .. })) {
+            *self.room.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    // its free bytes, its total and what it can do, in words of eight bytes
+    fn room(&self) -> io::Result<Vec<u8>> {
+        let relayed = self.keeps_room && matches!(self.routes.get(self.preferred.load(Ordering::Relaxed)), Some(Route::Relay(_)));
+        let kept = self.room.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((_, b)) = kept.filter(|(at, _)| relayed && at.elapsed() < ROOM_FOR) {
+            return Ok(b);
+        }
+        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        *self.room.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), b.clone()));
+        Ok(b)
+    }
+
+    fn call_signed(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer> {
         let mut req = Request::new(op, name, a, b, self.key, body);
         req.disk = self.disk;
         let ans = self.call_at(&mut req, None)?;
@@ -467,9 +532,11 @@ impl RemoteStore {
             ));
         }
         let small = req.body.len() < 64 * 1024;
+        let (relays, direct): (Vec<usize>, Vec<usize>) = (0..self.routes.len()).partition(|at| matches!(self.routes[*at], Route::Relay(_)));
+        let device = self.urgency == Urgency::Urgent && !relays.is_empty() && !direct.is_empty();
         let mut first = self.preferred.load(Ordering::Relaxed);
         // a preferred relay: the routes before it again now and then
-        if first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
+        if !device && first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
             let t = now();
             if t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY {
                 self.probed.store(t, Ordering::Relaxed);
@@ -485,10 +552,29 @@ impl RemoteStore {
         let relay_only = crate::relay_budget::effective(self.urgency) == Urgency::Background
             && others < self.routes.len()
             && now().saturating_sub(self.unreached.load(Ordering::Relaxed)) < UNREACHED_FOR;
-        for i in 0..self.routes.len() {
-            let at = (first + i) % self.routes.len();
+        let began = Instant::now();
+        let (order, quick) = match device && !relay_only {
+            true => self.quickly(&direct, &relays),
+            false => ((0..self.routes.len()).map(|i| (first + i) % self.routes.len()).collect(), self.routes.len()),
+        };
+        for (i, at) in order.into_iter().enumerate() {
             if relay_only && !relayed(at) {
                 continue;
+            }
+            // the relay did not do it: what has no connection is waited for
+            if i >= quick && !self.ready(at) {
+                if !self.dials.in_vain(at, began, Duration::from_secs(PROBE_EVERY)) {
+                    self.dials.start(at, &self.routes[at], self.key, self.link.clone());
+                    self.dials.wait(LONGEST_DIAL, || self.ready(at));
+                }
+                if !self.ready(at) {
+                    last = self.dials.error(at);
+                    others -= 1;
+                    if others == 0 {
+                        self.unreached.store(now(), Ordering::Relaxed);
+                    }
+                    continue;
+                }
             }
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
@@ -612,7 +698,7 @@ fn answered(name: &str, ans: Answer) -> io::Error {
 impl RemoteStore {
     // one thing a box says it can do, in the third word of its free-space answer
     fn can(&self, feature: u64) -> io::Result<bool> {
-        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        let b = self.room()?;
         Ok(b.get(16..24).and_then(|w| w.try_into().ok()).map(u64::from_le_bytes).is_some_and(|f| f & feature != 0))
     }
 }
@@ -620,6 +706,8 @@ impl RemoteStore {
 impl PieceStore for RemoteStore {
     fn ask_again(&self) {
         self.unreached.store(0, Ordering::Relaxed);
+        self.probed.store(0, Ordering::Relaxed);
+        self.dials.forget();
         self.box_backoff.ok();
     }
 
@@ -793,7 +881,7 @@ impl PieceStore for RemoteStore {
     }
 
     fn free(&self) -> io::Result<u64> {
-        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        let b = self.room()?;
         let b: [u8; 8] = b
             .get(..8)
             .and_then(|b| b.try_into().ok())
@@ -815,7 +903,7 @@ impl PieceStore for RemoteStore {
 
     // a box that answers with its total after its free bytes (older ones do not)
     fn space(&self) -> io::Result<(u64, u64)> {
-        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        let b = self.room()?;
         let word = |at: usize| {
             b.get(at..at + 8)
                 .and_then(|b| b.try_into().ok())

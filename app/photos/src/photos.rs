@@ -29,6 +29,7 @@ use crate::photos_zoom::Zoomed;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_store::Shared;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
 
 // the hidden folder stays open this long after the device's own check, and
@@ -61,6 +62,9 @@ struct Opened {
     looking: Arc<crate::photos_memories::Looking>,
     // what each part holds, by its type (photos_parts.rs): no field for each
     parts: Arc<OfParts>,
+    // much of the library is being read from the boxes (`first_read`)
+    reading: Arc<std::sync::atomic::AtomicBool>,
+    readings: Arc<std::sync::atomic::AtomicUsize>,
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -410,7 +414,8 @@ pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
 pub fn read_again(device: &Device) {
     let done = opened(device).and_then(|o| {
         crate::photos_after::refresh(device, &o.lib)?;
-        crate::photos_after::around(device, &o.lib, || crate::photos_compare::bring_back(device, &o.lib))
+        crate::photos_after::around(device, &o.lib, || crate::photos_compare::bring_back(device, &o.lib))?;
+        o.lib.read().keep_index(&Store(device))
     });
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
@@ -418,6 +423,87 @@ pub fn read_again(device: &Device) {
     crate::photos_words::again(device);
     // what is kept on this device is told by the library, read by now
     device.here_soon();
+}
+
+// The library read from the read copy, so a sync that has the client is not
+// waited for; writes go as `Store`'s
+struct FirstRead<'a> { store: Store<'a>, sitting: Sitting }
+
+impl FirstRead<'_> {
+    // none once the app is locked, nor for the unlock after it
+    fn view(&self) -> Result<Arc<commonty_storage::client::Client>, String> {
+        if self.sitting.now() { self.store.0.read_copy() } else { Err("locked".into()) }
+    }
+}
+
+impl Blobs for FirstRead<'_> {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.view()?.get(name).map_err(|e| e.to_string()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.store.put(name, bytes) }
+    fn delete(&self, name: &str) -> Result<(), String> { self.store.delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.store.update(name, join, change) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self.view()?.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
+    }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { self.store.put_reader(name, r) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.view()?; self.store.get_range(name, offset, len) }
+    fn age(&self) -> Option<i64> { self.store.age() }
+}
+
+/// A library this device has little of (a phone just added) is read behind
+/// Photos when it is opened, and shown as it comes: whether that is going on.
+/// An error while the account's files are not listed here yet, or when
+/// nothing of it came: the page asks again.
+fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
+    const FEW: usize = 50;
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(10);
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let b = FirstRead { store: Store(device), sitting: sitting.clone() };
+    // once begun, to the last of it; one that never comes is not asked for ever
+    let far = |l: &Photos| {
+        let (lacks, began) = (l.lacks(&b)?, o.readings.load(SeqCst));
+        Ok::<_, String>(!l.was_read() || lacks >= FEW || (lacks > 0 && (1..20).contains(&began)))
+    };
+    if !far(&o.lib.read())? { return Ok(false); }
+    if b.list("photos/e/")?.is_empty() {
+        return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(false) };
+    }
+    let (say, ended) = std::sync::mpsc::channel();
+    if !o.reading.swap(true, SeqCst) {
+        o.readings.fetch_add(1, SeqCst);
+        let own = o.clone();
+        let begun = device.behind("photos", move |sitting| {
+            let began = std::time::Instant::now();
+            // (what another device hid or threw away meanwhile, the parts hear of)
+            let b = FirstRead { store: Store(sitting.device()), sitting: sitting.clone() };
+            let read = crate::photos_after::around(sitting.device(), &own.lib, || own.lib.refresh(&b));
+            eprintln!("photos: read for the first time here in {} ms, {} not read{}", began.elapsed().as_millis(), own.lib.read().unread(), read.as_ref().err().map_or(String::new(), |e| format!(": {e}")));
+            let stopped = (read.is_err() || own.lib.read().unread() > 0) && sitting.now();
+            let _ = say.send(read);
+            // nothing of the library is held while it waits: a lock lets go of it
+            let reading = own.reading.clone();
+            drop(own);
+            // out of reach, or the minute's requests used up: asked again then
+            if stopped { std::thread::sleep(AGAIN); }
+            reading.store(false, SeqCst);
+        });
+        // locked meanwhile
+        if !begun { o.reading.store(false, SeqCst); }
+    } else { drop(say); }
+    // the first of it, or why not. What was added here is shown at once
+    let some = || { let l = o.lib.read(); l.was_read() || !l.is_empty() };
+    let from = std::time::Instant::now();
+    while !some() && from.elapsed() < FIRST && sitting.now() {
+        match ended.recv_timeout(std::time::Duration::from_millis(20)) {
+            Ok(read) => { read?; break; }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if !o.reading.load(SeqCst) { break; }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => {}
+        }
+    }
+    if some() { far(&o.lib.read()) } else { Err("not read yet".into()) }
 }
 
 fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
@@ -454,10 +540,10 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let (key, fp_key) = match ready {
         Some(k) => k,
         None => {
-            let (device_key, fp) = device.with_client(|c| {
-                let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-                Ok((c.device_key(), zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data))))
-            })?;
+            // the read copy, so a sync that has the client is not waited for
+            let c = device.read_copy()?;
+            let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+            let (device_key, fp) = (c.device_key(), zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data)));
             (cache_key(&dir, device_key.as_ref())?, fp)
         }
     };
@@ -475,7 +561,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), parts: Arc::default(), looking: Arc::default(), deleted: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), compared: Arc::default(), parts: Arc::default(), looking: Arc::default(), deleted: Arc::default(), reading: Arc::default(), readings: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -746,6 +832,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // a phone may hold only part of the library: it frees nothing
+        if cfg!(target_os = "android") { return; }
         // it frees originals: only on what the others wrote, taken in lately
         if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
@@ -1160,6 +1248,7 @@ impl PhotosExt for Device {
             if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); crate::photos_portrait::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
+        let reading = what == "open" && first_read(self, &opened(self)?)?;
         // a search, or a person's photos
         let of = action["view"].as_str();
         let somebody = of.and_then(crate::photos_people::viewed);
@@ -1173,7 +1262,7 @@ impl PhotosExt for Device {
                 return Ok(json!(month(action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?)));
             }
             let months = days::months(found.0.iter().map(|f| f.0));
-            return Ok(json!({ "token": opened(self)?.token, "summary": summed(&months),
+            return Ok(json!({ "token": opened(self)?.token, "reading": reading, "summary": summed(&months),
                 "first": months.first().map(|m| json!({ "month": m.month, "entries": month(m.month) })),
                 "suggest": found.1.iter().map(|(what, name, search, n)| json!({ "what": what, "name": name, "search": search, "count": n })).collect::<Vec<_>>() }));
         }
@@ -1200,7 +1289,7 @@ impl PhotosExt for Device {
                     let months = days::of(&lib, v, shown).1;
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": entries(&lib, Some(v), days::month(&lib, v, m.month, shown).iter()) }));
                     let answer = json!({ "token": opened(self)?.token,
-                        "summary": months_of(&lib, v, &months), "first": first });
+                        "summary": months_of(&lib, v, &months), "first": first, "reading": reading });
                     settle(self, &lib);
                     Ok(answer)
                 }

@@ -794,7 +794,7 @@ impl Keeper {
                 let end = from + records.len() as u64;
                 // what overlaps the checked log must be it, byte for byte
                 let overlap = (have.min(end).saturating_sub(from)) as usize;
-                if records[..overlap] != h.log.records[from as usize..from as usize + overlap] {
+                if overlap > 0 && records[..overlap] != h.log.records[from as usize..from as usize + overlap] {
                     return Err(Refused::Forged);
                 }
                 if end <= have {

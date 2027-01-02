@@ -81,24 +81,51 @@ pub trait Carry: Send + Sync {
     fn within(&self, f: &mut dyn FnMut());
 }
 
-type Carried = Option<std::sync::Arc<dyn Carry>>;
-static CARRY: std::sync::OnceLock<fn() -> Carried> = std::sync::OnceLock::new();
+type Way = Option<std::sync::Arc<dyn Carry>>;
+static CARRY: std::sync::OnceLock<fn() -> Way> = std::sync::OnceLock::new();
+
+thread_local! {
+    static BEHIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether what this thread does is background work, behind what a person
+/// waits for: a relay counts it so (commonty-storage-net, relay_budget.rs)
+pub fn behind() -> bool {
+    BEHIND.with(|b| b.get())
+}
+
+/// `f` as background work, or as a person's. The mark is the thread's: work
+/// that starts threads gives them its own (`behind`)
+pub fn as_behind<T>(behind: bool, f: impl FnOnce() -> T) -> T {
+    let was = BEHIND.with(|b| b.replace(behind));
+    let out = f();
+    BEHIND.with(|b| b.set(was));
+    out
+}
+
+/// A thread's way with boxes, for the threads it starts
+pub struct Carried {
+    way: Way,
+    behind: bool,
+}
 
 /// Said once by who treats them
-pub fn carry_with(f: fn() -> Carried) {
+pub fn carry_with(f: fn() -> Option<std::sync::Arc<dyn Carry>>) {
     let _ = CARRY.set(f);
 }
 
 /// This thread's way, to give to `carry_on` on another
 pub fn carried() -> Carried {
-    CARRY.get().and_then(|f| f())
+    Carried { way: CARRY.get().and_then(|f| f()), behind: behind() }
 }
 
 pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T {
-    let Some(way) = way else { return f() };
-    let (mut f, mut out) = (Some(f), None);
-    way.within(&mut || out = f.take().map(|f| f()));
-    out.expect("run once")
+    as_behind(way.behind, || {
+        let Some(way) = &way.way else { return f() };
+        let (mut f, mut out) = (Some(f), None);
+        way.within(&mut || out = f.take().map(|f| f()));
+        out.expect("run once")
+    })
 }
 
 /// The answers of a store that keeps no retention: every question about

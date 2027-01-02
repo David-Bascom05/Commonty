@@ -5,13 +5,13 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::{collages, Freed, Note, RawPicture, Ready};
+use crate::library::{collages, Freed, Note, RawPicture, Ready, INDEX, LATER};
 use crate::{Added, Blobs, Photos};
 use commonty_photos_core::pack::Size;
-use commonty_storage::merged;
+use commonty_storage::{boxes, merged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub struct Shared {
@@ -60,26 +60,30 @@ impl Shared {
     /// what was read of the boxes is not read twice. Overtaken `TRIES` times
     /// (an import changes the library every second), it is made of what was
     /// read by then, the change waiting for no box; the rest stays as last
-    /// seen, for the next refresh.
+    /// seen, for the next refresh. Much to read comes in portions, each put in
+    /// place and kept on the disk before the next is asked for.
     pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false) };
-        for tried in 0.. {
+        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
+        let mut tried = 0;
+        loop {
             let held = (tried == TRIES).then(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
             read.closed.store(held.is_some(), Relaxed);
             let before = self.read();
+            let more = held.is_none() && read.portion(&before)?;
             let look = before.look().read(&read)?;
             let change = held.unwrap_or_else(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
-            if !Arc::ptr_eq(&before, &self.read()) { continue; }
+            if !Arc::ptr_eq(&before, &self.read()) { tried += 1; continue; }
             let mut next = before.as_ref().clone();
             next.turn += 1;
             let note = next.take(look).unwrap_or(false).then(|| next.note());
             *self.now.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
             // written down with no change kept waiting: a later note wins
             drop(change);
-            return note.map_or(Ok(()), Note::keep);
+            note.map_or(Ok(()), Note::keep)?;
+            if !more { return Ok(()); }
+            tried = 0;
         }
-        unreachable!("the last try is overtaken by nothing")
     }
 
     // `make`, a change that is made from more than the library: the files it
@@ -87,7 +91,7 @@ impl Shared {
     // changed meanwhile is read again first; what still changed after the last
     // of `tries` is not read any more, and `make` is told so by `Read`
     fn made_of<T>(&self, b: &dyn Blobs, tries: usize, reads: impl Fn(&Photos, &dyn Blobs) -> Result<Vec<String>, String>, make: impl FnOnce(&mut Photos, &Read) -> Result<T, String>) -> Result<T, String> {
-        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false) };
+        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false), later: AtomicBool::new(false) };
         for tried in 1.. {
             for name in read.listed(reads(&self.read(), b)?)? { let _ = read.get(&name); }
             let mut change = self.write();
@@ -181,10 +185,15 @@ const TRIES: usize = 2;
 const MADE_TRIES: usize = 20;
 // and of a pass that can leave what changes for the next one
 const PASS_TRIES: usize = 3;
+// how many entries and packs a refresh reads before it shows them, and how
+// many of them at once
+const PORTION: usize = 64;
+const AT_ONCE: usize = 8;
 
 // Storage, a listed file's bytes read once for as long as its stamp stays;
-// `closed`, the boxes are asked for nothing more
-struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool }
+// `closed`, the boxes are asked for nothing more; `later`, for no entry or
+// pack beyond the portion read
+struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool, later: AtomicBool }
 struct Had { stamp: Option<String>, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>>, was: Option<Vec<u8>> }
 const WHOLE: (u64, u64) = (0, u64::MAX);
 
@@ -219,14 +228,42 @@ impl Read<'_> {
             None => { had.remove(name); }
         }
     }
-    fn open(&self) -> Result<(), String> { if self.closed.load(Relaxed) { Err("left for the next refresh".into()) } else { Ok(()) } }
+    fn open(&self) -> Result<(), String> { if self.closed.load(Relaxed) { Err(LATER.into()) } else { Ok(()) } }
     fn once(&self, name: &str, part: (u64, u64), get: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
         let had = || self.had.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(got) = had().get(name).and_then(|h| h.parts.get(&part)) { return got.clone(); }
         self.open()?;
+        if self.later.load(Relaxed) && (name.starts_with("photos/e/") || name.starts_with("photos/p/")) { return Err(LATER.into()); }
         let got = get();
         if let Some(h) = had().get_mut(name) { h.parts.insert(part, got.clone()); }
         got
+    }
+
+    // The next portion of what `lib` lacks, read side by side; whether there
+    // is more. An error when none of it came and more is to come
+    fn portion(&self, lib: &Photos) -> Result<bool, String> {
+        self.later.store(false, Relaxed);
+        if let Some(h) = self.had.lock().unwrap_or_else(|e| e.into_inner()).get_mut(INDEX) { h.parts.retain(|_, got| got.is_ok()); }
+        let mut want = lib.wanted(self)?;
+        {
+            let had = self.had.lock().unwrap_or_else(|e| e.into_inner());
+            want.retain(|n| had.get(n).is_none_or(|h| h.parts.is_empty()));
+        }
+        let more = want.len() > PORTION;
+        want.truncate(PORTION);
+        // what reads in the background does so from these threads too
+        let behind = boxes::behind();
+        let (next, came, why) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(String::new()));
+        std::thread::scope(|s| for _ in 0..AT_ONCE.min(want.len()) { s.spawn(|| boxes::as_behind(behind, || while let Some(name) = want.get(next.fetch_add(1, Relaxed)) {
+            let got = if name.starts_with("photos/p/") { Photos::pack_ids(self, name).map(|_| ()) } else { self.get(name).map(|_| ()) };
+            match got {
+                Ok(()) => { came.fetch_add(1, Relaxed); }
+                Err(e) => *why.lock().unwrap_or_else(|e| e.into_inner()) = e,
+            }
+        })); });
+        if more && came.into_inner() == 0 { return Err(format!("not read yet: {}", why.into_inner().unwrap_or_else(|e| e.into_inner()))); }
+        self.later.store(more, Relaxed);
+        Ok(more)
     }
 }
 

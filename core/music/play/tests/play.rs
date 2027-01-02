@@ -543,6 +543,8 @@ fn volume_goes_there_without_a_click_and_stays() {
 struct Web {
     bytes: Vec<u8>,
     away: std::sync::atomic::AtomicBool,
+    /// the network goes at this byte: none from here on is answered; 0 is never
+    until: std::sync::atomic::AtomicU64,
     lost: std::sync::atomic::AtomicBool,
     asked_away: std::sync::atomic::AtomicUsize,
 }
@@ -559,12 +561,13 @@ impl commonty_music_play::RangeSource for Web {
         if self.lost.load(SeqCst) {
             return Err(std::io::Error::other("not there"));
         }
-        if self.away.load(SeqCst) {
+        let until = Some(self.until.load(SeqCst)).filter(|u| *u > 0).unwrap_or(u64::MAX);
+        if self.away.load(SeqCst) || at >= until {
             self.asked_away.fetch_add(1, SeqCst);
             return Err(std::io::ErrorKind::NotConnected.into());
         }
         // small parts, as from a server: most of the song is still to come
-        let n = buf.len().min(4096);
+        let n = buf.len().min(4096).min((until - at).try_into().unwrap_or(usize::MAX));
         self.bytes.read_at(at, &mut buf[..n])
     }
 }
@@ -587,7 +590,7 @@ impl commonty_music_play::Library for WebLib {
 }
 
 fn web(songs: &[&[i16]]) -> (WebLib, Vec<commonty_music_core::entry::TrackRef>) {
-    let lib = WebLib(songs.iter().map(|s| std::sync::Arc::new(Web { bytes: wav(R, 2, s), away: Default::default(), lost: Default::default(), asked_away: Default::default() })).collect());
+    let lib = WebLib(songs.iter().map(|s| std::sync::Arc::new(Web { bytes: wav(R, 2, s), away: Default::default(), until: Default::default(), lost: Default::default(), asked_away: Default::default() })).collect());
     let refs = (0..songs.len()).map(|i| commonty_music_core::entry::TrackRef::new("web", &i.to_string())).collect();
     (lib, refs)
 }
@@ -598,15 +601,17 @@ fn a_network_that_goes_in_the_middle_of_a_song_costs_silence_and_nothing_of_it()
     let whole = tone(R, 2, 20 * 44_100, 440.0, 0.5);
     let (lib, refs) = web(&[&whole, &whole]);
     let (p, clock) = player(R, 2);
+    // two and a half seconds in: a place in the song, as what the player has
+    // ahead by any moment is a matter of how fast it reads
+    lib.0[0].until.store(44 + 4 * 110_250, SeqCst);
     p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
     let mut got = clock.take(2 * 44_100);
-    lib.0.iter().for_each(|w| w.away.store(true, SeqCst));
     eventually("a read met the network away", || lib.0[0].asked_away.load(SeqCst) > 1);
     // back by itself while the player waits for the sound: nobody presses anything
     let back = lib.0.to_vec();
     let t = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(600));
-        back.iter().for_each(|w| w.away.store(false, SeqCst));
+        back.iter().for_each(|w| w.until.store(0, SeqCst));
     });
     got.extend(clock.take(18 * 44_100));
     t.join().unwrap();

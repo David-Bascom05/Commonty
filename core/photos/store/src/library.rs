@@ -110,6 +110,11 @@ struct Packs {
     stamps: BTreeMap<String, String>,
 }
 
+// What INDEX holds. The stamps are the account's own, so a reader knows which
+// entries have changed since; anything else of this device stays out
+#[derive(Serialize, Deserialize)]
+struct Index { lib: Shared<Library>, packs: Packs, stamps: Shared<BTreeMap<String, String>> }
+
 #[derive(Default, Serialize, Deserialize)]
 struct Local {
     lib: Shared<Library>,
@@ -305,6 +310,12 @@ const STATE: &str = "photos/state";
 const SINCE: &str = "photos/state-since";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
+// the whole library as one device last read it, for a device that has none of it
+pub(crate) const INDEX: &str = "photos/i/1";
+// what a name left for the refresh's next portion answers (shared.rs)
+pub(crate) const LATER: &str = "left for the next portion";
+// fewer entries are read as fast one by one
+const INDEX_FROM: usize = 50;
 pub(crate) fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 /// Where an album is kept, and where its details are (the app saves both
 /// through core's saves)
@@ -628,10 +639,45 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
+fn lacks(stamps: &BTreeMap<String, String>, b: &dyn Blobs) -> Result<usize, String> {
+    Ok(b.list("photos/e/")?.iter().filter(|(n, s)| stamps.get(n) != Some(s)).count())
+}
+
 impl Look {
+    // what INDEX holds as it stands in storage now, where this device is behind
+    // false when there is one and it did not come
+    fn take_index(&mut self, b: &dyn Blobs) -> bool {
+        let i: Index = match b.list(INDEX).map(|l| !l.is_empty()) {
+            Ok(true) => match read_json(b, INDEX) {
+                Ok(i) => i,
+                Err(e) => { eprintln!("photos: the library's index not read: {e}"); return false; }
+            },
+            _ => return true,
+        };
+        for (name, stamp) in b.list("photos/e/").unwrap_or_default() {
+            if self.stamps.get(&name) == Some(&stamp) || i.stamps.get(&name) != Some(&stamp) { continue; }
+            let id: String = name.trim_start_matches("photos/e/").chars().take(64).collect();
+            if let Some(item) = i.lib.items.get(&id) {
+                self.lib.take(item.clone());
+                self.stamps.insert(name, stamp);
+            }
+        }
+        for (at, name) in i.packs.at {
+            if !self.packs.stamps.contains_key(&name) { self.packs.at.insert(at, name); }
+        }
+        for (name, stamp) in i.packs.stamps { self.packs.stamps.entry(name).or_insert(stamp); }
+        true
+    }
+
     /// Storage as it is now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
+        // much of it not here: from one file, then only what changed since
+        // (each entry is a file of its own, asked of a box one by one)
+        let behind = lacks(&self.stamps, b)? >= INDEX_FROM;
+        let index = !behind || self.take_index(b);
+        let mut read = 0;
         let mut unread = BTreeSet::new();
+        let mut failed = 0;
         let listed = Photos::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -647,8 +693,18 @@ impl Look {
             for (name, stamp) in &copies {
                 let item: Item = match read_json(b, name) {
                     Ok(item) => item,
-                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread.insert(name.clone()); continue; }
+                    Err(e) if e == LATER => { unread.insert(name.clone()); continue; }
+                    Err(e) => {
+                        // neither the index nor the first few: the boxes are
+                        // out of reach, and so are the thousand after them
+                        if !index && read == 0 && failed >= 2 { return Err(format!("not read yet: {e}")); }
+                        eprintln!("photos: {name} not read: {e}");
+                        failed += 1;
+                        unread.insert(name.clone());
+                        continue;
+                    }
                 };
+                read += 1;
                 if best.as_ref().is_none_or(|(old, _)| item.changed > old.changed) { best = Some((item, stamp)); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
@@ -707,7 +763,8 @@ impl Look {
         // which pictures each pack holds, from its table alone: a pack's
         // pictures are read when they are looked at (photos.md, Browsing)
         let mut listed = Photos::folded(b, "photos/p/", joined::pack)?;
-        if listed.len() == self.packs.stamps.len() && listed.iter().all(|(n, s)| self.packs.stamps.get(n) == Some(s)) {
+        // (the index says what a pack holds; which packs a month has is made here)
+        if !behind && listed.len() == self.packs.stamps.len() && listed.iter().all(|(n, s)| self.packs.stamps.get(n) == Some(s)) {
             self.unread = unread;
             return Ok(self);
         }
@@ -726,7 +783,7 @@ impl Look {
                 let ids = match Photos::pack_ids(b, name) {
                     Ok(ids) => ids,
                     Err(e) => {
-                        eprintln!("photos: {name} not read: {e}");
+                        if e != LATER { eprintln!("photos: {name} not read: {e}"); }
                         unread.insert(name.clone());
                         for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
                         continue;
@@ -840,6 +897,8 @@ impl Photos {
 
     /// Entries, albums and packs the last refresh could not read
     pub fn unread(&self) -> usize { self.unread.len() }
+    /// Whether any of the library was ever read on this device.
+    pub fn was_read(&self) -> bool { !self.stamps.is_empty() }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
@@ -851,6 +910,39 @@ impl Photos {
     /// Held while one of them is read and written back, so that no other
     /// change of it comes between.
     pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.locals.turn() }
+
+    /// How many entries changed in storage since this device read them
+    pub fn lacks(&self, b: &dyn Blobs) -> Result<usize, String> {
+        lacks(&self.stamps, b)
+    }
+
+    /// Keep INDEX near the library: written by a device that has read it whole,
+    /// when there is none, when it is a tenth behind, or when an entry is gone
+    /// for good: nothing of it stays in there
+    pub fn keep_index(&self, b: &dyn Blobs) -> Result<(), String> {
+        let n = self.stamps.len();
+        if !self.unread.is_empty() || n < INDEX_FROM { return Ok(()); }
+        let now = b.list(INDEX)?.into_iter().next().map(|(_, s)| s);
+        let short = |n: &String| n.trim_start_matches("photos/e/").chars().take(12).collect::<String>();
+        let here: BTreeSet<String> = self.stamps.keys().map(short).collect();
+        let seen: Option<(String, BTreeSet<String>)> = self.local("index")?.and_then(|r| serde_json::from_slice(&r).ok());
+        let near = match (&now, &seen) {
+            (None, _) => false,
+            (Some(s), Some((was, had))) if s == was => had.is_subset(&here) && (here.len() - had.len()) * 10 <= n,
+            // another device wrote it since
+            _ => true,
+        };
+        if !near {
+            let mut packs = Packs::clone(&self.packs);
+            packs.at.retain(|at, _| at.rsplit('/').next().is_some_and(|id| self.lib.items.contains_key(id)));
+            let i = Index { lib: self.lib.clone(), packs, stamps: self.stamps.clone() };
+            b.put(INDEX, &serde_json::to_vec(&i).map_err(|e| e.to_string())?)?;
+        } else if seen.is_some_and(|(was, _)| Some(was) == now) { return Ok(()); }
+        match b.list(INDEX)?.into_iter().next() {
+            Some((_, s)) => self.put_local("index", &serde_json::to_vec(&(s, here)).map_err(|e| e.to_string())?),
+            None => Ok(()),
+        }
+    }
 
     pub(crate) fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
@@ -894,8 +986,18 @@ impl Photos {
         Some(new)
     }
 
+    // the entries and packs to read for this device to have the library, once
+    // it has what INDEX holds
+    pub(crate) fn wanted(&self, b: &dyn Blobs) -> Result<Vec<String>, String> {
+        let mut with = self.look();
+        if self.lacks(b)? >= INDEX_FROM { with.take_index(b); }
+        let mut names: Vec<String> = b.list("photos/e/")?.into_iter().filter(|(n, s)| with.stamps.get(n) != Some(s)).map(|(n, _)| n).collect();
+        names.extend(b.list("photos/p/")?.into_iter().filter(|(n, s)| with.packs.stamps.get(n) != Some(s)).map(|(n, _)| n));
+        Ok(names)
+    }
+
     // the entry ids a pack holds, read from its table
-    fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
+    pub(crate) fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
         let mut head = b.get_range(name, 0, PACK_HEAD)?;
         let need = pack::table_len(&head)?;
         if head.len() < need { head = b.get_range(name, 0, need as u64)?; }

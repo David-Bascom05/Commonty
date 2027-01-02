@@ -1432,7 +1432,7 @@ index's.
   it is built on has a cache of its own (139 MB). The program itself is
   compiled and tried in every run that tests it: 7 s, 449 s without the cache.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
-  (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
+  (`cache.py`, `BUDGET`), at most 9.2 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
 - Storage keeps its dependencies, proofs their Lean builds.
 
@@ -1573,10 +1573,14 @@ hash of its machines: GitHub's record of that step is its result, whatever its
 neighbours do. A test whose cases need nothing of each other lists them
 (`parts`): each is a step of its own.
 
-No job takes anything another one built, but three slow parts that only
-`flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
+No job takes anything another one built, except from main: three slow parts that
+only `flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
 `tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
 it does the outside crates of the flake's checks, each a derivation of its own.
+The Android app's Maven files (`app/android/deps.json`, 391 that nixpkgs' cache has
+not) are kept the same way for `check.yml` and `android-lost.yml`: Maven Central
+turns away who asks for many. A new one is asked of Maven, then of Google's copy of
+it, and is always checked by its hash.
 All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
