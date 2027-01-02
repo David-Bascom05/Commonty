@@ -1,7 +1,8 @@
 // A draft that goes by itself from a time on (later.rs) on whole devices: from
 // whichever is open then, once, and only while it says what it said.
+use super::away::{ann, Away, ANSWERS, REFUSES};
 use super::sending::count;
-use super::several::{keep, receive, second, text, ID};
+use super::several::{go, keep, receive, second, text, ID};
 use super::*;
 use crate::records;
 
@@ -131,4 +132,110 @@ fn with_no_sync_to_be_had_it_goes_all_the_same() {
     assert_eq!(look(ann)["sent"], 1);
     receive(bob);
     assert_eq!(count(&bob.0, false, "Garden"), 1);
+}
+
+fn lines(away: &Away, how: u8) {
+    away.lines.iter().for_each(|l| l.store(how, std::sync::atomic::Ordering::SeqCst));
+}
+
+// Send with no line: it waits, and goes once there is one
+fn sent_with_no_line(d: &Device, away: &Away, t: &DraftText) {
+    lines(away, REFUSES);
+    assert_eq!(go(d, t, keep(d, t)).unwrap(), json!({ "ok": true, "waits": true }));
+    assert_eq!((row(d), look(d)["waiting"].as_u64()), ((Value::Null, json!(true)), Some(1)));
+}
+
+#[test]
+fn one_that_waits_and_is_given_a_time_goes_then_and_not_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    sent_with_no_line(ann, away, &text("bob", "", "", "at ten"));
+    let when = records::now() + 5;
+    at(ann, Some(when));
+    assert_eq!(row(ann), (json!(when), json!(false)));
+    lines(away, ANSWERS);
+    let l = look(ann);
+    receive(bob);
+    assert_eq!((count(&bob.0, false, "Garden"), &l["waiting"], &l["next"]), (0, &json!(0), &json!(when)), "it went before its time");
+    reach(when);
+    ann.inner().synced = records::now();
+    look(ann);
+    look(ann);
+    receive(bob);
+    assert_eq!((count(&bob.0, false, "Garden"), row(ann).0), (1, Value::Null));
+}
+
+// it waits on the one device, and the other gives it a time
+#[test]
+fn a_time_given_on_another_device_holds_here_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    let t = text("bob", "", "", "at ten");
+    keep(ann, &t);
+    let desk = &second(&w, ann);
+    pump(&w.svc, &w.mail, now());
+    sent_with_no_line(ann, away, &t);
+    lines(away, ANSWERS);
+    both(&w, [ann, desk]);
+    reach(records::now() + 2);
+    let when = records::now() + 3600;
+    at(desk, Some(when));
+    both(&w, [ann, desk]);
+    look(ann);
+    receive(bob);
+    assert_eq!((count(&bob.0, false, "Garden"), row(ann)), (0, (json!(when), json!(false))), "it went before its time");
+    // taken back there, it stays here: the Send before that is over
+    at(desk, None);
+    both(&w, [ann, desk]);
+    look(ann);
+    receive(bob);
+    assert_eq!((count(&bob.0, false, "Garden"), row(ann)), (0, (Value::Null, json!(false))));
+    // pressed again it goes, once
+    go(ann, &t, keep(ann, &t)).unwrap();
+    look(ann);
+    receive(bob);
+    assert_eq!(count(&bob.0, false, "Garden"), 1);
+}
+
+// the other way round: Send does not leave the time standing
+#[test]
+fn one_with_a_time_goes_at_once_when_send_is_pressed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let t = text("bob", "", "", "at ten");
+    keep(ann, &t);
+    at(ann, Some(records::now() + 3600));
+    sent_with_no_line(ann, away, &t);
+    // discarded, and its Undo: it waits on
+    for held in [true, false] {
+        ann.mail(&Mail::DraftHold { id: ID.into(), held }).unwrap();
+    }
+    assert_eq!(row(ann), (Value::Null, json!(true)));
+    lines(away, ANSWERS);
+    look(ann);
+    look(ann);
+    receive(bob);
+    assert_eq!((count(&bob.0, false, "Garden"), row(ann).0), (1, Value::Null));
+}
+
+// that it waits cannot be taken away: said, and no time is given
+#[test]
+fn no_time_is_given_while_it_would_go_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    keep(ann, &text("bob", "", "", "at ten"));
+    let note = ann.dir.join(crate::drafts::waits_file(ID).unwrap());
+    std::fs::create_dir_all(note.join("in the way")).unwrap();
+    assert!(ann.mail(&Mail::SendLater { id: ID.into(), when: Some(records::now() + 3600), confirm: Default::default() }).is_err());
+    std::fs::remove_dir_all(&note).unwrap();
+    assert_eq!(row(ann), (Value::Null, json!(false)));
 }
