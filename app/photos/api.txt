@@ -15,10 +15,12 @@ crate: pub mod photos_glance
 crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_locked
+crate: pub mod photos_look
 crate: pub mod photos_mend
 crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_phone
+crate: pub mod photos_portrait
 crate: pub mod photos_search
 crate: pub mod photos_zoom
 crate: pub mod prelude
@@ -114,12 +116,16 @@ crate::photos_adding: pub trait PhotosAddingExt :: fn photos_add_paths(&self, pa
 crate::photos_adding: pub trait PhotosAddingExt :: fn photos_add_resume(&self)
 crate::photos_adding: pub trait PhotosAddingExt :: fn photos_added_later(&self) -> Value
 crate::photos_agent: #[derive(Default)] pub struct Originals
+crate::photos_agent: impl Default for Counts
 crate::photos_agent: impl Drop for Counts
 crate::photos_agent: impl OfSitting for Counts
 crate::photos_agent: impl Originals
 crate::photos_agent: impl Originals :: pub fn allowed(&self, program: &str)
 crate::photos_agent: impl Originals :: pub fn take(&self, program: &str, every: u64, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<(), String>
 crate::photos_agent: impl PhotosAgentExt for Device
+crate::photos_agent: impl commonty_photos_render::ask::Seen for Screen<'_>
+crate::photos_agent: impl<'a> Screen<'a>
+crate::photos_agent: pub fn allowed(s: &Sitting, program: &str)
 crate::photos_agent: pub fn originals(s: &Sitting) -> Option<Arc<Originals>>
 crate::photos_agent: pub trait PhotosAgentExt
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
@@ -231,6 +237,12 @@ crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<V
 crate::photos_locked: pub trait PhotosLockedExt
 crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
+crate::photos_look: #[derive(Default)] pub struct Looks
+crate::photos_look: impl Looks
+crate::photos_look: impl Looks :: pub fn clear(&self)
+crate::photos_look: impl Looks :: pub fn draw(&self, id: &Id, recipe: &Recipe, make: impl FnOnce() -> Result<Photo, String>, still: impl Fn() -> bool) -> Result<u64, String>
+crate::photos_look: impl Looks :: pub fn file(&self, id: &Id, n: u64) -> Option<Arc<Vec<u8>>>
+crate::photos_look: impl Looks :: pub fn leave(&self, id: &Id)
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -276,6 +288,13 @@ crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, pho
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_view(&self, phone: &dyn Phone) -> Result<Value, String>
 crate::photos_phone: pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
+crate::photos_portrait: impl OfSitting for Looked
+crate::photos_portrait: pub fn faces(here: &Here) -> Value
+crate::photos_portrait: pub fn leave(device: &Device, photo: Option<&Key>)
+crate::photos_portrait: pub fn people(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Here>, String>
+crate::photos_portrait: pub fn people_in(device: &Device, img: &commonty_photos_render::RgbImage) -> Result<Vec<Person>, String>
+crate::photos_portrait: pub struct Here
+crate::photos_portrait: pub struct Here :: pub people: Vec<Person>
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
