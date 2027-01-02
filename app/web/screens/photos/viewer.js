@@ -233,7 +233,7 @@ export const photo = {
     };
     // when it was taken, and where once its details are read
     const on = el("b"), at = el("small"), when = narrow ? el("button", { type: "button", className: "ph-when", title: "Details (i)", onclick: () => eye.details() }, on, at) : el("div", { className: "ph-when" }, on, at);
-    const drawWhen = (e) => { const t = brief(e); if (on.textContent === t && on.dataset.id === e.id) return; on.textContent = t; on.dataset.id = e.id; at.textContent = ""; };
+    const drawWhen = (e) => { const t = brief(e); if (on.textContent === t && on.dataset.id === e.id) return; on.textContent = on.title = t; on.dataset.id = e.id; at.textContent = ""; };
     const eye = viewer({
       close,
       title: when,
