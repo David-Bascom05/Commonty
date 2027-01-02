@@ -2690,6 +2690,7 @@ crate::shared: impl RefReader :: pub fn range_keyed(&self, f: &SharedFile, offse
 crate::shared: impl RefReader :: pub fn read(&self, f: &SharedFile) -> Result<Vec<u8>, Error>
 crate::shared: pub const MOST_BUNDLE: u64
 crate::shared: pub fn bundles(chunks: &[SharedChunk]) -> BTreeSet<Hash>
+crate::shared: pub fn check_chunk(c: &SharedChunk) -> Result<(), Error>
 crate::shared: pub fn check_stripe(s: &Stripe) -> Result<(), Error>
 crate::shared: pub fn decode(bytes: &[u8]) -> Result<SharedFile, Error>
 crate::shared: pub fn encode(f: &SharedFile) -> Vec<u8>

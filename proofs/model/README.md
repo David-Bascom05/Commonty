@@ -918,6 +918,27 @@ an Allow is kept only while the program's ticket is live under the remembering l
 (`stopped_keeps_no_level`, `locked_keeps_no_level`, `denied_keeps_no_level`), and the newest
 choice replaces any older one, Default included (`newest_level_wins`).
 
+## Recovery contacts (`Accounts/Contacts.lean`; recovery-contacts.md)
+
+The whole of it as one function over everything that can happen in any order: the log's steps, the boxes
+and the users Worker giving their parts, what is put in and kept back, changes of key, and time. Messages
+late or lost are steps that come later or never; a bad Worker stamps any time and shows each box its own order.
+`never_early`: with fewer bad boxes than a majority and **any** Worker, whoever has the whole key has it
+because the person opened it or because the contact asked and the whole wait passed since, in real time.
+`never_early_worker`: the same with an honest Worker and **any** boxes. `told_never_gives`, `told_stays`: a
+box told "no" straight gives nothing for an ask before it, also if the Worker hides the step.
+`never_what_was_kept_back`: once a change of key is done, nothing kept back then is opened by any key the
+contact comes to have, until the person puts it in again; `never_in_never_opens`: what nobody let in is never
+opened at all. `opens_after_the_wait`, `opens_for_the_person`: it does open when it should.
+
+Every guard is a switch, and `without_...` is, for each, a run that breaks the promise with it off and that
+the rules refuse with it on. `too_few_took` is the run that says what "done" must mean: the new shares have to be
+with so many boxes *that keep their rules* that the others are no majority; each bad box beside a bad Worker
+asks for one more. Assumptions: signatures hold, signed times are true bounds, fewer shares than the
+majority and two parts of three say nothing, and only the contact has the contact's part. The week before a
+naming counts is kept by the log's time alone, so a Worker that lies can shorten it; the boxes' wait, at least 14
+days from the ask, stands all the same. No Mathlib.
+
 ## Fleet update authorization
 
 `Fleet/Rollback.lean` models authorization, keeping a release and automatic

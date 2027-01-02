@@ -4,6 +4,7 @@ crate: pub mod allowance
 crate: pub mod answers
 crate: pub mod blobs
 crate: pub mod closing
+crate: pub mod contact_parts
 crate: pub mod content
 crate: pub mod declared
 crate: pub mod fleet
@@ -17,6 +18,7 @@ crate: pub mod ordered
 crate: pub mod orgs
 crate: pub mod ownership
 crate: pub mod password
+crate: pub mod recovery_contacts
 crate: pub mod removed
 crate: pub mod service
 crate: pub mod snapshot
@@ -149,6 +151,25 @@ crate::closing: pub fn advance(old: Closing, e: &Entry, root: &Key, index: u64) 
 crate::closing: pub fn allows(status: Status, purpose: Purpose) -> bool
 crate::closing: pub fn current(all: &[Closing], account: &Key) -> Closing
 crate::closing: pub fn set(all: &mut Vec<Closing>, c: Closing)
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a>
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub account: Key
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub app: &'a str
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub at: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub naming: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub number: u64
+crate::contact_parts: #[derive(Clone, Copy, Debug)] pub struct Putting<'a> :: pub part: Option<Key>
+crate::contact_parts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Part
+crate::contact_parts: #[derive(Default)] pub struct Parts(BTreeMap<(Key, String), Part>)
+crate::contact_parts: impl Parts
+crate::contact_parts: impl Parts :: pub fn prune(&mut self, state: &State, w: &mut Writes)
+crate::contact_parts: impl Parts :: pub fn put(&mut self, state: &State, body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::contact_parts: impl Parts :: pub fn restore_one(&mut self, k: &str, v: &str) -> Option<bool>
+crate::contact_parts: impl Parts :: pub fn take(&self, state: &State, body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::contact_parts: pub const MOST_APPS: usize
+crate::contact_parts: pub const PREFIX: &str
+crate::contact_parts: pub fn app_name(s: &str) -> bool
+crate::contact_parts: pub fn put_bytes(fleet: &Key, by: &Key, p: &Putting) -> Vec<u8>
+crate::contact_parts: pub fn take_bytes(fleet: &Key, account: &Key, app: &str, naming: u64, at: u64) -> Vec<u8>
 crate::content: #[derive(Clone, Debug)] pub struct Store
 crate::content: #[derive(Clone, Debug)] pub struct Store :: pub lazy: bool
 crate::content: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct List
@@ -782,6 +803,79 @@ crate::password: pub struct Started
 crate::password: pub struct Started :: pub message: Vec<u8>
 crate::password: pub struct Started :: pub state: Vec<u8>
 crate::password: pub struct Suite
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry :: pub account: Key
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry :: pub at: u64
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry :: pub by: Key
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry :: pub change: Change
+crate::recovery_contacts: #[derive(Clone, Copy, Debug)] pub struct Entry :: pub seq: u64
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Accept { key: Key, seal: Key }
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Ask
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Close
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: End
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Name { key: Key, who: Key, days: u16 }
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: No
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Open
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Change :: Take
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Phase
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Phase :: Asked { ask: u64, since: u64 }
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Phase :: Idle { not_before: u64 }
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Phase :: Opened { k: u64, by_person: bool, since: u64 }
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyAccepted
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyAsked
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyNamed
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: AlreadyOpen
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAccepted
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAsked
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotContact
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotDue
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotNamed
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotOpen
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Revision
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooNew
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooSoon
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Wait
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Contact
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Contact :: pub account: Key
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Contact :: pub named: Option<Named>
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Contact :: pub revision: u64
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub accepted: Option<(Key, Key)>
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub by: Key
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub days: u16
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub key: Key
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub m: u64
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub phase: Phase
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub since: u64
+crate::recovery_contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Named :: pub who: Key
+crate::recovery_contacts: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Proof
+crate::recovery_contacts: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Proof :: pub account: Key
+crate::recovery_contacts: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Proof :: pub by: Key
+crate::recovery_contacts: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Proof :: pub salt: Key
+crate::recovery_contacts: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Proof :: pub signature: [u8; 64]
+crate::recovery_contacts: impl Change
+crate::recovery_contacts: impl Change :: pub fn by_contact(&self) -> bool
+crate::recovery_contacts: impl Change :: pub fn stops(&self) -> bool
+crate::recovery_contacts: impl Named
+crate::recovery_contacts: impl Named :: pub fn contact(&self) -> Option<Key>
+crate::recovery_contacts: impl Named :: pub fn counts_from(&self) -> u64
+crate::recovery_contacts: impl Named :: pub fn due(&self) -> Option<u64>
+crate::recovery_contacts: impl Named :: pub fn opened(&self) -> Option<(u64, bool)>
+crate::recovery_contacts: impl Named :: pub fn wait(&self) -> u64
+crate::recovery_contacts: pub const DAY: u64
+crate::recovery_contacts: pub const WAITS: [u16; 4]
+crate::recovery_contacts: pub const WEEK: u64
+crate::recovery_contacts: pub fn advance(old: Contact, e: &Entry) -> Result<Contact, Refused>
+crate::recovery_contacts: pub fn current(all: &[Contact], account: &Key) -> Contact
+crate::recovery_contacts: pub fn proof_bytes(owner: &Key, account: &Key, contact: &Key, message: &[u8]) -> Vec<u8>
+crate::recovery_contacts: pub fn set(all: &mut Vec<Contact>, c: Contact)
+crate::recovery_contacts: pub fn stop(old: Contact, at: u64) -> Contact
+crate::recovery_contacts: pub fn way_gone(old: Contact, way: &Key, at: u64) -> Contact
+crate::recovery_contacts: pub fn who(owner: &Key, account: &Key, contact: &Key, salt: &Key) -> Key
+crate::recovery_contacts::in_hex: pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error>
+crate::recovery_contacts::in_hex: pub fn serialize<S: Serializer, const N: usize>(b: &[u8; N], s: S) -> Result<S::Ok, S::Error>
 crate::removed: impl Service
 crate::removed: impl Service :: pub fn policies_table(&self, now: u64) -> Reply
 crate::removed: impl Service :: pub fn removed_table(&self) -> Reply
@@ -793,6 +887,7 @@ crate::removed: pub fn removed_roots(st: &State) -> Vec<Key>
 crate::removed: pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::service: #[derive(Clone, Debug)] pub struct State
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub closing: Vec<crate::closing::Closing>
+crate::service: #[derive(Clone, Debug)] pub struct State :: pub contacts: Vec<crate::recovery_contacts::Contact>
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub declared: crate::declared::Book
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub fleet: Key
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub names: Names
@@ -880,6 +975,7 @@ crate::service: impl Service :: pub fn owner(&self) -> Key
 crate::service: impl Service :: pub fn page(&self, from: u64, limit: u64) -> Value
 crate::service: impl Service :: pub fn records(&self) -> &[Record]
 crate::service: impl Service :: pub fn restore(owner: Key, admins: Vec<String>, stored: Vec<(String, String)>) -> Result<Service, Failure>
+crate::service: impl Service :: pub fn set_contacts(&mut self, open: bool)
 crate::service: impl Service :: pub fn set_root_ask(&mut self, open: bool)
 crate::service: impl Service :: pub fn set_tmdb(&mut self, token: Option<String>)
 crate::service: impl Service :: pub fn signed_head(&self) -> Option<crate::wire::SignedHead>
@@ -892,8 +988,10 @@ crate::service: impl State :: pub fn account_named(&self, name: &str) -> Option<
 crate::service: impl State :: pub fn apply(&mut self, act: &Act, by: &Key) -> Result<(), Failure>
 crate::service: impl State :: pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure>
 crate::service: impl State :: pub fn closed(&self, account: &Key) -> crate::closing::Status
+crate::service: impl State :: pub fn contact(&self, account: &Key) -> crate::recovery_contacts::Contact
 crate::service: impl State :: pub fn current_admin(&self, account: &Key) -> bool
 crate::service: impl State :: pub fn declared_kind(&self, account: &Key) -> Option<&'static str>
+crate::service: impl State :: pub fn is_contact(&self, account: &Key, d: &crate::recovery_contacts::Named, proof: &crate::recovery_contacts::Proof, message: &[u8], now: u64) -> Result<Key, Failure>
 crate::service: impl State :: pub fn member_named(&self, name: &str) -> Option<Key>
 crate::service: impl State :: pub fn new(owner: Key) -> State
 crate::service: impl State :: pub fn username(&self, account: &Key) -> Option<String>
@@ -908,6 +1006,7 @@ crate::service: pub const PAGE: u64
 crate::service: pub const PREV_EMAILS: usize
 crate::service: pub fn check_log(owner: Key, admins: &[String], records: &[Record]) -> Result<State, Failure>
 crate::service: pub fn check_more(owner: Key, admins: &[String], st: &mut State, head: &mut[u8; 32], from: u64, records: &[Record]) -> Result<(), Failure>
+crate::service: pub fn contact_power(c: &crate::recovery_contacts::Change) -> signin::Power
 crate::service: pub fn kind_of(path: &str) -> Option<Kind>
 crate::service: pub fn lower_domain(x: &str) -> String
 crate::service: pub fn record_key(index: u64) -> String
@@ -947,8 +1046,10 @@ crate::visibility: pub const SKEW: u64
 crate::visibility: pub fn place_hash(fleet: &Key, account: &Key, repo: &Key, h: &Head) -> Key
 crate::visibility: pub use commonty_accounts_order as rule
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AcceptContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AddWay
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: ApproveAdmin
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AskContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: AskRoot
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Ban
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: CancelInvite
@@ -957,19 +1058,24 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Cance
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Claim
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Close
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: CloseAccount
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: CloseContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Contest
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Declare
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: DeclineRequest
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Demote
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: DisputeRemoval
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: EndContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: ExpireAccount
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: ExtendExport
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Found
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Heartbeat
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Invite
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: InviteGuest
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: NameContact
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: OpenContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: ProposeAdmin
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Purge
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RefuseContact
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Register
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RemoveMember
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RemoveWay
@@ -978,8 +1084,10 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Reque
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RestoreAccount
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RootByDevice
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RotateRoot
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: TakeContact
 crate::wire: #[derive(Clone, Debug)] pub enum Act
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Closing(closing::Entry)
+crate::wire: #[derive(Clone, Debug)] pub enum Act :: Contact(contacts::Entry)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Declare(Declaration)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Names(Entry)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Policy(policy::Entry)
@@ -991,6 +1099,8 @@ crate::wire: #[derive(Clone, Debug)] pub struct Declaration :: pub text: String
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub action: String
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub by: Option<String>
+crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub contact: Option<String>
+crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub days: Option<u16>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub declaration: Option<String>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub key: Option<String>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub name: Option<String>
@@ -1037,6 +1147,7 @@ crate::wire: impl SignedHead :: pub fn on(&self, records: &[Record]) -> bool
 crate::wire: impl SignedHead :: pub fn parts(&self, records: &[Record]) -> bool
 crate::wire: impl SignedHead :: pub fn sign(owner: &Key, names: &ed25519_dalek::SigningKey, count: u64, hash: &Key, at: u64) -> SignedHead
 crate::wire: impl SignedHead :: pub fn valid(&self, owner: &Key, names: &Key) -> bool
+crate::wire: pub const ACCEPT_CONTACT_DOMAIN: &[u8]
 crate::wire: pub const ASK_ROOT_DOMAIN: &[u8]
 crate::wire: pub const CHAIN_DOMAIN: &[u8]
 crate::wire: pub const EMAIL_DOMAIN: &[u8]
@@ -1053,6 +1164,7 @@ crate::wire: pub const SIGN_DOMAIN: &[u8]
 crate::wire: pub const SSH_NAMESPACE: &str
 crate::wire: pub const TMDB_DOMAIN: &[u8]
 crate::wire: pub const WAY_DOMAIN: &[u8]
+crate::wire: pub fn accept_contact_bytes(owner: &Key, account: &Key, by: &Key, key: &Key, seal: &Key, seq: u64) -> Vec<u8>
 crate::wire: pub fn ask_root_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, seq: u64) -> Vec<u8>
 crate::wire: pub fn chain(prev: &Hash, index: u64, at: u64, signed: &[u8], signature: &[u8]) -> Hash
 crate::wire: pub fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool
