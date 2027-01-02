@@ -1,7 +1,9 @@
 # commonty-app-translation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Drop for Done
 crate: impl Drop for Mine
+crate: impl Made
 crate: impl OfSitting for Mine
+crate: impl Pack
 crate: impl Service for Translating
 crate: impl Translation
 crate: impl Translation :: pub fn can(&self) -> bool
@@ -24,8 +26,12 @@ crate: pub fn work(typed: &Mutex<Typed>, engine: &dyn Fn() -> Result<Arc<Engine>
 crate: pub mod files
 crate: pub mod one
 crate: pub mod typed
+crate: pub struct Made
+crate: pub struct Made :: pub file: commonty_translate::pack::File
+crate: pub struct Made :: pub make: fn(&Path, &Path) -> Result<(), Error>
 crate: pub struct Pack
 crate: pub struct Pack :: pub load: Load
+crate: pub struct Pack :: pub made: Option<Made>
 crate: pub struct Pack :: pub manifest: Manifest
 crate: pub struct Translation
 crate: pub trait Host: Send + Sync
@@ -71,6 +77,7 @@ crate::files: impl Stopped :: pub fn waits(&self) -> bool
 crate::files: impl Stopped :: pub fn words(&self) -> Option<String>
 crate::files: pub const ADDRESS: &str
 crate::files: pub fn shipped() -> Manifest
+crate::files: pub fn small() -> Manifest
 crate::files: pub fn take(manifest: &Manifest, dir: &Path) -> Result<(), String>
 crate::files: pub fn text() -> Manifest
 crate::files: pub struct Fetch<'a>

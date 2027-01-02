@@ -1,5 +1,7 @@
 //! This device: its memory, its network, and which files it translates with
 use crate::files::{self, Manifest};
+#[cfg(target_os = "linux")]
+use crate::Made;
 use crate::{Host, Load, Pack, Translation, APP, IDLE};
 use commonty_app_device::device::Device;
 
@@ -11,6 +13,11 @@ const MEMORY: u64 = 6_000_000_000;
 /// A phone's is what a talk was tried with (app/core apps.rs); less is not tried yet
 #[cfg(target_os = "android")]
 const MEMORY: u64 = commonty_app_core::apps::TRANSLATE_MEMORY;
+
+/// The least for the smaller model (pack::small), which takes 0.7 GB while it
+/// works. On computers alone: no phone has tried it
+#[cfg(target_os = "linux")]
+const SMALL_MEMORY: u64 = 3_000_000_000;
 
 struct Here(Device);
 
@@ -58,13 +65,23 @@ fn with(manifest: Manifest) -> Option<Load> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn small() -> Pack {
+    let file = commonty_translate::pack::small().file;
+    let read = file.clone();
+    Pack { manifest: files::small(), load: Box::new(move |dir| crate::computer::open(dir, &read)), made: Some(Made { file, make: commonty_translate::unpack::unpack }) }
+}
+
 /// The files a device with so much memory translates with; none: too small
 pub fn pack(memory: Option<u64>) -> Option<Pack> {
     if memory.is_some_and(|m| m < MEMORY) {
+        #[cfg(target_os = "linux")]
+        return memory.filter(|m| *m >= SMALL_MEMORY).map(|_| small());
+        #[cfg(not(target_os = "linux"))]
         return None;
     }
     let manifest = files::text();
-    with(manifest.clone()).map(|load| Pack { manifest, load })
+    with(manifest.clone()).map(|load| Pack { manifest, load, made: None })
 }
 
 pub fn this_device(device: &Device) -> Translation {
@@ -78,8 +95,13 @@ mod tests {
 
     #[test]
     fn a_device_too_small_has_nothing_to_translate_with() {
+        #[cfg(not(target_os = "linux"))]
         assert!(pack(Some(MEMORY - 1)).is_none());
         #[cfg(target_os = "linux")]
-        assert!(pack(Some(MEMORY)).is_some_and(|p| p.manifest.files.len() == 1));
+        {
+            assert!(pack(Some(SMALL_MEMORY - 1)).is_none());
+            assert!(pack(Some(MEMORY - 1)).is_some_and(|p| p.made.is_some() && p.manifest.files[0].size < 500_000_000));
+            assert!(pack(Some(MEMORY)).is_some_and(|p| p.made.is_none() && p.manifest.files.len() == 1));
+        }
     }
 }

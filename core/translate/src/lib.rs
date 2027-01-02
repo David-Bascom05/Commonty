@@ -34,6 +34,7 @@ pub mod standin;
 mod talk;
 mod text;
 pub mod tongues;
+pub mod unpack;
 
 pub use engine::{Engine, Error, Event, Talk, Translator};
 pub use guess::guess;

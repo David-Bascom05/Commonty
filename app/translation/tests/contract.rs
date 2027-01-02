@@ -7,7 +7,7 @@ use commonty_app_core::lock::Why;
 use commonty_app_device::testing::{alone, PIN};
 use commonty_app_translation::files::Manifest;
 use commonty_app_translation::one::Fresh;
-use commonty_app_translation::{made, register, Host, Load, Pack, Translation, APP, MOST};
+use commonty_app_translation::{made, register, Host, Load, Made, Pack, Translation, APP, MOST};
 use commonty_translate::pack::{File, Part};
 use commonty_translate::{Engine, Error, Lang, Talk, Tongue, Translator};
 use serde_json::{json, Value};
@@ -105,7 +105,7 @@ fn pack(w: &Arc<World>, address: &str) -> Pack {
         })) })
     });
     let file = File { name: "m".into(), size: 3, sha256: ABC.into(), part: Part::Translate, model: String::new() };
-    Pack { manifest: Manifest { address: address.into(), files: vec![file] }, load }
+    Pack { manifest: Manifest { address: address.into(), files: vec![file] }, load, made: None }
 }
 
 fn with_files(dir: &Path) {
@@ -341,6 +341,35 @@ fn a_file_that_is_not_the_right_one_is_never_run() {
     let (t, w, _) = without_files(dir.path(), b"abd");
     assert_eq!(done(&t, json!({ "do": "ask", "text": "Hola." }))["error"], "A downloaded file was damaged. Try again.");
     assert_eq!(w.loads.load(Ordering::SeqCst), 0);
+}
+
+// what is fetched is the makers' file; the engine reads another, made of it
+#[test]
+fn a_file_made_of_the_fetched_one_is_held_to_its_own_hash_and_stands_alone() {
+    for (made, right) in [(ABC, true), ("00", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, (address, asked)) = (Arc::new(World::default()), serve(b"abc"));
+        let file = File { name: "made".into(), size: 3, sha256: made.into(), part: Part::Translate, model: String::new() };
+        let pack = Pack { made: Some(Made { file, make: |from, to| std::fs::copy(from, to).map(|_| ()).map_err(|e| Error::Broke { detail: e.to_string() }) }), ..pack(&w, &address) };
+        let t = Arc::new(Translation::new(dir.path().into(), Some(pack), Box::new(Threads(w.clone(), None)), LONG));
+        let seen = done(&t, json!({ "do": "ask", "text": "Hola." }));
+        let here = || -> Vec<String> { std::fs::read_dir(dir.path().join("models")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect() };
+        assert_eq!((seen["error"].is_null(), t.ready(), w.loads.load(Ordering::SeqCst)), (right, right, usize::from(right)), "{seen}");
+        // the fetched one is not fetched again for a second try
+        assert_eq!(here(), [if right { "made" } else { "m" }]);
+        done(&t, json!({ "do": "ask", "text": "Adiós." }));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        t.handle(&json!({ "do": "remove" })).unwrap();
+        assert!(here().is_empty() && !t.ready());
+    }
+}
+
+#[test]
+fn the_licence_page_names_the_small_model_and_keeps_its_notice() {
+    let (page, m) = (include_str!("../../web/licences/translator.txt"), commonty_translate::pack::small().model);
+    for words in [&m.name, &m.source, &m.licence, &m.changed].into_iter().map(String::as_str).chain(m.notice.lines()) {
+        assert!(page.contains(words), "{words}");
+    }
 }
 
 #[test]

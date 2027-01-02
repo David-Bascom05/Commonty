@@ -1,0 +1,23 @@
+[
+  {
+    "name": "Hy-MT2-1.8B-1.25Bit.gguf",
+    "size": 461860800,
+    "sha256": "cc497fe8f033b52b3b8b00a7669e9661435432f9d4cd43f7ed24400c01507a93",
+    "part": "translate",
+    "model": "Hy-MT2-1.8B-1.25Bit"
+  },
+  {
+    "name": "translate-small.gguf",
+    "size": 606564288,
+    "sha256": "9361de7326fac9579013d58126c6118e64f101abdca6d48882a9796665ff506a",
+    "part": "translate",
+    "model": "Hy-MT2-1.8B-1.25Bit"
+  },
+  {
+    "name": "Hy-MT2-1.8B-1.25Bit",
+    "source": "https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF",
+    "licence": "Apache-2.0",
+    "notice": "Tencent is pleased to support the open-source community by making Hy-MT2-1.8B available.\nCopyright (C) 2026 Tencent. All rights reserved.\nHy-MT2-1.8B is licensed under the Apache License, Version 2.0.",
+    "changed": "Fetched as Tencent published it. On the device its weights are written in another packing, with the same values."
+  }
+]

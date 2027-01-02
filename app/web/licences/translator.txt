@@ -15,6 +15,10 @@ Hy-MT2-1.8B by Tencent, Apache-2.0.
   Copyright (C) 2026 Tencent. All rights reserved.
   Hy-MT2-1.8B is licensed under the Apache License, Version 2.0.
 
+Hy-MT2-1.8B-1.25Bit by Tencent, Apache-2.0, on a computer with little memory.
+  Fetched as Tencent published it. On the device its weights are written in another packing, with the same values.
+  Source: https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF
+
 ONNX Runtime 1.32.0, MIT.
   Source: https://github.com/microsoft/onnxruntime
 llama.cpp and ggml, changed by Commonty, MIT.

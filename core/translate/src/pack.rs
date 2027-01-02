@@ -68,6 +68,26 @@ pub fn text() -> Pack {
     Pack { version: all.version, memory_mb: Memory { listen: 0, ..all.memory_mb }, files, models }
 }
 
+/// The translator for a device too small for the one in the pack: the same
+/// model, its weights of three values (docs/design/translator-app.md, A smaller
+/// model). `packed` is its makers' own file; `unpack` makes `file` of it
+pub struct Small {
+    /// the makers' folder, at one version of it; its name follows
+    pub address: &'static str,
+    pub packed: File,
+    pub file: File,
+    pub model: Model,
+}
+
+pub fn small() -> Small {
+    serde_json::from_str(include_str!("../pack/small.json")).map(|(packed, file, model)| Small {
+        address: "https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF/resolve/3f2fe202e781633b8c0210a88e6961719e76213e/",
+        packed,
+        file,
+        model,
+    }).expect("small.json is the crate's own, and a test reads it")
+}
+
 /// The words of a licence named in the pack
 pub fn licence_text(licence: &str) -> Option<&'static str> {
     (licence == "Apache-2.0").then_some(include_str!("../pack/apache-2.0.txt"))
@@ -116,6 +136,18 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_small_one_is_pinned_twice_and_fits_its_licence() {
+        let s = small();
+        for f in [&s.packed, &s.file] {
+            assert!(f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit()) && f.model == s.model.name && f.part == Part::Translate);
+        }
+        assert!(s.packed.name != s.file.name && s.file.name != text().files[0].name, "three files that may stand in one folder");
+        assert!(licence_text(&s.model.licence).is_some() && !s.model.notice.is_empty());
+        // one version of the makers' folder, not whatever is there today
+        assert!(s.address.starts_with("https://") && s.address.trim_end_matches('/').rsplit('/').next().unwrap().len() == 40);
+    }
 
     #[test]
     fn the_text_pack_is_the_translator_the_whole_one_has_and_no_ears() {

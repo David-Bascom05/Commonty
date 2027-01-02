@@ -84,8 +84,61 @@ pub type Load = Box<dyn Fn(&Path) -> Result<Fresh, Error> + Send + Sync>;
 
 /// What this device translates with
 pub struct Pack {
+    /// what is fetched
     pub manifest: Manifest,
     pub load: Load,
+    /// the file the engine reads, where that is made of the one fetched
+    pub made: Option<Made>,
+}
+
+pub struct Made {
+    pub file: commonty_translate::pack::File,
+    pub make: fn(&Path, &Path) -> Result<(), Error>,
+}
+
+impl Made {
+    fn list(&self) -> Manifest {
+        Manifest { address: String::new(), files: vec![self.file.clone()] }
+    }
+}
+
+impl Pack {
+    /// Whether it can be read now
+    fn ready(&self, dir: &Path) -> bool {
+        self.made.as_ref().map_or_else(|| self.manifest.ready(dir), |m| m.list().ready(dir))
+    }
+
+    /// Bytes fetched
+    fn here(&self, dir: &Path) -> u64 {
+        if self.ready(dir) { self.manifest.size() } else { self.manifest.here(dir) }
+    }
+
+    /// Bytes it still asks for on the disk
+    fn room(&self, dir: &Path) -> u64 {
+        let made = self.made.as_ref().filter(|_| !self.ready(dir)).map_or(0, |m| m.file.size);
+        self.manifest.size() - self.here(dir) + made
+    }
+
+    /// What was fetched is here: the engine's file is made of it and held to
+    /// its own hash, as if it had been fetched, and the other goes
+    fn finish(&self, dir: &Path) -> Result<(), String> {
+        let (Some(made), Some(from)) = (&self.made, self.manifest.files.first()) else { return Ok(()) };
+        if self.ready(dir) {
+            return Ok(());
+        }
+        let (from, new) = (dir.join(&from.name), dir.join(format!("{}.part", made.file.name)));
+        let done = (made.make)(&from, &new).and_then(|()| made.file.check(&new)).map_err(|e| e.to_string());
+        if let Err(e) = done.and_then(|()| std::fs::rename(&new, dir.join(&made.file.name)).map_err(|e| e.to_string())) {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+        std::fs::remove_file(&from).map_err(|e| e.to_string())
+    }
+
+    fn remove(&self, dir: &Path) -> Result<(), String> {
+        self.manifest.remove(dir)?;
+        self.made.as_ref().map_or(Ok(()), |m| m.list().remove(dir))
+    }
 }
 
 /// One text a window asked for
@@ -146,7 +199,7 @@ impl Translation {
 
     /// Whether the files are here
     pub fn ready(&self) -> bool {
-        self.pack.as_ref().is_some_and(|p| p.manifest.ready(&self.models()))
+        self.pack.as_ref().is_some_and(|p| p.ready(&self.models()))
     }
 
     fn stands(&self) -> Result<(), String> {
@@ -276,7 +329,7 @@ impl Translation {
         let Some(pack) = &self.pack else { return false };
         let dir = self.models();
         loop {
-            if pack.manifest.ready(&dir) {
+            if pack.ready(&dir) {
                 return true;
             }
             if self.over.load(Ordering::SeqCst) || lock(&asked.typed).text().is_empty() {
@@ -290,9 +343,12 @@ impl Translation {
             *lock(&self.download.problem) = None;
             self.download.run(&pack.manifest, &dir, &|| !self.mobile.load(Ordering::SeqCst) && self.host.metered());
             let cancelled = self.download.cancel.load(Ordering::SeqCst);
-            let problem = lock(&self.download.problem).take();
+            let mut problem = lock(&self.download.problem).take();
+            if !cancelled && pack.manifest.ready(&dir) {
+                problem = pack.finish(&dir).err();
+            }
             self.download.running.store(false, Ordering::SeqCst);
-            if pack.manifest.ready(&dir) {
+            if pack.ready(&dir) {
                 return true;
             }
             if !cancelled {
@@ -316,7 +372,7 @@ impl Translation {
         };
         let text = zeroize::Zeroizing::new(text);
         if let (Some(pack), Some(free)) = (&self.pack, self.host.free()) {
-            let rest = pack.manifest.size().saturating_sub(pack.manifest.here(&self.models()));
+            let rest = pack.room(&self.models());
             if rest > 0 && free < rest + SPARE {
                 return Err(format!("Translating needs {:.1} GB more free space.", ((rest + SPARE - free) as f64 / 1e9).max(0.1)));
             }
@@ -346,8 +402,8 @@ impl Translation {
         let dir = self.models();
         json!({
             "size": pack.manifest.size(),
-            "here": pack.manifest.here(&dir),
-            "ready": pack.manifest.ready(&dir),
+            "here": pack.here(&dir),
+            "ready": pack.ready(&dir),
             "downloading": self.download.running.load(Ordering::SeqCst),
             "metered": !self.mobile.load(Ordering::SeqCst) && self.host.metered(),
             "waits": *lock(&self.download.problem),
@@ -415,7 +471,7 @@ impl Translation {
                 }
                 self.one.unload();
                 if let Some(pack) = &self.pack {
-                    pack.manifest.remove(&self.models())?;
+                    pack.remove(&self.models())?;
                 }
                 Ok(self.files())
             }

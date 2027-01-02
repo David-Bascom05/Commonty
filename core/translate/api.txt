@@ -6,6 +6,7 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: pub mod engine
 crate: pub mod pack
 crate: pub mod tongues
+crate: pub mod unpack
 crate: pub use engine::
 crate: pub use guess::guess
 crate: pub use text::
@@ -120,7 +121,13 @@ crate::pack: impl Pack :: pub fn memory_mb(&self) -> u64
 crate::pack: impl Pack :: pub fn present(&self, folder: &Path) -> Result<(), Error>
 crate::pack: pub fn licence_text(licence: &str) -> Option<&'static str>
 crate::pack: pub fn pack() -> Pack
+crate::pack: pub fn small() -> Small
 crate::pack: pub fn text() -> Pack
+crate::pack: pub struct Small
+crate::pack: pub struct Small :: pub address: &'static str
+crate::pack: pub struct Small :: pub file: File
+crate::pack: pub struct Small :: pub model: Model
+crate::pack: pub struct Small :: pub packed: File
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
@@ -166,3 +173,5 @@ crate::tongues: impl Tongue :: pub fn of(code: &str) -> Option<&'static Tongue>
 crate::tongues: impl Tongue :: pub fn request(&self) -> String
 crate::tongues: impl Tongue :: pub fn request_from(&self, from: &Tongue) -> String
 crate::tongues: pub static TONGUES: &[Tongue]
+crate::unpack: impl<R: Read> Head<R>
+crate::unpack: pub fn unpack(from: &Path, to: &Path) -> Result<(), Error>

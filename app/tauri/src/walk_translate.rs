@@ -249,7 +249,7 @@ pub fn translation(action: &Value) -> Result<Value, String> {
         (dir, Manifest { address: serve(), files: vec![File { name: name.into(), size: size as u64, sha256, part: Part::Translate, model: String::new() }] })
     });
     let new = || {
-        let pack = Pack { manifest: manifest.clone(), load: Box::new(|_| Ok(Engine::text(Box::new(Marked)).into())) };
+        let pack = Pack { manifest: manifest.clone(), load: Box::new(|_| Ok(Engine::text(Box::new(Marked)).into())), made: None };
         Arc::new(Translation::new(dir.clone(), Some(pack), Box::new(Every), Duration::from_secs(60)))
     };
     let every = EVERY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(new).clone();

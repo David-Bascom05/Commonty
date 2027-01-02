@@ -1,7 +1,9 @@
 //! The translation every app has, on this computer with the real model, and
-//! how long it takes: `say <folder> <language> <text>...`. The folder holds
-//! `models/translate.gguf`; each text is translated twice
+//! how long it takes: `say <folder> <language> <text>...`. What is not yet in
+//! the folder's `models` is fetched; each text is translated twice. MEMORY, in
+//! bytes, makes it the device that has so much
 use commonty_app_translation::{pack, Host, Translation};
+use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,7 +33,14 @@ fn main() -> Result<(), String> {
         std::process::exit(commonty_ai_device::worker::serve());
     }
     let [folder, to, texts @ ..] = &args[..] else { return Err("say <folder> <language> <text>...".into()) };
-    let t = Arc::new(Translation::new(folder.into(), pack(None), Box::new(Threads), Duration::from_secs(60)));
+    let t = Arc::new(Translation::new(folder.into(), pack(std::env::var("MEMORY").ok().and_then(|m| m.parse().ok())), Box::new(Threads), Duration::from_secs(60)));
+    // a press, as in the app, fetches the files
+    let mut seen = t.handle(&json!({ "do": "ask", "text": texts.first().ok_or("no text")?, "to": to }))?;
+    while seen["working"] == true {
+        std::thread::sleep(Duration::from_millis(200));
+        seen = t.handle(&json!({ "do": "more", "id": seen["id"] }))?;
+    }
+    println!("{} {}", seen["files"]["size"], seen["error"]);
     for text in texts.iter().flat_map(|t| [t, t]) {
         let (began, mut first) = (Instant::now(), None);
         let said = t.translate(text, Some(to), None, &mut |_| {

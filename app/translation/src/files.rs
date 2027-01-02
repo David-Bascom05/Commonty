@@ -35,6 +35,12 @@ pub fn text() -> Manifest {
     Manifest { address: ADDRESS.into(), files: pack::text().files }
 }
 
+/// The makers' own file of the smaller model; what is made of it: `pack::small`
+pub fn small() -> Manifest {
+    let small = pack::small();
+    Manifest { address: small.address.into(), files: vec![small.packed] }
+}
+
 /// The one download at a time into a folder of models, whoever began it
 #[derive(Default)]
 pub struct Download {
