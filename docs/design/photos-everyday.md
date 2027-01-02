@@ -246,3 +246,15 @@ photos.restore     ids           only what it moved to Trash itself since the un
 - Where a row's photos are known and none of their pictures come, the month
   says "These photos could not be read" once, with Try again. One picture that
   does not come leaves its tile with a sign for a photo or a video.
+
+## The next photo in a library of 100,000
+
+Measured with made-up photos in Chromium (`tests/window/photos-next.mjs`): 60
+presses of the arrow in the middle of the library, looked at (400 ms between
+them) and pressed fast (120 ms).
+
+- The next photo's picture was in the page in the very next frame at every
+  press, at 1600 x 900 and at 390 x 844, as with 2,000 photos.
+- The page's own work for a press: 1 ms in the middle, 1.4 ms at the 95th of a
+  hundred, 3.6 ms at most.
+- Not measured: a middling laptop, a phone, the app's own windows.
