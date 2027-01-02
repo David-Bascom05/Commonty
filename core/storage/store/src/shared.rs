@@ -21,7 +21,7 @@ use crate::{crypto, erasure, piece, Error};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::valid_ratio;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const MAGIC: &[u8] = b"commonty shared file v1";
 // a bundle is about 16 MiB (pipeline::BUNDLE_TARGET) and one chunk more
@@ -153,17 +153,41 @@ pub fn length(f: &SharedFile) -> Result<u64, Error> {
     })
 }
 
+/// Pieces' headers as read, by the fingerprint the owner signed: a second
+/// read of the same piece asks a box for its bytes alone
+pub(crate) type Headers = Arc<Mutex<HashMap<Hash, Arc<piece::Header>>>>;
+
+pub(crate) fn header(known: &Headers, store: &dyn PieceStore, name: &str, stripe: &Stripe, piece: u32) -> Result<Arc<piece::Header>, Error> {
+    let fp = stripe.fingerprints.get(piece as usize).ok_or(Error::Corrupt("piece index"))?;
+    if let Some(h) = known.lock().unwrap_or_else(|e| e.into_inner()).get(fp) {
+        return Ok(h.clone());
+    }
+    let bytes = store.get_range(name, 0, piece::header_size_for(stripe.piece_len) as u64)?;
+    let h = piece::parse_header(&bytes, fp)?;
+    if h.len != stripe.piece_len || h.index != piece || h.bundle != stripe.bundle {
+        return Err(Error::Tampered("piece header names another piece"));
+    }
+    let h = Arc::new(h);
+    known.lock().unwrap_or_else(|e| e.into_inner()).insert(*fp, h.clone());
+    Ok(h)
+}
+
 /// Reads one owner's shared files from the boxes that hold the owner's
 /// pieces, by the place each box has in the owner's stripes.
 pub struct RefReader {
     owner: Hash,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
+    headers: Headers,
 }
 
 impl RefReader {
     /// `owner`: the storage the stores reach (the album's grant names it).
     pub fn new(owner: Hash, stores: HashMap<u64, Arc<dyn PieceStore>>) -> RefReader {
-        RefReader { owner, stores }
+        RefReader::with_headers(owner, stores, Headers::default())
+    }
+
+    pub(crate) fn with_headers(owner: Hash, stores: HashMap<u64, Arc<dyn PieceStore>>, headers: Headers) -> RefReader {
+        RefReader { owner, stores, headers }
     }
 
     /// The whole file: every stripe signed by the owner's keys, every chunk
@@ -295,17 +319,12 @@ impl RefReader {
     }
 
     fn piece_range(&self, stripe: &Stripe, p: u32, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
-        let fp = stripe.fingerprints.get(p as usize).ok_or(Error::Corrupt("piece index"))?;
         let name = piece_name(&stripe.bundle, stripe.k, stripe.m, p);
         let mut last = Error::NotEnoughPieces { have: 0, need: 1 };
         for h in stripe.holders.iter().filter(|h| h.piece == p as u64) {
             let Some(store) = self.stores.get(&h.place) else { continue };
             let attempt = (|| {
-                let head = store.get_range(&name, 0, piece::header_size_for(stripe.piece_len) as u64)?;
-                let head = piece::parse_header(&head, fp)?;
-                if head.len != stripe.piece_len || head.index != p || head.bundle != stripe.bundle {
-                    return Err(Error::Tampered("piece header names another piece"));
-                }
+                let head = header(&self.headers, store.as_ref(), &name, stripe, p)?;
                 let (first, start, span) = piece::block_span(&head, offset, len);
                 let bytes = store.get_range(&name, head.size() as u64 + start, span)?;
                 if bytes.len() as u64 != span {

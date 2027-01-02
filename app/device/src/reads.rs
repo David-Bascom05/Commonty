@@ -221,6 +221,7 @@ impl Views {
 /// holds only its copy of the client, nothing the device waits on)
 pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let f = crate::hooks::as_here(f);
     std::thread::Builder::new()
         .name("storage-read".into())
         .spawn(move || {

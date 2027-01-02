@@ -392,7 +392,9 @@ go through gets 100 frames a day and then waits for midnight.
 
 App 0.14 does not hold itself to that yet: the storage Worker's caps are off
 (`fleet/workers.json`, `RELAY_SCALE`), and the app's are 300 a minute and
-5,000 a day (`relay_budget.rs`, `DEVICE_FOR_NOW`), enough to stop a loop.
+5,000 a day (`relay_budget.rs`, `DEVICE_FOR_NOW`), enough to stop a loop. Of
+those the app's background work (its sync and what follows it) takes at most
+200 and 4,000, the rest is for what the person opens.
 Both go back before the fleet grows: the worst day above counts on them.
 
 ## The rules

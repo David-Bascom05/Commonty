@@ -158,7 +158,8 @@ impl Client {
                     let (known, answers) = (known.clone(), answers.clone());
                     // left behind when it hangs; it asks nothing more once the
                     // time is over
-                    std::thread::spawn(move || {
+                    let behind = crate::boxes::behind();
+                    std::thread::spawn(move || crate::boxes::as_behind(behind, || {
                         let mut look = Look { stores: vec![s], bundles: HashSet::new(), box_at: 0, shard: None, after: String::new(), held: HashSet::new(), requests: 0 };
                         let mut has = HashSet::new();
                         while began.elapsed() < within {
@@ -170,7 +171,7 @@ impl Client {
                                 return drop(say.send(has));
                             }
                         }
-                    });
+                    }));
                 }
                 (p.id, said, answers)
             })

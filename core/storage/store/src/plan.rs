@@ -187,7 +187,7 @@ impl Client {
             naming: *self.ring.naming(),
             cache: self.dir.join("cache"),
             renamed: self.renamed.clone(),
-            reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()),
+            reader: crate::shared::RefReader::with_headers(self.signers().owner, self.stores.clone(), self.headers.clone()),
             dir: self.dir.clone(),
             here: self.here.clone(),
         })

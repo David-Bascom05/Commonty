@@ -330,6 +330,8 @@ pub struct Slow {
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
     off: std::sync::atomic::AtomicBool,
+    // whose work each read of a piece was
+    pieces: std::sync::Mutex<Vec<commonty_storage_net::relay_budget::Urgency>>,
     // sends stop half way: whether they do, and how many have
     halved: std::sync::Mutex<(bool, usize)>,
     whole: std::sync::Condvar,
@@ -514,6 +516,10 @@ impl Slow {
     pub fn asked(&self) -> usize {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
+    /// Whose work each read of a piece was since this was asked last
+    pub fn pieces_read(&self) -> Vec<commonty_storage_net::relay_budget::Urgency> {
+        std::mem::take(&mut *self.pieces.lock().unwrap())
+    }
     /// The names of its files that begin so
     pub fn names(&self, prefix: &str) -> Vec<String> {
         self.files.lock().unwrap().keys().filter(|n| n.starts_with(prefix)).cloned().collect()
@@ -560,6 +566,10 @@ impl commonty_storage::boxes::PieceStore for Slow {
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         self.plugged()?;
+        if name.starts_with("pieces/") {
+            use commonty_storage_net::relay_budget::{effective, Urgency};
+            self.pieces.lock().unwrap().push(effective(Urgency::Urgent));
+        }
         // run without the lock: it may wait while other files are read
         let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
         if let Some((_, f)) = then {

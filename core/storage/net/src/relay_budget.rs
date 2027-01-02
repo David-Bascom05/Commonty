@@ -154,9 +154,10 @@ impl RelayBudget {
         Ok(())
     }
 
-    // what of a box's caps background work leaves alone
+    // what of a node's caps background work leaves alone: a box's for the
+    // reach book, a device's for what the person opens
     fn kept(&self) -> Caps {
-        if self.caps == BOX { BOOK } else { Caps { minute: 0, day: 0 } }
+        if self.caps == BOX { BOOK } else { Caps { minute: self.caps.minute / 3, day: self.caps.day / 5 } }
     }
 
     // the frames background work still has today
@@ -322,22 +323,15 @@ pub fn stretch(every: u64, quiet: bool) -> u64 {
     }
 }
 
-thread_local! {
-    static BACKGROUND: Cell<bool> = const { Cell::new(false) };
-}
-
 // `f` run as background work: every relay request it makes counts as
 // Background, whatever its store says (a device's sync)
 pub fn background<T>(f: impl FnOnce() -> T) -> T {
-    let was = BACKGROUND.with(|b| b.replace(true));
-    let out = f();
-    BACKGROUND.with(|b| b.set(was));
-    out
+    commonty_storage::boxes::as_behind(true, f)
 }
 
 // a store's urgency as this thread runs it now
 pub fn effective(store: Urgency) -> Urgency {
-    if BACKGROUND.with(|b| b.get()) {
+    if commonty_storage::boxes::behind() {
         Urgency::Background
     } else {
         store
@@ -391,6 +385,22 @@ mod tests {
         let wait = b.take(Urgency::Urgent, t).unwrap_err();
         assert_eq!(t + wait, (T / 86_400 + 1) * 86_400, "until midnight UTC");
         assert!(b.take(Urgency::Background, (T / 86_400 + 1) * 86_400).is_ok(), "a new day");
+    }
+
+    // a new phone's sync asked for a library's records and the person's own
+    // opens were refused with it (2027-01-01)
+    #[test]
+    fn a_device_s_background_work_leaves_the_person_their_part() {
+        let b = RelayBudget::new(DEVICE_FOR_NOW);
+        let most = |urgency, t| (0..1000).filter(|_| b.take(urgency, t).is_ok()).count();
+        assert_eq!((most(Urgency::Background, T), most(Urgency::Urgent, T)), (200, 100), "of a minute");
+        let (mut background, mut t) = (200, T + 60);
+        while b.left(t) > 0 {
+            background += most(Urgency::Background, t);
+            t += 60;
+        }
+        assert_eq!(background, 3900, "the hundred of the person's count in the day too");
+        assert_eq!((most(Urgency::Background, t), most(Urgency::Urgent, t)), (0, 300));
     }
 
     #[test]

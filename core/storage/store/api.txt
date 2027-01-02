@@ -286,10 +286,12 @@ crate::boxes: pub const FEATURE_CHECKPOINTS: u64
 crate::boxes: pub const FEATURE_KINDS: u64
 crate::boxes: pub const FEATURE_RECORDS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
+crate::boxes: pub fn as_behind<T>(behind: bool, f: impl FnOnce() -> T) -> T
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
+crate::boxes: pub fn behind() -> bool
 crate::boxes: pub fn carried() -> Carried
 crate::boxes: pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T
-crate::boxes: pub fn carry_with(f: fn() -> Carried)
+crate::boxes: pub fn carry_with(f: fn() -> Option<std::sync::Arc<dyn Carry>>)
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
 crate::boxes: pub fn gave_way(e: &io::Error) -> bool
@@ -301,6 +303,7 @@ crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
 crate::boxes: pub fn unasked(why: String) -> io::Error
+crate::boxes: pub struct Carried
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
