@@ -36,7 +36,7 @@ def android(tmp, files=()):
     env = {f"{tool}_{ANDROID.replace('-', '_')}": str(Path(__file__).with_name("windows-cc.sh")) for tool in ("CC", "CXX", "AR")}
     env |= {"WRY_ANDROID_PACKAGE": "org.commonty.app", "TAURI_ANDROID_PACKAGE_UNESCAPED": "org.commonty.app", "WRY_ANDROID_LIBRARY": "commonty_app",
             "WRY_ANDROID_KOTLIN_FILES_OUT_DIR": f"{tmp}/kotlin", "TAURI_ANDROID_PROJECT_PATH": f"{tmp}/project", "CARGO_PROFILE_DEV_DEBUG": "0",
-            "OPUS_LIB_DIR": str(units.ROOT)}
+            "OPUS_LIB_DIR": str(units.ROOT), "COMMONTY_NO_C": "1"}
     lint = lint.replace("\\\n", " ").split()
     names = windows.touched(files)
     more = sorted(set(names) & windows.built(["commonty-app"], ANDROID) - set(lint)) if names else []

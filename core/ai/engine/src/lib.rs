@@ -5,6 +5,10 @@
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
+pub mod graph;
+pub mod net;
+pub mod onnx;
+pub mod tflite;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
@@ -16,7 +20,7 @@ struct Raw {
     _private: [u8; 0],
 }
 
-// The C layer's functions. The phone's app has no engine (build.rs builds none for it): there each of them is one that is
+// The C layer's functions. The phone's app has none of these (build.rs builds the networks of net.rs alone for it): there each of them is one that is
 // never reached, since `cpu_supported` says no before a model is opened.
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
@@ -402,6 +406,10 @@ pub fn cpu_supported() -> Result<(), String> {
     if cfg!(target_os = "android") {
         return Err("This phone cannot recognise speech itself yet.".into());
     }
+    processor()
+}
+
+fn processor() -> Result<(), String> {
     #[cfg(target_arch = "x86_64")]
     {
         if !(std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("f16c")) {

@@ -2,8 +2,9 @@
 // colours used lately and the ones the person named. It keeps nothing: what
 // it is given it shows, and what changes it says: `onsave({ color, name })`
 // for a colour saved or named anew, `onforget(color)` for one removed.
-//   const m = colourMenu({ color, alpha, recent, saved, oninput, onchange, onsave, onforget, onpick });
+//   const m = colourMenu({ color, alpha, recent, saved, oninput, onchange, onsave, onforget, onpick, solid });
 //   host.append(m.el);
+// `solid`: one without an opacity.
 "use strict";
 
 import { el, icon } from "./dom.js";
@@ -17,7 +18,7 @@ export function swatch(color, alpha, props = {}) {
   return b;
 }
 
-export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput, onchange, onsave, onforget, onpick = null }) {
+export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput, onchange, onsave, onforget, onpick = null, solid = false }) {
   // the hue is kept apart: a grey has none, and must not lose the one picked
   let hsv = toHsv(fromHex(color)), kind = "HEX", list = [...saved];
   const now = () => fromHsv(hsv);
@@ -77,17 +78,17 @@ export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput,
     const input = (label, value, max, f) => el("label", {}, el("input", { type: "text", inputMode: max ? "numeric" : "text", value: String(value), ariaLabel: label, spellcheck: false,
       onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
       onchange: (e) => { const t = e.target.value; e.target.blur(); const n = max ? Number(t) : t; if (max && !(t.trim() && n >= 0 && n <= max)) draw(); else f(n); } }), el("span", { text: label }));
-    const opacity = input("A %", Math.round(alpha * 100), 100, (n) => set(c, n / 100));
+    const opacity = solid ? [] : [input("A %", Math.round(alpha * 100), 100, (n) => set(c, n / 100))];
     if (kind === "HEX") {
-      const one = input("HEX", hex(c), 0, (t) => { const to = fromHex(t); if (to) set(to, to.a ?? alpha); else draw(); });
+      const one = input("HEX", hex(c), 0, (t) => { const to = fromHex(t); if (to) set(to, solid ? 1 : to.a ?? alpha); else draw(); });
       one.className = "wide";
-      numbers.replaceChildren(one, opacity);
+      numbers.replaceChildren(one, ...opacity);
     } else if (kind === "RGB") {
-      numbers.replaceChildren(...["r", "g", "b"].map((k) => input(k.toUpperCase(), c[k], 255, (n) => set({ ...c, [k]: Math.round(n) }))), opacity);
+      numbers.replaceChildren(...["r", "g", "b"].map((k) => input(k.toUpperCase(), c[k], 255, (n) => set({ ...c, [k]: Math.round(n) }))), ...opacity);
     } else {
       const l = toHsl(c), h = { h: Math.round(c.r === c.g && c.g === c.b ? hsv.h : l.h) % 360, s: Math.round(l.s * 100), l: Math.round(l.l * 100) };
       const put = (k) => (n) => { const to = { ...h, [k]: n }; hsv = { ...hsv, h: to.h % 360 }; set(fromHsl({ h: to.h, s: to.s / 100, l: to.l / 100 })); };
-      numbers.replaceChildren(input("H °", h.h, 360, put("h")), input("S %", h.s, 100, put("s")), input("L %", h.l, 100, put("l")), opacity);
+      numbers.replaceChildren(input("H °", h.h, 360, put("h")), input("S %", h.s, 100, put("s")), input("L %", h.l, 100, put("l")), ...opacity);
     }
   }
   const kinds = el("c-tabs", { tabs: ["HEX", "RGB", "HSL"].map((k) => ({ key: k, label: k })), active: kind, ariaLabel: "Numbers" });
@@ -101,7 +102,7 @@ export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput,
       const c = fromHex(s.color);
       const name = el("input", { type: "text", value: s.name, maxLength: 40, ariaLabel: "Name", onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
         onchange: () => { if (name.value.trim()) save({ ...s, name: name.value.trim() }); else name.value = s.name; } });
-      return el("div", {}, swatch(hex(c), c.a ?? 1, { ariaLabel: s.name, title: s.name, onclick: () => set(c, c.a ?? 1) }), name,
+      return el("div", {}, swatch(hex(c), c.a ?? 1, { ariaLabel: s.name, title: s.name, onclick: () => set(c, solid ? 1 : c.a ?? 1) }), name,
         el("button", { type: "button", className: "c-col-x", ariaLabel: `Remove ${s.name}`, title: "Remove", onclick: () => { list = list.filter((x) => x !== s); named(); onforget?.(s.color); } }, icon("x", 14)));
     }), el("button", { type: "button", className: "c-col-add", onclick: () => {
       const color = hex(now()) + two(alpha * 255), had = list.findIndex((x) => x.color === color);
@@ -112,10 +113,10 @@ export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput,
   const used = recent.map((r) => ({ hex: r.slice(0, 7), c: fromHex(r) })).filter((r) => r.c);
   const menu = el("div", { className: "c-colour", role: "group", ariaLabel: "Colour" }, field,
     el("div", { className: "c-col-row" }, onpick ? el("button", { type: "button", className: "c-col-pick", ariaLabel: "Pick from the photo", title: "Pick from the photo (I)", onclick: onpick }, icon("dropper", 18)) : null,
-      el("div", { className: "c-col-rails" }, hue, clear), shown),
+      el("div", { className: "c-col-rails" }, hue, solid ? null : clear), shown),
     el("div", { className: "c-col-row" }, kinds), numbers,
     used.length ? el("h3", { text: "Recent" }) : null,
-    used.length ? el("div", { className: "c-col-recent" }, ...used.map((r) => swatch(r.hex, r.c.a ?? 1, { onclick: () => set(r.c, r.c.a ?? 1) }))) : null,
+    used.length ? el("div", { className: "c-col-recent" }, ...used.map((r) => swatch(r.hex, r.c.a ?? 1, { onclick: () => set(r.c, solid ? 1 : r.c.a ?? 1) }))) : null,
     el("h3", { text: "Saved" }), names);
   named();
   draw();

@@ -1,0 +1,13 @@
+[package]
+name = "commonty-photos-testing"
+description = "Made-up people for Photos' tests: a face in every skin tone, its true places known"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-photos-core = { path = "../core" }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
