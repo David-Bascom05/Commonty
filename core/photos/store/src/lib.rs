@@ -45,6 +45,7 @@ pub mod shared;
 pub mod stickers;
 pub mod switches;
 pub mod talk;
+pub mod trimmed;
 mod turns;
 pub mod tv;
 pub mod words;

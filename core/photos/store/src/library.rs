@@ -402,6 +402,8 @@ impl Made<'_> {
     /// Stored as a new copy, compared with none already there: a comparison
     /// reads those, which may be on the boxes only
     pub fn compared_with_none(&mut self) { self.original = None; }
+    /// Its pictures, for a file that none could be made of (trimmed.rs).
+    pub(crate) fn pictured(&mut self, r: commonty_photos_render::Renditions) { self.renditions = Some(r); }
     /// The original's hash, as its kept form records it: what an import
     /// checks its source against when it goes on later.
     pub fn hash(&self) -> [u8; 32] {

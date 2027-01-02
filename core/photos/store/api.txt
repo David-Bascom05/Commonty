@@ -18,6 +18,7 @@ crate: pub mod shared
 crate: pub mod stickers
 crate: pub mod switches
 crate: pub mod talk
+crate: pub mod trimmed
 crate: pub mod tv
 crate: pub mod words
 crate: pub use commonty_storage_media::cache
@@ -561,6 +562,15 @@ crate::talk: pub trait Place :: fn get(&self, name: &str) -> Result<Vec<u8>, Str
 crate::talk: pub trait Place :: fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::talk: pub trait Place :: fn signed(&self, name: &str) -> Option<(Key, u64)>
 crate::talk: pub trait Place :: fn version(&self, name: &str) -> Option<String>
+crate::trimmed: impl Photos
+crate::trimmed: impl Photos :: pub fn film(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Film, String>
+crate::trimmed: impl<F: FnMut(u64, u64) -> Result<Vec<u8>, String>> Parts<F>
+crate::trimmed: impl<F: FnMut(u64, u64) -> Result<Vec<u8>, String>> Parts<F> :: pub fn new(cut: Arc<Cut>, part: F) -> Self
+crate::trimmed: impl<F: FnMut(u64, u64) -> Result<Vec<u8>, String>> std::io::Read for Parts<F>
+crate::trimmed: impl<F> std::io::Seek for Parts<F>
+crate::trimmed: pub fn entry(ready: Ready, of: &Item) -> Ready
+crate::trimmed: pub fn made<'a>(fp_key: &[u8; 32], of: &Item, len: u64, open: Opener<'a>, frame: Option<&[u8]>) -> Result<Made<'a>, String>
+crate::trimmed: pub struct Parts<F>
 crate::turns: impl Drop for Turn<'_>
 crate::turns: impl Turns
 crate::turns: impl Turns :: pub fn again(&self, name: &str)

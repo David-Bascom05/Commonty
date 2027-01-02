@@ -49,6 +49,7 @@ import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
 import { elsewhere } from "../../one-search.js";
 import { photoTogether, togetherButton } from "./collage/together.js";
+import { photoTrim } from "./trim.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName, told as inWords, under, SURE } from "./said.js";
 import { walks } from "./keys.js";
@@ -1546,4 +1547,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };

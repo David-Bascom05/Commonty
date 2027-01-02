@@ -552,13 +552,20 @@ impl PhotosAgentExt for Device {
                 }
                 if !e.also.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
+                if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
+                    if e.preview { return Err("a video has no preview here".into()); }
+                    let (from, to) = crate::photos_trim::asked(&e.tools)?;
+                    edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    // (the question may have stood long: still one it reaches)
+                    if reached(&p.read(), grant, &i).is_none() { return Err("no such photo".into()); }
+                    return crate::photos_trim::save(self, &i, from, to, e.album().map(String::from).as_slice(), false).map(Reply::Json);
+                }
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {
                     // (the library as it stands, held by nobody: however long
                     // a tool draws, nothing waits for it)
                     let lib = p.read();
                     let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                    if item.media == 1 { return Err("a video has no edits here".into()); }
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = commonty_photos_store::marks::read(&b, &item)?;
                     let mut to = was.edits.clone().unwrap_or_default();

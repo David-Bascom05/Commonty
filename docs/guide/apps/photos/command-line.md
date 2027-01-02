@@ -32,6 +32,7 @@ commonty photos select <id> --point 0.4,0.6 --preview selected.jpg
 commonty photos edit <id> --remove <selection>
 commonty photos edit <id> <id> --look "My look" --strength 80
 commonty photos edit <id> --match <id>
+commonty photos edit <id> --trim 2.5-10
 commonty photos looks make "My look" <id>
 commonty photos looks import preset.xmp
 commonty photos edit <id> <id> --auto 80
@@ -71,6 +72,7 @@ commonty photos propose --keep <id> <id> <id>
 - `edit --background-blur 60 --subject <selection>` blurs what is behind the thing you selected. `--background '#ffffff'` puts a colour there, `--background-photo <id>` another photo.
 - `edit --sharper 100` makes a blurred photo clearer. Details the photo does not hold stay lost: nothing is made up.
 - `select <id> --selection <selection> --cutout dog.png` saves the thing by itself, with nothing behind it.
+- `--trim` keeps a part of a video, in seconds: `2.5-10`, `5-` or `-30`. The part is saved as a new video. It can begin a little earlier than you asked, and the answer says where.
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.

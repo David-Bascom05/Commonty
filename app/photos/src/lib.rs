@@ -102,6 +102,7 @@ mod photos_copies;
 mod photos_looked;
 mod photos_shared_view;
 mod photos_undo;
+pub mod photos_trim;
 pub mod photos_named;
 mod photos_find;
 mod photos_news;

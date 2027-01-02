@@ -203,7 +203,7 @@ export const photo = {
     here.read().catch(() => {}); // the menu alone waits for it, and says what is wrong when pressed
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const trashed = view === "trash" || view === "hiddenTrash", hidden = hiddenView(view);
-    const edit = () => line.now.collage ? go("photoCollage", { id: line.now.collage, hidden: hiddenView(view), back: { name: "photos", params: { view } } }) : go("photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
+    const edit = () => line.now.collage ? go("photoCollage", { id: line.now.collage, hidden: hiddenView(view), back: { name: "photos", params: { view } } }) : go(line.now.media === 1 ? "photoTrim" : "photoEdit", { id: line.now.id, view, month: line.now.month ?? p.month, from });
     const out = () => away(trashed ? "restore" : "trash");
     // the photo shown, as the other parts are told of it; and what they add
     const one = () => ({ id: line.now.id, entry: line.now, view, album: from?.album, readOnly: Boolean(p.readOnly), away, swap: (e) => { if (!left) { line.swap(e); show(); } } });

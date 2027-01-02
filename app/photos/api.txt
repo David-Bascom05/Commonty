@@ -44,6 +44,7 @@ crate: pub mod photos_switches
 crate: pub mod photos_talk
 crate: pub mod photos_towns
 crate: pub mod photos_words
+crate: pub mod photos_trim
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate: pub mod streets

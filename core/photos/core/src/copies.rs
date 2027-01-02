@@ -21,6 +21,14 @@ pub fn copy(of: &Item, id: [u8; 32]) -> Item {
     i
 }
 
+/// A new entry for another file made of `of`'s, such as a part of a video: all
+/// that is known of that one, and nothing of where its file is.
+pub fn apart(of: &Item, id: [u8; 32]) -> Item {
+    let mut i = copy(of, id);
+    for k in [KEY, INSTEAD] { i.other.remove(k); }
+    i
+}
+
 /// It stands by itself from now on: its original is a file of its own.
 pub fn alone(i: &mut Item) { i.other.remove(KEY); }
 

@@ -2309,7 +2309,9 @@ fn desktop() -> Vec<Step> {
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
-        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); if (!v) return; const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),
+        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); if (!v) return; const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),        // its trimmer: a bar with two ends, and the video shown upright above it
+        s("VideoTrim", "__w.click('.ph-act[aria-label=Edit]')", "=((v) => v && (window.__note = `trim ${document.querySelector('.ph-trim-time')?.textContent}, ${v.clientWidth}x${v.clientHeight}`) && document.querySelectorAll('.ph-trim c-slider').length === 2 && v.clientHeight > 100 && !document.querySelector('.ph-cannot'))(document.querySelector('.ph-trims video'))"),
+
         // Music (music.md, The screens): the library drawn from this device
         // in one call (first paint under 100 ms), an album, Play on a song
         // (the player answers under 200 ms), pause, Queue and Lyrics, and
@@ -6431,6 +6433,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             let (d, n) = (walk_deep()?, |k: &str| action[k].as_u64().unwrap_or(0) as u32);
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
+        }
+        // the walk's own video, where a cut of it can begin (photos_trim.rs)
+        "trim" => {
+            let b = std::fs::read(std::env::var_os("WALK_VIDEO").ok_or("no such video")?).map_err(|e| e.to_string())?;
+            let film = commonty_photos_core::trim::Film::read(&mut |at, n| b.get(at as usize..at as usize + n).map(<[u8]>::to_vec).ok_or_else(|| "past its end".into()), b.len() as u64)?;
+            Ok(json!({ "duration": film.duration_ms(), "starts": film.starts() }))
         }
         // the editor's picture through its tools, and its looks, as the app answers them
         what @ ("look" | "graph" | "auto") => WALK_LOOK.ask(what, &[0; 32], &serde_json::from_value(action["recipe"].clone()).unwrap_or_default(), action, || Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(walk_screen(commonty_photos_core::pack::Size::Screen))?, (6048, 4024))), || true),

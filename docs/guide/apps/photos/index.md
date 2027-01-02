@@ -22,6 +22,7 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Memories](memories.md)
 - [Edit a photo](edit-a-photo.md)
 - [Make a collage](make-a-collage.md)
+- [Trim a video](trim-a-video.md)
 - [Albums](albums.md)
 - [People](people.md)
 - [Share an album](share-an-album.md)
