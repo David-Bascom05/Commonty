@@ -942,6 +942,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let count = commonty_app_photos::photos_collage::pages_to(&device, &action, &to.into_path().map_err(|e| e.to_string())?)?;
             Ok(serde_json::json!({ "saved": true, "count": count }))
         }
+        // a collage's video, with music the person picks here
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["collage"].is_string() && action["music"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Music for the video").add_filter("Music", &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "aiff"]).blocking_pick_file();
+            let Some(music) = picked.and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "saved": false })) };
+            crate::save::save(&app, &device.photos_download_name(&action)?, |f| crate::save::all(f, &commonty_app_photos::photos_collage::film_with(&device, &action, &music)?))
+        }
         #[cfg(not(target_os = "android"))]
         Some("downloadState") => device.photos_download_state(),
         #[cfg(not(target_os = "android"))]

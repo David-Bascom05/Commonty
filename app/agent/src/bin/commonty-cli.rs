@@ -1202,8 +1202,8 @@ fn photos(args: &[String]) -> Result<(), String> {
         "collage" => {
             let save = named.get("save").map(std::path::Path::new);
             let kind = save.map(|f| match f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"),
-                _ => Err("a collage is saved as .jpg, .png or .pdf"),
+                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"), "mp4" => Ok("mp4"),
+                _ => Err("a collage is saved as .jpg, .png, .pdf or .mp4"),
             }).transpose()?;
             // (said before one is made, not after)
             if let Some(f) = save.filter(|f| f.exists() && !named.contains_key("force")) { return Err(format!("{} is already there: add --force to replace it", f.display())); }

@@ -47,6 +47,7 @@ import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
 import { elsewhere } from "../../one-search.js";
+import { photoTogether, togetherButton } from "./collage/together.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName, told as inWords, under, SURE } from "./said.js";
 import { walks } from "./keys.js";
@@ -1251,6 +1252,7 @@ export const photoShared = {
         selecting || !v ? null : ring,
         space && v?.entries.length && !selecting ? act(own ? "Everyone's" : "Yours", () => { own = !own; draw(); }) : null,
         space && v?.canAdd && !selecting ? act("Add automatically", () => giving(album, tookGiving)) : null,
+        !selecting && entries.length ? togetherButton(act, album, p) : null,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : own ? "None of your photos are here" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
@@ -1531,4 +1533,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };

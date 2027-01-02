@@ -247,7 +247,7 @@ WRITES = {
     "app/photos/src/photos_export.rs": (3, 0, "no: the zips, in the folder the person picked; what is in them is in the library"),
     "app/photos/src/photos_filing.rs": (0, 1, "no: which of a phone's uploads are in the library; without it they are looked at again"),
     "app/photos/src/photos_locked.rs": (2, 1, "no: a lock file, and how far a locked phone's backup is: its photos stay on the phone; which uploads were given up is told again"),
-    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
+    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy; a collage made in one is in the window until storage has it, and refused and told if not"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),
     "app/passwords/src/passwords.rs": (1, 4, "no: an attachment brought back from the storage's own history; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),

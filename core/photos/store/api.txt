@@ -1,5 +1,6 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
+crate: pub mod album_collages
 crate: pub mod colours
 crate: pub mod copies
 crate: pub mod drawn
@@ -76,6 +77,12 @@ crate::closed: impl Photos :: pub fn closed(&self) -> Arc<Closed>
 crate::closed: impl Photos :: pub fn shows_for(&self, id: &[u8; 32]) -> Option<Vec<[u8; 32]>>
 crate::closed: impl Photos :: pub fn turn(&self) -> u64
 crate::closed: impl Photos :: pub fn under(&self) -> BTreeMap<u32, u32>
+crate::album_collages: pub const MOST: usize
+crate::album_collages: pub fn all(space: &dyn Space, now: i64) -> Vec<(String, Collage)>
+crate::album_collages: pub fn read(space: &dyn Space, id: &str, now: i64) -> Result<Collage, String>
+crate::album_collages: pub fn remove(space: &mut dyn Space, id: &str, now: i64) -> Result<(), String>
+crate::album_collages: pub fn save(space: &mut dyn Space, id: &str, was: Option<&Collage>, to: &Collage, hand: &str, stickers: &BTreeMap<String, Vec<u8>>, now: i64) -> Result<Collage, String>
+crate::album_collages: pub fn sticker(space: &dyn Space, of: &str) -> Option<Vec<u8>>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub recent: Vec<String>
 crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub saved: Vec<Saved>

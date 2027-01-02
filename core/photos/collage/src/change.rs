@@ -52,6 +52,14 @@ pub enum Change {
 }
 
 impl Collage {
+    /// Each photo has one place again, and each place a photo that is there.
+    pub fn mend(&mut self) -> Result<(), String> {
+        self.size.check()?;
+        let aspect = self.size.aspect();
+        for p in &mut self.pages { mend(p, aspect); }
+        self.check()
+    }
+
     /// A collage of these photos, arranged: a good one to begin with.
     pub fn new(title: &str, size: Size, with: Option<&str>, photos: &[Fresh], now: i64) -> Result<Collage, String> {
         size.check()?;

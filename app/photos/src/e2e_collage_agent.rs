@@ -43,6 +43,8 @@ fn a_program_makes_a_collage_sets_every_part_and_saves_it() {
         let (said, bytes) = program(&d, &all(), json!({ "do": "photos.collages", "of": id, "as": kind })).unwrap();
         assert!(bytes.starts_with(starts) && said["size"] == bytes.len(), "{kind}");
     }
+    // photos alone make no video
+    assert!(program(&d, &all(), json!({ "do": "photos.collages", "of": id, "as": "mp4" })).is_err());
     // as many originals as it has photos, each asked for before any is drawn
     let save = |taken: &mut dyn FnMut() -> Result<(), String>| crate::photos_collage_agent::file(&d, &all(), id.as_str().unwrap(), "jpeg", None, taken);
     let mut n = 0;

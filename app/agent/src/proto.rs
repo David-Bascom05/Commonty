@@ -596,7 +596,7 @@ pub enum Request {
         size: u64,
     },
     /// the collages, with the templates and sizes there are; `of`, one of them
-    /// whole; with `as`, that one as a file (jpeg, png, pdf), a picture being
+    /// whole; with `as`, that one as a file (jpeg, png, pdf, mp4), a picture being
     /// its `page`, from 1
     #[serde(rename = "photos.collages")]
     PhotosCollages {
@@ -1760,7 +1760,7 @@ impl Request {
             PhotosAlbums | PhotosPeople | PhotosExportState | FontsList | PhotosStickers => Ok(()),
             PhotosCollages { of, kind, page } => {
                 collage_named(of.as_deref())?;
-                if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf")) { return Err("a collage is saved as jpeg, png or pdf".into()); }
+                if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf" | "mp4")) { return Err("a collage is saved as jpeg, png, pdf or mp4".into()); }
                 if (kind.is_some() && of.is_none()) || (page.is_some() && !matches!(kind.as_deref(), Some("jpeg" | "png"))) { return Err("say which collage, and as what".into()); }
                 Ok(())
             }
