@@ -8,7 +8,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
 import { TABS } from "./tabs.js";
-import { SIDE, askName, askPhoto, askPreset, lookTiles, readSheet } from "./looks.js";
+import { SIDE, askName, askPhoto, askPreset, lookTiles, paintTiles, readSheet } from "./looks.js";
 
 // What filters were before looks, for an edit that has one: steps of CSS
 // filter functions at a strength, after the adjustments. The device draws the
@@ -81,6 +81,8 @@ export function filters(ed, invoke) {
   function tiles() {
     const s = had.said;
     if (!s) return;
+    // the same looks: their buttons stay, or a press just then lands on one that is gone
+    if (paintTiles([...row.childNodes], s, had.sheet, had.px, px)) return;
     row.replaceChildren(...lookTiles(s, had.sheet, had.px, px, pick));
     row.scrollLeft = had.left;
     show();
