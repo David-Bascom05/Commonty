@@ -21,3 +21,14 @@ commonty-storage = { path = "../../core/storage/store" }
 # the engine in a process of its own: Linux first
 [target.'cfg(target_os = "linux")'.dependencies]
 commonty-ai-device = { path = "../../core/ai/device" }
+
+# a phone looks within the app, after all else it does
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-looks = { path = ".", features = ["testing"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"

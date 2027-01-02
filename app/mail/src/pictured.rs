@@ -85,7 +85,8 @@ fn pass(s: &Sitting) -> Result<(), String> {
     let there: HashSet<&str> = all.iter().map(|e| e.id.as_str()).collect();
     let here = looks::here(d);
     kept::tidy::<Pictures>(d, &|id| !there.contains(message_of(id)));
-    if !here {
+    // (anybody may have sent them)
+    if !here || !looks::APART {
         return Ok(());
     }
     let Some(shelf) = shelf::of::<Pictures>(d) else { return Err("no place for what the pictures show".into()) };

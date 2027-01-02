@@ -230,6 +230,39 @@ fn photos_one_device_looks_and_the_other_finds_and_a_box_sees_only_sealed_bytes(
     until("gone from the other", || { heard(); ids(&search(&other, "red", vec![])).is_empty() && !kept(&other, &of[0]) });
 }
 
+/// A phone in place of this computer, for a test in a process of its own: whether the file named here is there is whether it charges
+const PHONE: &str = "COMMONTY_TEST_PHONE";
+pub(crate) fn phone() -> Option<photos_look::Phone> {
+    std::env::var_os(PHONE).map(|at| photos_look::Phone { charging: std::path::Path::new(&at).exists(), hot: false })
+}
+
+/// The threat: a phone's battery is spent on it
+#[test]
+fn a_phone_looks_only_while_it_charges_and_finds_what_is_known_without() {
+    let Some(power) = std::env::var_os(PHONE) else {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = "e2e_look::a_phone_looks_only_while_it_charges_and_finds_what_is_known_without";
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", me, "--nocapture"]).env(PHONE, tmp.path().join("power")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    add(&d, &[("a", RED), ("b", GREEN)]);
+    looking(&d);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((seen(&d), photos_look::state(&d).unwrap()["charge"].clone()), ((json!(0), json!(2)), json!(true)));
+    // (nor does it say to the others that it looks)
+    assert!(Store(&d).get("photos/looking").is_err());
+    std::fs::write(&power, b"").unwrap();
+    all_seen(&d, 2);
+    std::fs::remove_file(&power).unwrap();
+    add(&d, &[("c", RED)]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(seen(&d), (json!(2), json!(3)));
+    assert_eq!(search(&d, "red", vec![]).n, Some(1), "the search asks for no power");
+}
+
 static BREAKS: std::sync::Mutex<std::collections::BTreeSet<[u8; 32]>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 pub(crate) fn broken(id: &[u8; 32]) -> Option<Vec<u8>> { BREAKS.lock().unwrap().contains(id).then(|| b"no picture".to_vec()) }
 

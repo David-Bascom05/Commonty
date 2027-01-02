@@ -1509,6 +1509,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
  "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "commonty-looks",
  "image",
@@ -1525,7 +1526,9 @@ dependencies = [
 name = "commonty-ai-engine"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-reading",
  "commonty-ai-runtime",
+ "png",
  "sha2 0.10.9",
  "tempfile",
  "ureq",
@@ -1541,6 +1544,14 @@ dependencies = [
  "serde",
  "sha2 0.10.9",
  "ureq",
+]
+
+[[package]]
+name = "commonty-ai-reading"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1947,10 +1958,15 @@ dependencies = [
  "base64 0.22.1",
  "commonty-ai-device",
  "commonty-ai-runtime",
+ "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-looks",
  "commonty-looks",
  "commonty-power",
  "commonty-storage",
+ "image",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]

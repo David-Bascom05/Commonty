@@ -33,6 +33,9 @@ let
       COMMONTY_TEST_FACE_POINTS = models.facePoints;
       COMMONTY_TEST_SFACE = models.sface;
       COMMONTY_TEST_AURAFACE = models.auraface;
+      COMMONTY_TEST_TEXT_FINDS = models.textFinds;
+      COMMONTY_TEST_TEXT_READS = models.textReads;
+      COMMONTY_TEST_TEXT_LETTERS = models.textLetters;
     });
   # engine/vendor is what upstream's two commits and our patches make, and no file of it was changed by hand
   upstream = name: hash: let v = lib.head (lib.filter (u: u.name == name) vendored); in pkgs.fetchzip {
@@ -72,6 +75,7 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "ai"; path = tested members.commonty-ai; }
   { name = "engine"; path = tested members.commonty-ai-engine; }
   { name = "faces"; path = tested members.commonty-ai-faces; }
+  { name = "reading"; path = tested members.commonty-ai-reading; }
   { name = "device"; path = tested members.commonty-ai-device; }
   { name = "box"; path = tested members.commonty-ai-box; }
   { name = "voice"; path = tested members.commonty-voice; }

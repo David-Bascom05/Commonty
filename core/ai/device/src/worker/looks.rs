@@ -85,7 +85,7 @@ pub enum Not {
 impl Turn<'_> {
     /// The model's file, ready. Its process opens nothing after it, so another file is another process
     pub fn looks(&self, file: &LooksFile) -> Result<(), String> {
-        let other = self.with(|l| Ok(l.looks.as_ref().is_some_and(|f| f != file) || l.model.is_some() || l.faces.is_some()))?;
+        let other = self.with(|l| Ok(l.looks.as_ref().is_some_and(|f| f != file) || l.model.is_some() || l.faces.is_some() || l.reader.is_some()))?;
         if other {
             // (an error ends it)
             let _ = self.with(|_| Err::<(), _>(String::new()));

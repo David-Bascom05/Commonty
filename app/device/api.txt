@@ -126,6 +126,9 @@ crate::adding: pub struct Way
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
+crate::android: #[derive(Clone, Copy, Debug)] pub struct Power
+crate::android: #[derive(Clone, Copy, Debug)] pub struct Power :: pub charging: bool
+crate::android: #[derive(Clone, Copy, Debug)] pub struct Power :: pub hot: bool
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, lost: jboolean, of: jlong)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint)
 crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_held<'a>(_env: JNIEnv<'a>, _service: JObject<'a>, of: jlong, on: jboolean)
@@ -168,6 +171,7 @@ crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn pick_folder() -> Result<Vec<Picked>, String>
+crate::android: pub fn power() -> Option<Power>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>

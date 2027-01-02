@@ -12,7 +12,7 @@ const percent = (got, all) => `${Math.floor(Math.min(1, got / Math.max(1, all)) 
 /** What the line under the choice says of a state (photos_people_model.rs), "" for nothing */
 export function told(s) {
   const own = s.models.find((m) => m.id === s.chosen)?.own;
-  if (!s.looks) return "A computer with Linux looks for people. This device shows them.";
+  if (!s.looks) return "Another device looks for people. This one shows them.";
   if (s.getting) return `Downloading, ${percent(s.getting.got, s.getting.size)}`;
   if (s.wifi) return "Waiting for Wi-Fi";
   if (s.failed) return s.failed;
@@ -29,7 +29,7 @@ export function peopleModel({ card, ask, fail }) {
   const show = (s) => {
     now = s;
     at.hidden = !s.on;
-    const all = [...s.models.map((m) => ({ value: m.id, label: m.size ? `${m.name}, ${size(m.size)}` : m.name })), ...(s.looks ? [{ value: OWN, label: "Your own file…" }] : [])];
+    const all = [...s.models.map((m) => ({ value: m.id, label: m.size ? `${m.name}, ${size(m.size)}` : m.name })), ...(s.own ? [{ value: OWN, label: "Your own file…" }] : [])];
     // (not under an open list)
     if (JSON.stringify(all) !== JSON.stringify(pick.options)) pick.options = all;
     if (pick.value !== s.chosen) pick.value = s.chosen;

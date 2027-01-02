@@ -6,7 +6,7 @@ there is, what was measured, and what is open.
 Built: the model on our own engine, in a crate of its own (`core/looks`), which
 knows of no app and no account; the index of what it saw (`index.rs`); the model on a
 device (`app/looks`); the look at the library behind the window and what is found by it
-(`app/photos/src/photos_look.rs`, `photos_find.rs`). Not built: a phone's own look,
+(`app/photos/src/photos_look.rs`, `photos_find.rs`). A phone with 64 bits looks itself too. Not built:
 Windows and Mac.
 
 ## How it works
@@ -109,7 +109,7 @@ found by name and by what they say, in the one search and on Files' own page (`a
 
 - They are looked at behind the window, after the texts are read, the newest first, by the same model in the same process.
 - What they show is kept on this device alone, as the texts are: `files-pictures-<account>/texts`, sealed to this device's key
-  (`app/looks/src/kept.rs`). Each computer looks for itself. A phone will look only at what is on it.
+  (`app/looks/src/kept.rs`). Each computer looks for itself. A phone does not look at them (A phone, below).
 - A picture is known by what is in it: renamed or copied it is not looked at again, and deleted its numbers go at the next look.
 - There is a model only while Photos' switch is on; without it the numbers go at the next look.
 - Not looked at: a shared space's files, and videos.
@@ -133,6 +133,28 @@ A message is found by a picture sent with it, under the messages that say the wo
 |---|---|
 | Spam or the Trash is found; something is left after the lock or the switch | `a_mail_is_found_by_a_picture_sent_with_it_and_never_spam_nor_the_trash` |
 | A box is asked for a message because of its pictures | `no_message_is_fetched_for_its_pictures` |
+
+## A phone
+
+An Android phone of 64 bits with 3 GB of memory or more searches by itself, without a network too, and looks at photos itself
+(`app/looks/src/within.rs`). A TV, a smaller or older phone and the iPhone find by names, days and places.
+
+- **Searching** needs the two files (411 MB, fetched over Wi-Fi alone) and the index other devices made. What reads words leaves the
+  memory a minute after the last search.
+- **Looking** is the same runner as a computer's. It looks only while the phone charges, and while no other device says that it
+  looks. It waits when the phone says it is warm. Another device's numbers are never made again.
+- **Within the app**: a phone gives an app no second process for this. So it opens only the two files of Commonty's list,
+  checked by their hash, and only the library's own small pictures, which the person's devices made. Pictures in Files and Mail,
+  which anybody may have sent, are not opened on a phone.
+- A lock, or the switch, ends it after the one picture or line under way, and that one's answer is thrown away.
+
+| Threat | Test |
+|---|---|
+| The look or the words go on after the lock; another file is opened in the app | `what_looks_within_the_app_ends_with_the_lock_and_opens_no_file_but_the_lists` |
+| A phone's battery is spent on it | `a_phone_looks_only_while_it_charges_and_finds_what_is_known_without` |
+
+Measured: the real model built for ARM and run by qemu gives the original's numbers (0.9988 alike or more, as on a computer).
+No phone was at hand: neither its speed nor its warmth is known. The made-up model runs on ARM in `nix build .#android-nets`.
 
 ## The model
 
@@ -224,7 +246,8 @@ In the app, on the same machine, a release build (`e2e_look.rs`, the two tests r
 
 ## Open
 
-- Pictures in Mail's own list, a phone's own look, Windows and Mac.
+- Pictures in Mail's own list, the iPhone, Windows and Mac.
+- A smaller download for a phone: three quarters of the words' file is the table of pieces, most of them of languages its owner does not write.
 - Where the converted files lie. Commonty's own release files, as Translate's
   do; they are not there yet.
 - Speed on a real laptop, a phone, a graphics card, Windows and Mac.

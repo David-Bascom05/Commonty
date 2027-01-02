@@ -1,5 +1,5 @@
 //! A device with nothing to look with yet.
-use crate::{Blind, Here};
+use crate::Blind;
 use commonty_app_device::sitting::Sitting;
 use commonty_looks::vectors::Small;
 use std::sync::Arc;
@@ -19,12 +19,12 @@ impl Eyes {
     }
 }
 
-pub(crate) fn open(_: &Sitting, _: &Here) -> Result<(), String> {
+pub(crate) fn open(_: &Sitting, _: &Arc<Processes>) -> Result<(), String> {
     Ok(())
 }
-pub(crate) fn read(_: &Sitting, _: &Here, _: &str) -> Result<Option<Small>, String> {
+pub(crate) fn read(_: &Sitting, _: &Arc<Processes>, _: &str) -> Result<Option<Small>, String> {
     Ok(None)
 }
-pub(crate) fn eyes(_: &Sitting, _: Arc<Here>) -> Result<Option<Eyes>, String> {
+pub(crate) fn eyes(_: &Sitting, _: Arc<Processes>) -> Result<Option<Eyes>, String> {
     Ok(None)
 }

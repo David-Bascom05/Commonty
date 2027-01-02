@@ -15,6 +15,7 @@ testing = []
 [dependencies]
 commonty-ai-engine = { path = "../engine" }
 commonty-ai-faces = { path = "../faces" }
+commonty-ai-reading = { path = "../reading" }
 commonty-ai-runtime = { path = "../runtime" }
 commonty-looks = { path = "../../looks" }
 serde = { version = "1", features = ["derive"] }
@@ -28,7 +29,7 @@ libc = "0.2"
 
 [dev-dependencies]
 commonty-looks = { path = "../../looks", features = ["testing"] }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.10"
 tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
