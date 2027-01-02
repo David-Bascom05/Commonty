@@ -132,8 +132,9 @@ levels, and noise of 1 level to 1.4.
 
 A phone has a layout of its own: `editorphone.js` and `editorphone.css`; a computer's is
 `editordesk.js`, with `photos.css`. `editor.js` has what both share: the recipe, the steps, the
-drawing and the saving. Which one it is, is decided in one place, `phonePages` in `phone.js`: a
-narrow screen used by finger. A computer's narrow window keeps the computer's page.
+drawing and the saving. A phone is what `kit/handheld.js` says one is: a narrow
+screen used by finger. The editor keeps its phone's layout when that is turned on its side
+(`phonePages` in `phone.js`). A computer's narrow window keeps the computer's page.
 
 From the top: Cancel, the steps and Save; the photo; the slider of the tool in hand; the tab's
 tools as cards; the tabs. On its side the tabs are in the top row and the slider beside the cards.
