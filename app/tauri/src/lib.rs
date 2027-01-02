@@ -44,6 +44,7 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_find;
 mod walk_files;
 mod walk_here;
 mod walk_games;
@@ -116,6 +117,8 @@ fn handler() -> Handler {
     let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
         commands::list_things,
+        commands::find,
+        commands::findable,
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
@@ -412,6 +415,9 @@ pub fn run() {
     // every test mode, said once: no address fleet.json pins (signin.rs)
     if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
         commonty_app_device::signin::refuse_pinned();
+    } else {
+        // what finds photos by what they show comes by itself: 411 MB, never for a test
+        commonty_app_looks::BY_ITSELF.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     smoke::start();
     agenttest::start();

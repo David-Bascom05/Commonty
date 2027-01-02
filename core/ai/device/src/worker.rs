@@ -19,6 +19,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod looks;
+pub use looks::{MOST_PICTURE, LooksFile, Not as NotLooked};
+
 /// The app's program started with this is the engine and nothing else
 pub const FLAG: &str = "--ai-engine";
 /// Between two signs of life: a word, or a stretch of the question read
@@ -42,6 +45,11 @@ enum Ask {
     Faces(FaceFiles),
     /// a picture's width and height, its bytes after this line
     Look(usize, usize),
+    /// what turns pictures, or words, into numbers to compare (commonty-looks)
+    Looks(LooksFile),
+    /// a picture's file, in as many bytes after this line
+    Picture(usize),
+    Words(String),
 }
 
 /// The files that find faces and tell them apart (commonty-ai-faces): each checked against its hash by whoever asks, or a
@@ -61,7 +69,7 @@ impl Ask {
     /// how many bytes come after its line
     fn more(&self) -> usize {
         match self {
-            Ask::Start(n) => *n,
+            Ask::Start(n) | Ask::Picture(n) => *n,
             Ask::Look(w, h) => w.saturating_mul(*h).saturating_mul(3),
             _ => 0,
         }
@@ -81,6 +89,10 @@ enum Answer {
     /// what finds faces is ready, and at what likeness its numbers mean one person, when that is known
     Ready(Option<Likeness>),
     Seen(Vec<Face>),
+    Looking,
+    Numbers(f32, Vec<i8>),
+    /// this one picture, or line, could not be read
+    Blind(String),
 }
 
 fn send<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
@@ -176,6 +188,7 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
     });
     let engine = Ggml::new();
     let mut ready: Option<Ready> = None;
+    let mut looking = looks::Looking::default();
     for (ask, bytes) in asks {
         let answer = match ask {
             Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
@@ -208,6 +221,9 @@ pub fn serve_to(out: &mut impl Write) -> i32 {
                 let seen = Picture::new(w, h, &bytes).and_then(|p| ready.as_mut().ok_or("no model is loaded")?.look(&p));
                 seen.map_or_else(Answer::Failed, Answer::Seen)
             }
+            Ask::Looks(file) => looking.open(&file),
+            Ask::Picture(_) => looking.picture(&bytes),
+            Ask::Words(line) => looking.words(&line),
         };
         if send(out, &answer).is_err() {
             return 1;
@@ -224,6 +240,7 @@ struct Live {
     model: Option<(String, bool)>,
     /// what finds faces in it
     faces: Option<(FaceFiles, Option<Likeness>)>,
+    looks: Option<LooksFile>,
 }
 
 impl Live {
@@ -344,11 +361,16 @@ impl Worker {
         });
         let child = Arc::new(Mutex::new(child));
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.clone());
-        Ok(Live { child, stdin, answers, model: None, faces: None })
+        Ok(Live { child, stdin, answers, model: None, faces: None, looks: None })
     }
 }
 
 impl Turn<'_> {
+    /// Whether an `end` was asked for since it began
+    pub fn ended(&self) -> bool {
+        self.over()
+    }
+
     fn over(&self) -> bool {
         self.worker.ends.load(Ordering::SeqCst) != self.began
     }
@@ -412,7 +434,7 @@ impl Turn<'_> {
     /// What finds faces, ready; the likeness at which two are one person, None when a person's own file does not
     /// say. Its process opens no file after them, so another model is another process
     pub fn faces(&self, files: &FaceFiles) -> Result<Option<Likeness>, String> {
-        let other = self.with(|l| Ok(l.faces.as_ref().is_some_and(|f| f.0 != *files) || l.model.is_some()))?;
+        let other = self.with(|l| Ok(l.faces.as_ref().is_some_and(|f| f.0 != *files) || l.model.is_some() || l.looks.is_some()))?;
         if other {
             // (an error ends it)
             let _ = self.with(|_| Err::<(), _>(String::new()));

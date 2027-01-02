@@ -76,7 +76,7 @@ target_include_directories(mtmd PUBLIC ${V}/llama.cpp/tools/mtmd)
 target_include_directories(mtmd PRIVATE ${V}/llama.cpp ${V}/llama.cpp/ggml/include)
 target_compile_features(mtmd PRIVATE cxx_std_17)
 target_link_libraries(mtmd PRIVATE Threads::Threads)
-add_library(commonty_engine STATIC shim.cpp shim_eight.cpp shim_log.cpp shim_dev.cpp shim_llama.cpp shim_asr.cpp shim_net.cpp)
+add_library(commonty_engine STATIC shim.cpp shim_eight.cpp shim_log.cpp shim_dev.cpp shim_llama.cpp shim_asr.cpp shim_net.cpp shim_looks.cpp)
 target_include_directories(commonty_engine PRIVATE ${V}/whisper.cpp/include ${V}/llama.cpp/include ${V}/llama.cpp/ggml/include ${V}/llama.cpp/tools/mtmd)
 target_link_libraries(commonty_engine PUBLIC mtmd whisper llama)
 # the sums of a picture's network (shim_net.cpp) with the same instruction sets as ggml's above

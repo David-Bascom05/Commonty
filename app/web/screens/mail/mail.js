@@ -24,6 +24,7 @@ import { times, until, within } from "./snooze.js";
 import * as star from "./star.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 import * as device from "../../here.js";
+import { elsewhere } from "../../one-search.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
@@ -597,7 +598,7 @@ function drawList(from = 0) {
     if (screen.next) { items.replaceChildren(el("p", { className: "looking", role: "status", text: "Searching…" })); return; }
     const empty = view.folder === "inbox" && !view.to && !view.label && !view.filed && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box", trash: "trash", snoozed: "clock", starred: "star" }[view.folder] ?? (view.filed ? "folder" : "inbox"), title: empty ? "Inbox is empty" : screen.query ? "No messages found" : view.folder === "starred" ? "Nothing starred" : "Nothing here",
-      line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
+      line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "", ...(screen.query ? { action: elsewhere(screen.query, "mail") } : {}) }));
     return;
   }
   const dayOf = (e) => (view.folder === "snoozed" ? "" : isToday(stands(e)) ? "Today" : "Earlier");

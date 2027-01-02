@@ -121,6 +121,8 @@ crate::commands: pub fn emoji(device: State<'_, Device>, action: serde_json::Val
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn file_token(device: State<'_, Device>) -> Result<String, String>
 crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
+crate::commands: pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String>
+crate::commands: pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn git_add(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>

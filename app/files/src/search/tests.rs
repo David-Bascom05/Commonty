@@ -187,3 +187,32 @@ fn a_question_is_given_the_files_texts_as_they_are_named_now() {
     d.lock(Why::Asked);
     assert!(texts(&d, None, &mut |_| panic!("locked")).is_err());
 }
+
+#[test]
+fn files_are_found_by_name_then_by_what_they_say_and_narrowed() {
+    use commonty_app_device::find::{find, held_to, Asked, Chip, How};
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = opened(tmp.path());
+    save(&d, "plans/Garden wall.pdf", "no pdf");
+    save(&d, "notes.txt", "first\nthe garden gate\n");
+    save(&d, "plans/seeds.csv", "garden,12\n");
+    let own = format!("photos/e/{}", "ab".repeat(32));
+    save(&d, &own, "the garden, as an app keeps it");
+    read_all(&d);
+    held_to(&d, "files", "garden", &[&own]);
+    let ask = |words: &str, chips: Vec<Chip>| find(&d, Asked { app: "files".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+    let f = ask("garden", vec![]);
+    assert_eq!((f.hits[0].title.as_str(), f.hits[0].under.as_str(), f.hits[0].how, f.n), ("Garden wall.pdf", "plans", How::Named, Some(3)));
+    let notes = f.hits.iter().find(|h| h.id == "notes.txt").unwrap();
+    assert_eq!((notes.how, notes.line.as_ref().unwrap().line.as_str(), &notes.open.1["found"]["query"]), (How::Said, "the garden gate", &json!("garden")));
+    let chip = |kind: &str, value: &str| Chip { kind: kind.into(), value: value.into(), n: None };
+    assert_eq!(ask("garden", vec![chip("folder", "plans")]).n, Some(2));
+    assert_eq!(ask("", vec![chip("folder", "plans"), chip("kind", "PDF")]).hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["plans/Garden wall.pdf"]);
+    // Files' own page searches at the same time: both are answered
+    std::thread::scope(|s| {
+        let page = s.spawn(|| (0..50).for_each(|_| drop(search(&d, "gate"))));
+        (0..50).for_each(|_| assert_eq!(ask("garden", vec![]).n, Some(3)));
+        page.join().unwrap();
+    });
+}

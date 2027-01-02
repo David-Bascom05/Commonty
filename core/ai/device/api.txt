@@ -35,6 +35,7 @@ crate::worker: impl Ask
 crate::worker: impl Drop for Live
 crate::worker: impl Live
 crate::worker: impl Turn<'_>
+crate::worker: impl Turn<'_> :: pub fn ended(&self) -> bool
 crate::worker: impl Turn<'_> :: pub fn faces(&self, files: &FaceFiles) -> Result<Option<Likeness>, String>
 crate::worker: impl Turn<'_> :: pub fn hardware(&self) -> Result<Hardware, String>
 crate::worker: impl Turn<'_> :: pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String>
@@ -51,3 +52,20 @@ crate::worker: pub fn serve() -> i32
 crate::worker: pub fn serve_to(out: &mut impl Write) -> i32
 crate::worker: pub fn this_program() -> Program
 crate::worker: pub struct Worker
+crate::worker: pub use looks::
+crate::worker::looks: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LooksFile
+crate::worker::looks: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LooksFile :: pub behind: bool
+crate::worker::looks: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LooksFile :: pub path: PathBuf
+crate::worker::looks: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LooksFile :: pub words: bool
+crate::worker::looks: #[derive(Debug, PartialEq)] pub enum Not
+crate::worker::looks: #[derive(Debug, PartialEq)] pub enum Not :: Gone(String)
+crate::worker::looks: #[derive(Debug, PartialEq)] pub enum Not :: This(String)
+crate::worker::looks: impl Looking
+crate::worker::looks: impl Looking :: pub fn open(&mut self, file: &LooksFile) -> Answer
+crate::worker::looks: impl Looking :: pub fn picture(&mut self, bytes: &[u8]) -> Answer
+crate::worker::looks: impl Looking :: pub fn words(&mut self, line: &str) -> Answer
+crate::worker::looks: impl Turn<'_>
+crate::worker::looks: impl Turn<'_> :: pub fn looks(&self, file: &LooksFile) -> Result<(), String>
+crate::worker::looks: impl Turn<'_> :: pub fn picture(&self, file: &[u8]) -> Result<Small, Not>
+crate::worker::looks: impl Turn<'_> :: pub fn words(&self, line: &str) -> Result<Small, Not>
+crate::worker::looks: pub const MOST_PICTURE: usize

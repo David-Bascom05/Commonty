@@ -24,6 +24,7 @@ const PARTS: &[Line] = &[
     ("the glances", crate::photos_glance::after),
     ("the drafts", crate::photos_draft::after),
     ("People", crate::photos_people::after),
+    ("what the photos show", crate::photos_look::after),
     #[cfg(test)]
     ("the test", tests::told),
 ];

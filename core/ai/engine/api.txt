@@ -84,6 +84,7 @@ crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
 crate: pub mod asr_lang
 crate: pub mod backend
 crate: pub mod graph
+crate: pub mod looks
 crate: pub mod net
 crate: pub mod onnx
 crate: pub struct Asr
@@ -128,6 +129,18 @@ crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor
 crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub numbers: Numbers
 crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub shape: Vec<usize>
 crate::graph: pub fn count(shape: &[usize]) -> Option<usize>
+crate::looks: impl Drop for Looks
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn open(path: &Path, use_gpu: bool, threads: usize) -> Result<Looks, Error>
+crate::looks: impl Looks :: pub fn picture(&mut self, patches: &[f32]) -> Result<Vec<f32>, Error>
+crate::looks: impl Looks :: pub fn pieces(&mut self) -> Result<Vec<u8>, Error>
+crate::looks: impl Looks :: pub fn words(&mut self, ids: &[i32]) -> Result<Vec<f32>, Error>
+crate::looks: pub struct Looks
+crate::looks: pub struct Looks :: pub long: usize
+crate::looks: pub struct Looks :: pub patch: usize
+crate::looks: pub struct Looks :: pub wide: usize
+crate::looks: pub struct Looks :: pub words: bool
+crate::looks: unsafe impl Send for Looks
 crate::net: impl Drop for Net
 crate::net: impl Net
 crate::net: impl Net :: pub fn open(file: &Graph, input: [usize; 4], threads: u32) -> Result<Net, String>

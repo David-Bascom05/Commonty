@@ -34,6 +34,15 @@ commonty files list Work/
 
 Each line is the size in bytes, the time and the name.
 
+## Search
+
+```
+commonty find garden wall
+commonty find invoice --in files,mail
+```
+
+This looks in Files, Mail and Photos, or only in those after `--in`. Each needs its own switch under **Services**, and asks you the first time. Each line is the app, the id, the date, the title and what stands under it.
+
 ## Fetch a file
 
 ```
