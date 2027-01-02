@@ -227,6 +227,9 @@ window.__hands = (() => {
       return wrong;
     },
     async listed(wrong, must) {
+      // where it is, for a step that runs out of time
+      const began = performance.now(), past = [], now = (what) => { past.push(`${what} ${((performance.now() - began) / 1000).toFixed(1)} s`); window.__at = past.join(", "); };
+      now("the arrows");
       if (!viewer()) await opened();
       const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0], named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
       // the arrows between photos, by press and by key, each pointing its way
@@ -239,6 +242,7 @@ window.__hands = (() => {
       const points = (n) => new DOMMatrix(getComputedStyle(named(n, ".ph-viewer")).transform).a * new DOMMatrix(getComputedStyle(named(n, ".ph-viewer").querySelector(".icon")).transform).a;
       must(points("Next") === -points("Previous"), "both arrows point one way");
       // the details below, by the wheel
+      now("the details");
       await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 4, "--delay", 40, 5);
       if (await until(() => viewer().scrollTop > 8 && $(".ph-facts")?.children.length > 6, 3000)) {
         const facts = $(".ph-facts").textContent;
@@ -248,8 +252,8 @@ window.__hands = (() => {
       await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
       await key("0"); await until(() => !zoomed());
 
-      const enter = async () => { await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
-      const tab = async (n) => { await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
+      const enter = async () => { now("Edit"); await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
+      const tab = async (n) => { now(n); await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
       const leave = async () => { await click([...document.querySelectorAll(".ph-edit button")].find((b) => [b.textContent.trim(), b.ariaLabel].includes("Cancel"))); if (await until(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Discard"), 1000)) await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Discard")); if (!await until(() => viewer() && picture())) throw new Error("not back at the photo"); await wait(300); };
       await enter();
       const tabs = [...document.querySelectorAll(".ph-ed-parts button")];
@@ -321,6 +325,7 @@ window.__hands = (() => {
       }
       await click($(".ph-chip")); await leave();
       // and the one it took was copied
+      now("the caption");
       await key("i"); await until(() => viewer().scrollTop > 8 && $(".ph-caption textarea")); await wait(400);
       const words = $(".ph-caption textarea"); await click(words); await key("ctrl+v"); await wait(300);
       must(words.value.trim() === seen, `pasted "${words.value}", not ${seen}`);

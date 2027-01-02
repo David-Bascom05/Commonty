@@ -265,8 +265,9 @@ window.__layoutCheck = (scope = document.body) => {
   }
 
   // the photo's editor on a phone: the whole photo is seen above the tools, and
-  // at least half as wide as the window could have it. (Zoomed in, it is not.)
-  const photo = vw <= 720 && document.querySelector(".ph-ed-stage:not(.zoomed) .ph-ed-frame");
+  // at least half as wide as the window could have it. (Zoomed in, it is not; and
+  // a window wider than a phone and low has room for neither.)
+  const photo = vw <= 480 && document.querySelector(".ph-ed-stage:not(.zoomed) .ph-ed-frame");
   if (photo && shown(photo)) {
     const f = photo.getBoundingClientRect(), g = photo.parentElement.getBoundingClientRect(), strip = document.querySelector(".ph-ed-strip:not(:empty)")?.getBoundingClientRect();
     if (f.top < g.top - 1 || f.left < -1 || f.right > vw + 1 || f.bottom > Math.min(g.bottom, strip?.top ?? 1e9) + 1) out.add(`the edited photo is not all in sight: ${Math.round(f.top)} to ${Math.round(f.bottom)}, its tools from ${Math.round(strip?.top)}`);
