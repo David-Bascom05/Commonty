@@ -25,6 +25,9 @@ pub trait Rules {
     fn check(&self, action: &str, args: &Args) -> Rule;
     /// a named allow rule exists that lets a risky action run
     fn named_allow_for_risky(&self, action: &str, args: &Args) -> bool;
+    /// The screen that is open does it, saves nothing of it, and Undo there
+    /// takes it back: no card is needed, unless the turn read foreign words
+    fn at_hand(&self, _action: &str) -> bool { false }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,7 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gate {
     Run,
+    Now,
     Ask { why: AskWhy },
     Refuse,
 }
@@ -54,6 +58,9 @@ pub fn gate(a: &Action, args: &Args, rules: &dyn Rules, tainted: bool, _mode: Mo
         Rule::Deny => return Gate::Refuse,
         Rule::Ask => return Gate::Ask { why: AskWhy::ByRule },
         _ => {}
+    }
+    if rules.at_hand(&a.id) && !tainted && a.effect != Effect::Risky {
+        return Gate::Now;
     }
     let rule = rules.check(&a.id, args);
     match a.effect {
@@ -129,6 +136,11 @@ impl AskBook {
         let card = Card { ask_id: self.next, text: card_text(a, &args, why), offers_always: why != AskWhy::Foreign && a.effect != Effect::Risky };
         self.pending.insert(self.next, (a.id.clone(), args));
         card
+    }
+    /// A number for what runs without a card
+    pub fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
     }
     /// Only from the app's own button. Returns what to run, once.
     pub fn answer(&mut self, ask_id: u64, choice: Choice) -> Option<(String, Args, Choice)> {

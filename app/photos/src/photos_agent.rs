@@ -2,7 +2,7 @@
 //! agent.md): the requests commonty_agent let through, answered within the
 //! grant the person chose. A program reaches the whole library or only the
 //! albums it was given, never Hidden or Trash; it adds only with "Read and
-//! add". Everything here reads the library as the window does.
+//! add", and edits only with "Edit photos". Everything here reads the library as the window does.
 #[allow(unused_imports)]
 use crate::prelude::*;
 #[allow(unused_imports)]
@@ -16,6 +16,7 @@ use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
 use commonty_photos_store::library::{Upload, BIG};
 use crate::photos::Bring;
+use crate::photos_select::{select, selected, By};
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -46,11 +47,13 @@ struct Count {
     state: Asking,
 }
 
-/// Originals each program was given in this sitting: past each thousand,
-/// one question, and every request for an original waits on it; a Deny
-/// holds until the program is allowed Photos again or the app locks
+/// Originals each program was given in this sitting, or photos it edited:
+/// past each thousand, one question, and every request for one waits on it; a
+/// Deny holds until the program is allowed Photos again or the app locks
 #[derive(Default)]
 pub struct Originals {
+    // they are edits that are counted
+    edits: bool,
     counts: Mutex<HashMap<String, Count>>,
     answered: Condvar,
 }
@@ -63,7 +66,7 @@ impl Originals {
         loop {
             let c = m.entry(program.to_string()).or_insert_with(|| Count { allowed: every, ..Count::default() });
             match c.state {
-                Asking::Denied => return Err("not done: you said no to more originals in the Commonty app".into()),
+                Asking::Denied => return Err(format!("not done: you said no to more {} in the Commonty app", if self.edits { "edits" } else { "originals" })),
                 Asking::Pending => {
                     m = self.answered.wait(m).unwrap_or_else(|e| e.into_inner());
                 }
@@ -74,7 +77,7 @@ impl Originals {
                 Asking::Open => {
                     c.state = Asking::Pending;
                     drop(m);
-                    let yes = confirm(Risk::ExportPhotos { count: every });
+                    let yes = confirm(if self.edits { Risk::EditPhotos { count: every } } else { Risk::ExportPhotos { count: every } });
                     m = self.counts.lock().unwrap_or_else(|e| e.into_inner());
                     let c = m.entry(program.to_string()).or_default();
                     match yes {
@@ -103,18 +106,25 @@ impl Originals {
     }
 }
 
-#[derive(Default)]
-struct Counts(Arc<Originals>);
+struct Counts { originals: Arc<Originals>, edits: Arc<Originals> }
+impl Default for Counts {
+    fn default() -> Self { Counts { originals: Arc::default(), edits: Arc::new(Originals { edits: true, ..Originals::default() }) } }
+}
 impl OfSitting for Counts {
     const APP: &'static str = "photos";
 }
 impl Drop for Counts {
     // what waits for an answer waits no more
-    fn drop(&mut self) { self.0.clear(); }
+    fn drop(&mut self) { self.originals.clear(); self.edits.clear(); }
 }
 
 /// The counts of a sitting: each starts again after a lock
-pub fn originals(s: &Sitting) -> Option<Arc<Originals>> { s.memory(|c: &mut Counts| c.0.clone()) }
+pub fn originals(s: &Sitting) -> Option<Arc<Originals>> { s.memory(|c: &mut Counts| c.originals.clone()) }
+fn edits(s: &Sitting) -> Option<Arc<Originals>> { s.memory(|c: &mut Counts| c.edits.clone()) }
+/// A program allowed Photos again: both its counts start again
+pub fn allowed(s: &Sitting, program: &str) {
+    for c in [originals(s), edits(s)].into_iter().flatten() { c.allowed(program); }
+}
 
 fn id_of(s: &str) -> Result<Key, String> {
     commonty_photos_core::fingerprint::parse(s).ok_or_else(|| "not a photo's id".into())
@@ -149,13 +159,58 @@ fn write_ok(grant: &Grant) -> Result<(), String> {
     if grant.write { Ok(()) } else { Err("this program may only read Photos".into()) }
 }
 
+fn edit_ok(grant: &Grant) -> Result<(), String> {
+    if grant.edit { Ok(()) } else { Err("this program may not edit photos".into()) }
+}
+
+// the edit a photo shows, by its number: 0 as it was taken
+fn edit_of(i: &Item) -> i64 { crate::photos::shown_as(i).unwrap_or(0) }
+
+// what a tool may look at: the screen's picture, read once it is asked for
+pub(crate) struct Screen<'a> { by: By, lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key, picture: std::cell::OnceCell<Result<commonty_photos_render::RgbImage, String>> }
+impl<'a> Screen<'a> {
+    pub(crate) fn of(lib: &'a commonty_photos_store::Photos, b: Store<'a>, grant: &'a Grant, id: Key) -> Self { Self { by: By::Program(String::new()), lib, b, grant, id, picture: std::cell::OnceCell::new() } }
+    fn bytes(&self) -> Result<Vec<u8>, String> { self.lib.image(&self.b, Size::Screen, &self.id, false) }
+}
+impl commonty_photos_render::ask::Seen for Screen<'_> {
+    fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> {
+        self.picture.get_or_init(|| commonty_photos_render::source(&self.bytes()?)).as_ref().map_err(Clone::clone)
+    }
+    fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.b.0, &self.by, &self.id, id) }
+    fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
+        let item = reached(self.lib, self.grant, &id_of(id)?).filter(|i| i.media != 1).ok_or("no such photo")?;
+        let edit = commonty_photos_store::marks::read(&self.b, &item)?.edits.unwrap_or_default();
+        commonty_photos_render::drawn(&self.lib.image(&self.b, Size::Screen, &item.id, false)?, &edit, Some((item.width, item.height)))
+    }
+}
+
+// the editor's: the same tools on the edit it is at, its selections its own
+pub(crate) fn ask_window(device: &Device, id: &Key, hidden: bool, r: &mut commonty_photos_core::recipe::Recipe, tools: &serde_json::Map<String, Value>) -> Result<serde_json::Map<String, Value>, String> {
+    struct Window<'a> { device: &'a Device, id: Key, picture: commonty_photos_render::RgbImage }
+    impl commonty_photos_render::ask::Seen for Window<'_> {
+        fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { Ok(&self.picture) }
+        fn selected(&self, id: &str) -> Result<commonty_photos_select::Mask, String> { crate::photos_select::selected(self.device, &By::Window, &self.id, id) }
+        // never one in Hidden or Trash: the edit keeps it, and is seen where they are not
+        fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> {
+            let (p, id, b) = (library_of(self.device)?, id_of(id)?, Store(self.device));
+            let lib = p.read();
+            let item = lib.get(&id, false).filter(|i| i.media != 1 && i.trashed.is_none()).ok_or("no such photo")?;
+            let edit = commonty_photos_store::marks::read(&b, item)?.edits.unwrap_or_default();
+            commonty_photos_render::drawn(&lib.image(&b, Size::Screen, &id, false)?, &edit, Some((item.width, item.height)))
+        }
+    }
+    let bytes = library_of(device)?.read().image(&Store(device), Size::Screen, id, hidden)?;
+    let w = Window { device, id: *id, picture: commonty_photos_render::source(&bytes)? };
+    commonty_photos_render::ask::ask(r, tools, &w)
+}
+
 fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
         "width": i.width, "height": i.height, "favourite": i.favourite, "caption": i.caption,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
-        "edited": i.edits.is_some(),
+        "edited": i.edits.is_some(), "edit": edit_of(i),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
     })
 }
@@ -332,6 +387,63 @@ impl PhotosAgentExt for Device {
                 }
                 Ok(Reply::Json(json!({ "trashed": keys.len() })))
             }
+            Request::PhotosSelect(a) => {
+                let i = id_of(&a.id)?;
+                let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).ok_or("no such photo") };
+                may()?;
+                if a.cutout {
+                    // it is read from the original, and counts as one
+                    originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    let mask = selected(self, &By::Program(program.into()), &i, a.selection.as_deref().ok_or("say which selection")?)?;
+                    let item = may()?;
+                    let r = commonty_photos_store::marks::read(&b, &item)?.edits.unwrap_or_default();
+                    let bytes = crate::photos_select::cut(self, &item, &mask, &r)?;
+                    return Ok(Reply::Then(json!({ "selection": a.selection, "part": mask.part(), "size": bytes.len() }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                }
+                // the library is not held while the photo is looked at
+                let (mut said, mask, shade) = select(self, &By::Program(program.into()), &i, false, a.selection.as_deref(), a.how.as_deref(), &a.ask)?;
+                let bytes = { may()?; p.read().image(&b, Size::Screen, &i, false)? };
+                let bytes = commonty_photos_render::marked(&commonty_photos_render::source(&bytes)?, &mask, shade.as_ref())?;
+                said["size"] = bytes.len().into();
+                Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
+            }
+            Request::PhotosEdit(e) => {
+                edit_ok(grant)?;
+                let i = id_of(&e.id)?;
+                let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
+                let made = {
+                    // (the library as it stands, held by nobody: however long
+                    // a tool draws, nothing waits for it)
+                    let lib = p.read();
+                    let item = reached(&lib, grant, &i).ok_or("no such photo")?;
+                    if item.media == 1 { return Err("a video has no edits here".into()); }
+                    if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
+                    let was = commonty_photos_store::marks::read(&b, &item)?;
+                    let mut to = was.edits.clone().unwrap_or_default();
+                    let screen = Screen { by: By::Program(program.into()), ..Screen::of(&lib, Store(self), grant, i) };
+                    let done = commonty_photos_render::ask::ask(&mut to, &e.tools, &screen)?;
+                    if e.preview {
+                        let bytes = commonty_photos_render::edited_of(&screen.bytes()?, &to, (item.width, item.height))?;
+                        let mut said = json!({ "size": bytes.len(), "was": edit_of(&item) });
+                        for (k, v) in done { said[k] = v; }
+                        return Ok(Reply::Then(said, vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                    }
+                    (was, to, done)
+                };
+                let (was, to, done) = made;
+                // asked before the library is held (others wait on it meanwhile)
+                edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                let mut lib = p.write();
+                // the question may have stood long: still one it reaches
+                if reached(&lib, grant, &i).is_none() { return Err("no such photo".into()); }
+                // what was there stays beside it, one Undo away in the editor
+                let seen = was.unseen(&[]);
+                let before: Vec<_> = was.edits.iter().filter(|r| **r != to).cloned().collect();
+                if lib.edit_over(&b, &i, now, Some(to), was.edits.clone(), &seen, &before)?.is_some() { return Err(changed()); }
+                let mut said = json!({ "edit": lib.get(&i, false).map_or(0, edit_of) });
+                for (k, v) in done { said[k] = v; }
+                Ok(Reply::Json(said))
+            }
             _ => Err("not a Photos request".into()),
         }
     }
@@ -369,6 +481,19 @@ mod tests {
         assert!(o.take("q", 3, &mut |_| Ok(true)).is_ok(), "another program has its own count");
         o.allowed("p");
         assert!(o.take("p", 3, &mut |_| Ok(true)).is_ok(), "allowed again: counted again");
+    }
+
+    // edits are counted as originals are, and apart from them
+    #[test]
+    fn each_thousand_edits_is_asked_about() {
+        let c = Counts::default();
+        let mut asked = Vec::new();
+        for _ in 0..4 { c.edits.take("p", 3, &mut |r| { asked.push(r); Ok(true) }).unwrap(); }
+        assert_eq!(asked, [Risk::EditPhotos { count: 3 }]);
+        c.originals.take("p", 3, &mut |_| panic!("the first original")).unwrap();
+        for _ in 0..2 { c.edits.take("p", 3, &mut |_| Ok(true)).unwrap(); }
+        assert!(c.edits.take("p", 3, &mut |_| Ok(false)).unwrap_err().contains("said no"));
+        assert!(c.edits.take("p", 3, &mut |_| Ok(true)).unwrap_err().contains("more edits"), "the Deny holds");
     }
 
     #[test]

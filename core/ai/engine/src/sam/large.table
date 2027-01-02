@@ -1,0 +1,744 @@
+shape 144 2 7 2 6 36 4 23 33 43 8 4 16 8
+no_mem_embed 121536 256 1 1
+image_encoder.trunk.pos_embed 524076160 7 7 144 1
+image_encoder.trunk.pos_embed_window 837565824 8 8 144 1
+image_encoder.trunk.patch_embed.proj.weight 865292928 7 7 3 144
+image_encoder.trunk.patch_embed.proj.bias 879945856 144
+image_encoder.trunk.blocks.0.norm1.weight 893959488 144
+image_encoder.trunk.blocks.0.norm1.bias 122688 144
+image_encoder.trunk.blocks.0.attn.qkv.weight 4781056 144 432
+image_encoder.trunk.blocks.0.attn.qkv.bias 17664128 432
+image_encoder.trunk.blocks.0.attn.proj.weight 28304832 144 144
+image_encoder.trunk.blocks.0.attn.proj.bias 39033664 144
+image_encoder.trunk.blocks.0.norm2.weight 54986240 144
+image_encoder.trunk.blocks.0.norm2.bias 69609408 144
+image_encoder.trunk.blocks.0.mlp.layers.0.weight 81582976 144 576
+image_encoder.trunk.blocks.0.mlp.layers.0.bias 97866752 576
+image_encoder.trunk.blocks.0.mlp.layers.1.weight 108508032 576 144
+image_encoder.trunk.blocks.0.mlp.layers.1.bias 119486848 144
+image_encoder.trunk.blocks.1.norm1.weight 135439424 144
+image_encoder.trunk.blocks.1.norm1.bias 150062592 144
+image_encoder.trunk.blocks.1.attn.qkv.weight 162036160 144 432
+image_encoder.trunk.blocks.1.attn.qkv.bias 178236992 432
+image_encoder.trunk.blocks.1.attn.proj.weight 188877696 144 144
+image_encoder.trunk.blocks.1.attn.proj.bias 199606528 144
+image_encoder.trunk.blocks.1.norm2.weight 215559104 144
+image_encoder.trunk.blocks.1.norm2.bias 230182272 144
+image_encoder.trunk.blocks.1.mlp.layers.0.weight 242155840 144 576
+image_encoder.trunk.blocks.1.mlp.layers.0.bias 258440768 576
+image_encoder.trunk.blocks.1.mlp.layers.1.weight 269082048 576 144
+image_encoder.trunk.blocks.1.mlp.layers.1.bias 280059712 144
+image_encoder.trunk.blocks.2.norm1.weight 296012288 144
+image_encoder.trunk.blocks.2.norm1.bias 310635456 144
+image_encoder.trunk.blocks.2.attn.qkv.weight 322609024 144 864
+image_encoder.trunk.blocks.2.attn.qkv.bias 339058688 864
+image_encoder.trunk.blocks.2.attn.proj.weight 349701120 288 288
+image_encoder.trunk.blocks.2.attn.proj.bias 360678784 288
+image_encoder.trunk.blocks.2.norm2.weight 376631936 288
+image_encoder.trunk.blocks.2.norm2.bias 391256064 288
+image_encoder.trunk.blocks.2.mlp.layers.0.weight 403230208 288 1152
+image_encoder.trunk.blocks.2.mlp.layers.0.bias 420509312 1152
+image_encoder.trunk.blocks.2.mlp.layers.1.weight 431152896 1152 288
+image_encoder.trunk.blocks.2.mlp.layers.1.bias 443125888 288
+image_encoder.trunk.blocks.2.proj.weight 459079040 144 288
+image_encoder.trunk.blocks.2.proj.bias 473867520 288
+image_encoder.trunk.blocks.3.norm1.weight 485841664 288
+image_encoder.trunk.blocks.3.norm1.bias 501794816 288
+image_encoder.trunk.blocks.3.attn.qkv.weight 512434944 288 864
+image_encoder.trunk.blocks.3.attn.qkv.bias 524104512 864
+image_encoder.trunk.blocks.3.attn.proj.weight 540059968 288 288
+image_encoder.trunk.blocks.3.attn.proj.bias 555014336 288
+image_encoder.trunk.blocks.3.norm2.weight 566988480 288
+image_encoder.trunk.blocks.3.norm2.bias 582941632 288
+image_encoder.trunk.blocks.3.mlp.layers.0.weight 617483456 288 1152
+image_encoder.trunk.blocks.3.mlp.layers.0.bias 663984192 1152
+image_encoder.trunk.blocks.3.mlp.layers.1.weight 722428864 1152 288
+image_encoder.trunk.blocks.3.mlp.layers.1.bias 771588416 288
+image_encoder.trunk.blocks.4.norm1.weight 835342656 288
+image_encoder.trunk.blocks.4.norm1.bias 837602816 288
+image_encoder.trunk.blocks.4.attn.qkv.weight 838920192 288 864
+image_encoder.trunk.blocks.4.attn.qkv.bias 844516736 864
+image_encoder.trunk.blocks.4.attn.proj.weight 845054080 288 288
+image_encoder.trunk.blocks.4.attn.proj.bias 846309888 288
+image_encoder.trunk.blocks.4.norm2.weight 850783232 288
+image_encoder.trunk.blocks.4.norm2.bias 851840512 288
+image_encoder.trunk.blocks.4.mlp.layers.0.weight 854600704 288 1152
+image_encoder.trunk.blocks.4.mlp.layers.0.bias 858303872 1152
+image_encoder.trunk.blocks.4.mlp.layers.1.weight 859429120 1152 288
+image_encoder.trunk.blocks.4.mlp.layers.1.bias 865377728 288
+image_encoder.trunk.blocks.5.norm1.weight 865387584 288
+image_encoder.trunk.blocks.5.norm1.bias 866020096 288
+image_encoder.trunk.blocks.5.attn.qkv.weight 866604288 288 864
+image_encoder.trunk.blocks.5.attn.qkv.bias 869758592 864
+image_encoder.trunk.blocks.5.attn.proj.weight 871935616 288 288
+image_encoder.trunk.blocks.5.attn.proj.bias 872273088 288
+image_encoder.trunk.blocks.5.norm2.weight 873083648 288
+image_encoder.trunk.blocks.5.norm2.bias 873746176 288
+image_encoder.trunk.blocks.5.mlp.layers.0.weight 878088448 288 1152
+image_encoder.trunk.blocks.5.mlp.layers.0.bias 879946560 1152
+image_encoder.trunk.blocks.5.mlp.layers.1.weight 881007296 1152 288
+image_encoder.trunk.blocks.5.mlp.layers.1.bias 882864704 288
+image_encoder.trunk.blocks.6.norm1.weight 887206464 288
+image_encoder.trunk.blocks.6.norm1.bias 887867456 288
+image_encoder.trunk.blocks.6.attn.qkv.weight 888404032 288 864
+image_encoder.trunk.blocks.6.attn.qkv.bias 889795264 864
+image_encoder.trunk.blocks.6.attn.proj.weight 890656320 288 288
+image_encoder.trunk.blocks.6.attn.proj.bias 892074176 288
+image_encoder.trunk.blocks.6.norm2.weight 892903232 288
+image_encoder.trunk.blocks.6.norm2.bias 893960192 288
+image_encoder.trunk.blocks.6.mlp.layers.0.weight 894028672 288 1152
+image_encoder.trunk.blocks.6.mlp.layers.0.bias 895355904 1152
+image_encoder.trunk.blocks.6.mlp.layers.1.weight 895360640 1152 288
+image_encoder.trunk.blocks.6.mlp.layers.1.bias 896687872 288
+image_encoder.trunk.blocks.7.norm1.weight 896689152 288
+image_encoder.trunk.blocks.7.norm1.bias 896690432 288
+image_encoder.trunk.blocks.7.attn.qkv.weight 896691712 288 864
+image_encoder.trunk.blocks.7.attn.qkv.bias 897687168 864
+image_encoder.trunk.blocks.7.attn.proj.weight 897690752 288 288
+image_encoder.trunk.blocks.7.attn.proj.bias 123392 288
+image_encoder.trunk.blocks.7.norm2.weight 124672 288
+image_encoder.trunk.blocks.7.norm2.bias 125952 288
+image_encoder.trunk.blocks.7.mlp.layers.0.weight 127232 288 1152
+image_encoder.trunk.blocks.7.mlp.layers.0.bias 1454464 1152
+image_encoder.trunk.blocks.7.mlp.layers.1.weight 1459200 1152 288
+image_encoder.trunk.blocks.7.mlp.layers.1.bias 2786432 288
+image_encoder.trunk.blocks.8.norm1.weight 2787712 288
+image_encoder.trunk.blocks.8.norm1.bias 2788992 288
+image_encoder.trunk.blocks.8.attn.qkv.weight 2790272 288 1728
+image_encoder.trunk.blocks.8.attn.qkv.bias 5030016 1728
+image_encoder.trunk.blocks.8.attn.proj.weight 5037056 576 576
+image_encoder.trunk.blocks.8.attn.proj.bias 6364288 576
+image_encoder.trunk.blocks.8.norm2.weight 6366720 576
+image_encoder.trunk.blocks.8.norm2.bias 6369152 576
+image_encoder.trunk.blocks.8.mlp.layers.0.weight 6371584 576 2304
+image_encoder.trunk.blocks.8.mlp.layers.0.bias 11680128 2304
+image_encoder.trunk.blocks.8.mlp.layers.1.weight 11689472 2304 576
+image_encoder.trunk.blocks.8.mlp.layers.1.bias 16998016 576
+image_encoder.trunk.blocks.8.proj.weight 17000448 288 576
+image_encoder.trunk.blocks.8.proj.bias 17665984 576
+image_encoder.trunk.blocks.9.norm1.weight 17668416 576
+image_encoder.trunk.blocks.9.norm1.bias 17670848 576
+image_encoder.trunk.blocks.9.attn.qkv.weight 17673280 576 1728
+image_encoder.trunk.blocks.9.attn.qkv.bias 21654720 1728
+image_encoder.trunk.blocks.9.attn.proj.weight 21661760 576 576
+image_encoder.trunk.blocks.9.attn.proj.bias 22988992 576
+image_encoder.trunk.blocks.9.norm2.weight 22991424 576
+image_encoder.trunk.blocks.9.norm2.bias 22993856 576
+image_encoder.trunk.blocks.9.mlp.layers.0.weight 22996288 576 2304
+image_encoder.trunk.blocks.9.mlp.layers.0.bias 28387904 2304
+image_encoder.trunk.blocks.9.mlp.layers.1.weight 28397248 2304 576
+image_encoder.trunk.blocks.9.mlp.layers.1.bias 33705792 576
+image_encoder.trunk.blocks.10.norm1.weight 33708224 576
+image_encoder.trunk.blocks.10.norm1.bias 33710656 576
+image_encoder.trunk.blocks.10.attn.qkv.weight 33713088 576 1728
+image_encoder.trunk.blocks.10.attn.qkv.bias 37694528 1728
+image_encoder.trunk.blocks.10.attn.proj.weight 37701568 576 576
+image_encoder.trunk.blocks.10.attn.proj.bias 39028800 576
+image_encoder.trunk.blocks.10.norm2.weight 39031232 576
+image_encoder.trunk.blocks.10.norm2.bias 39034368 576
+image_encoder.trunk.blocks.10.mlp.layers.0.weight 39036800 576 2304
+image_encoder.trunk.blocks.10.mlp.layers.0.bias 44345344 2304
+image_encoder.trunk.blocks.10.mlp.layers.1.weight 44354688 2304 576
+image_encoder.trunk.blocks.10.mlp.layers.1.bias 49663232 576
+image_encoder.trunk.blocks.11.norm1.weight 49665664 576
+image_encoder.trunk.blocks.11.norm1.bias 49668096 576
+image_encoder.trunk.blocks.11.attn.qkv.weight 49670528 576 1728
+image_encoder.trunk.blocks.11.attn.qkv.bias 53651968 1728
+image_encoder.trunk.blocks.11.attn.proj.weight 53659008 576 576
+image_encoder.trunk.blocks.11.attn.proj.bias 54986944 576
+image_encoder.trunk.blocks.11.norm2.weight 54989376 576
+image_encoder.trunk.blocks.11.norm2.bias 54991808 576
+image_encoder.trunk.blocks.11.mlp.layers.0.weight 54994240 576 2304
+image_encoder.trunk.blocks.11.mlp.layers.0.bias 60302784 2304
+image_encoder.trunk.blocks.11.mlp.layers.1.weight 60312128 2304 576
+image_encoder.trunk.blocks.11.mlp.layers.1.bias 65620672 576
+image_encoder.trunk.blocks.12.norm1.weight 65623104 576
+image_encoder.trunk.blocks.12.norm1.bias 65625536 576
+image_encoder.trunk.blocks.12.attn.qkv.weight 65627968 576 1728
+image_encoder.trunk.blocks.12.attn.qkv.bias 69610112 1728
+image_encoder.trunk.blocks.12.attn.proj.weight 69617152 576 576
+image_encoder.trunk.blocks.12.attn.proj.bias 70944384 576
+image_encoder.trunk.blocks.12.norm2.weight 70946816 576
+image_encoder.trunk.blocks.12.norm2.bias 70949248 576
+image_encoder.trunk.blocks.12.mlp.layers.0.weight 70951680 576 2304
+image_encoder.trunk.blocks.12.mlp.layers.0.bias 76260224 2304
+image_encoder.trunk.blocks.12.mlp.layers.1.weight 76269568 2304 576
+image_encoder.trunk.blocks.12.mlp.layers.1.bias 81578112 576
+image_encoder.trunk.blocks.13.norm1.weight 81580544 576
+image_encoder.trunk.blocks.13.norm1.bias 81914880 576
+image_encoder.trunk.blocks.13.attn.qkv.weight 81917312 576 1728
+image_encoder.trunk.blocks.13.attn.qkv.bias 85898752 1728
+image_encoder.trunk.blocks.13.attn.proj.weight 85905792 576 576
+image_encoder.trunk.blocks.13.attn.proj.bias 87233024 576
+image_encoder.trunk.blocks.13.norm2.weight 87235456 576
+image_encoder.trunk.blocks.13.norm2.bias 87237888 576
+image_encoder.trunk.blocks.13.mlp.layers.0.weight 87240320 576 2304
+image_encoder.trunk.blocks.13.mlp.layers.0.bias 92548864 2304
+image_encoder.trunk.blocks.13.mlp.layers.1.weight 92558208 2304 576
+image_encoder.trunk.blocks.13.mlp.layers.1.bias 97869184 576
+image_encoder.trunk.blocks.14.norm1.weight 97871616 576
+image_encoder.trunk.blocks.14.norm1.bias 97874048 576
+image_encoder.trunk.blocks.14.attn.qkv.weight 97876480 576 1728
+image_encoder.trunk.blocks.14.attn.qkv.bias 101857920 1728
+image_encoder.trunk.blocks.14.attn.proj.weight 101864960 576 576
+image_encoder.trunk.blocks.14.attn.proj.bias 103192192 576
+image_encoder.trunk.blocks.14.norm2.weight 103194624 576
+image_encoder.trunk.blocks.14.norm2.bias 103197056 576
+image_encoder.trunk.blocks.14.mlp.layers.0.weight 103199488 576 2304
+image_encoder.trunk.blocks.14.mlp.layers.0.bias 108839936 2304
+image_encoder.trunk.blocks.14.mlp.layers.1.weight 108849280 2304 576
+image_encoder.trunk.blocks.14.mlp.layers.1.bias 114157824 576
+image_encoder.trunk.blocks.15.norm1.weight 114160256 576
+image_encoder.trunk.blocks.15.norm1.bias 114162688 576
+image_encoder.trunk.blocks.15.attn.qkv.weight 114165120 576 1728
+image_encoder.trunk.blocks.15.attn.qkv.bias 118146560 1728
+image_encoder.trunk.blocks.15.attn.proj.weight 118153600 576 576
+image_encoder.trunk.blocks.15.attn.proj.bias 119480832 576
+image_encoder.trunk.blocks.15.norm2.weight 119483264 576
+image_encoder.trunk.blocks.15.norm2.bias 119487552 576
+image_encoder.trunk.blocks.15.mlp.layers.0.weight 119489984 576 2304
+image_encoder.trunk.blocks.15.mlp.layers.0.bias 124798528 2304
+image_encoder.trunk.blocks.15.mlp.layers.1.weight 124807872 2304 576
+image_encoder.trunk.blocks.15.mlp.layers.1.bias 130116416 576
+image_encoder.trunk.blocks.16.norm1.weight 130118848 576
+image_encoder.trunk.blocks.16.norm1.bias 130121280 576
+image_encoder.trunk.blocks.16.attn.qkv.weight 130123712 576 1728
+image_encoder.trunk.blocks.16.attn.qkv.bias 134105152 1728
+image_encoder.trunk.blocks.16.attn.proj.weight 134112192 576 576
+image_encoder.trunk.blocks.16.attn.proj.bias 135440128 576
+image_encoder.trunk.blocks.16.norm2.weight 135442560 576
+image_encoder.trunk.blocks.16.norm2.bias 135444992 576
+image_encoder.trunk.blocks.16.mlp.layers.0.weight 135447424 576 2304
+image_encoder.trunk.blocks.16.mlp.layers.0.bias 140755968 2304
+image_encoder.trunk.blocks.16.mlp.layers.1.weight 140765312 2304 576
+image_encoder.trunk.blocks.16.mlp.layers.1.bias 146073856 576
+image_encoder.trunk.blocks.17.norm1.weight 146076288 576
+image_encoder.trunk.blocks.17.norm1.bias 146078720 576
+image_encoder.trunk.blocks.17.attn.qkv.weight 146081152 576 1728
+image_encoder.trunk.blocks.17.attn.qkv.bias 150063296 1728
+image_encoder.trunk.blocks.17.attn.proj.weight 150070336 576 576
+image_encoder.trunk.blocks.17.attn.proj.bias 151397568 576
+image_encoder.trunk.blocks.17.norm2.weight 151400000 576
+image_encoder.trunk.blocks.17.norm2.bias 151402432 576
+image_encoder.trunk.blocks.17.mlp.layers.0.weight 151404864 576 2304
+image_encoder.trunk.blocks.17.mlp.layers.0.bias 156713408 2304
+image_encoder.trunk.blocks.17.mlp.layers.1.weight 156722752 2304 576
+image_encoder.trunk.blocks.17.mlp.layers.1.bias 162031296 576
+image_encoder.trunk.blocks.18.norm1.weight 162033728 576
+image_encoder.trunk.blocks.18.norm1.bias 162285120 576
+image_encoder.trunk.blocks.18.attn.qkv.weight 162287552 576 1728
+image_encoder.trunk.blocks.18.attn.qkv.bias 166268992 1728
+image_encoder.trunk.blocks.18.attn.proj.weight 166276032 576 576
+image_encoder.trunk.blocks.18.attn.proj.bias 167603264 576
+image_encoder.trunk.blocks.18.norm2.weight 167605696 576
+image_encoder.trunk.blocks.18.norm2.bias 167608128 576
+image_encoder.trunk.blocks.18.mlp.layers.0.weight 167610560 576 2304
+image_encoder.trunk.blocks.18.mlp.layers.0.bias 172919104 2304
+image_encoder.trunk.blocks.18.mlp.layers.1.weight 172928448 2304 576
+image_encoder.trunk.blocks.18.mlp.layers.1.bias 178238848 576
+image_encoder.trunk.blocks.19.norm1.weight 178241280 576
+image_encoder.trunk.blocks.19.norm1.bias 178243712 576
+image_encoder.trunk.blocks.19.attn.qkv.weight 178246144 576 1728
+image_encoder.trunk.blocks.19.attn.qkv.bias 182227584 1728
+image_encoder.trunk.blocks.19.attn.proj.weight 182234624 576 576
+image_encoder.trunk.blocks.19.attn.proj.bias 183561856 576
+image_encoder.trunk.blocks.19.norm2.weight 183564288 576
+image_encoder.trunk.blocks.19.norm2.bias 183566720 576
+image_encoder.trunk.blocks.19.mlp.layers.0.weight 183569152 576 2304
+image_encoder.trunk.blocks.19.mlp.layers.0.bias 188960768 2304
+image_encoder.trunk.blocks.19.mlp.layers.1.weight 188970112 2304 576
+image_encoder.trunk.blocks.19.mlp.layers.1.bias 194278656 576
+image_encoder.trunk.blocks.20.norm1.weight 194281088 576
+image_encoder.trunk.blocks.20.norm1.bias 194283520 576
+image_encoder.trunk.blocks.20.attn.qkv.weight 194285952 576 1728
+image_encoder.trunk.blocks.20.attn.qkv.bias 198267392 1728
+image_encoder.trunk.blocks.20.attn.proj.weight 198274432 576 576
+image_encoder.trunk.blocks.20.attn.proj.bias 199601664 576
+image_encoder.trunk.blocks.20.norm2.weight 199604096 576
+image_encoder.trunk.blocks.20.norm2.bias 199607232 576
+image_encoder.trunk.blocks.20.mlp.layers.0.weight 199609664 576 2304
+image_encoder.trunk.blocks.20.mlp.layers.0.bias 204918208 2304
+image_encoder.trunk.blocks.20.mlp.layers.1.weight 204927552 2304 576
+image_encoder.trunk.blocks.20.mlp.layers.1.bias 210236096 576
+image_encoder.trunk.blocks.21.norm1.weight 210238528 576
+image_encoder.trunk.blocks.21.norm1.bias 210240960 576
+image_encoder.trunk.blocks.21.attn.qkv.weight 210243392 576 1728
+image_encoder.trunk.blocks.21.attn.qkv.bias 214224832 1728
+image_encoder.trunk.blocks.21.attn.proj.weight 214231872 576 576
+image_encoder.trunk.blocks.21.attn.proj.bias 215559808 576
+image_encoder.trunk.blocks.21.norm2.weight 215562240 576
+image_encoder.trunk.blocks.21.norm2.bias 215564672 576
+image_encoder.trunk.blocks.21.mlp.layers.0.weight 215567104 576 2304
+image_encoder.trunk.blocks.21.mlp.layers.0.bias 220875648 2304
+image_encoder.trunk.blocks.21.mlp.layers.1.weight 220884992 2304 576
+image_encoder.trunk.blocks.21.mlp.layers.1.bias 226193536 576
+image_encoder.trunk.blocks.22.norm1.weight 226195968 576
+image_encoder.trunk.blocks.22.norm1.bias 226198400 576
+image_encoder.trunk.blocks.22.attn.qkv.weight 226200832 576 1728
+image_encoder.trunk.blocks.22.attn.qkv.bias 230182976 1728
+image_encoder.trunk.blocks.22.attn.proj.weight 230190016 576 576
+image_encoder.trunk.blocks.22.attn.proj.bias 231517248 576
+image_encoder.trunk.blocks.22.norm2.weight 231519680 576
+image_encoder.trunk.blocks.22.norm2.bias 231522112 576
+image_encoder.trunk.blocks.22.mlp.layers.0.weight 231524544 576 2304
+image_encoder.trunk.blocks.22.mlp.layers.0.bias 236833088 2304
+image_encoder.trunk.blocks.22.mlp.layers.1.weight 236842432 2304 576
+image_encoder.trunk.blocks.22.mlp.layers.1.bias 242150976 576
+image_encoder.trunk.blocks.23.norm1.weight 242153408 576
+image_encoder.trunk.blocks.23.norm1.bias 242487744 576
+image_encoder.trunk.blocks.23.attn.qkv.weight 242490176 576 1728
+image_encoder.trunk.blocks.23.attn.qkv.bias 246471616 1728
+image_encoder.trunk.blocks.23.attn.proj.weight 246478656 576 576
+image_encoder.trunk.blocks.23.attn.proj.bias 247805888 576
+image_encoder.trunk.blocks.23.norm2.weight 247808320 576
+image_encoder.trunk.blocks.23.norm2.bias 247810752 576
+image_encoder.trunk.blocks.23.mlp.layers.0.weight 247813184 576 2304
+image_encoder.trunk.blocks.23.mlp.layers.0.bias 253121728 2304
+image_encoder.trunk.blocks.23.mlp.layers.1.weight 253131072 2304 576
+image_encoder.trunk.blocks.23.mlp.layers.1.bias 258443200 576
+image_encoder.trunk.blocks.24.norm1.weight 258445632 576
+image_encoder.trunk.blocks.24.norm1.bias 258448064 576
+image_encoder.trunk.blocks.24.attn.qkv.weight 258450496 576 1728
+image_encoder.trunk.blocks.24.attn.qkv.bias 262431936 1728
+image_encoder.trunk.blocks.24.attn.proj.weight 262438976 576 576
+image_encoder.trunk.blocks.24.attn.proj.bias 263766208 576
+image_encoder.trunk.blocks.24.norm2.weight 263768640 576
+image_encoder.trunk.blocks.24.norm2.bias 263771072 576
+image_encoder.trunk.blocks.24.mlp.layers.0.weight 263773504 576 2304
+image_encoder.trunk.blocks.24.mlp.layers.0.bias 269413952 2304
+image_encoder.trunk.blocks.24.mlp.layers.1.weight 269423296 2304 576
+image_encoder.trunk.blocks.24.mlp.layers.1.bias 274731840 576
+image_encoder.trunk.blocks.25.norm1.weight 274734272 576
+image_encoder.trunk.blocks.25.norm1.bias 274736704 576
+image_encoder.trunk.blocks.25.attn.qkv.weight 274739136 576 1728
+image_encoder.trunk.blocks.25.attn.qkv.bias 278720576 1728
+image_encoder.trunk.blocks.25.attn.proj.weight 278727616 576 576
+image_encoder.trunk.blocks.25.attn.proj.bias 280054848 576
+image_encoder.trunk.blocks.25.norm2.weight 280057280 576
+image_encoder.trunk.blocks.25.norm2.bias 280060416 576
+image_encoder.trunk.blocks.25.mlp.layers.0.weight 280062848 576 2304
+image_encoder.trunk.blocks.25.mlp.layers.0.bias 285371392 2304
+image_encoder.trunk.blocks.25.mlp.layers.1.weight 285380736 2304 576
+image_encoder.trunk.blocks.25.mlp.layers.1.bias 290689280 576
+image_encoder.trunk.blocks.26.norm1.weight 290691712 576
+image_encoder.trunk.blocks.26.norm1.bias 290694144 576
+image_encoder.trunk.blocks.26.attn.qkv.weight 290696576 576 1728
+image_encoder.trunk.blocks.26.attn.qkv.bias 294678016 1728
+image_encoder.trunk.blocks.26.attn.proj.weight 294685056 576 576
+image_encoder.trunk.blocks.26.attn.proj.bias 296012992 576
+image_encoder.trunk.blocks.26.norm2.weight 296015424 576
+image_encoder.trunk.blocks.26.norm2.bias 296017856 576
+image_encoder.trunk.blocks.26.mlp.layers.0.weight 296020288 576 2304
+image_encoder.trunk.blocks.26.mlp.layers.0.bias 301328832 2304
+image_encoder.trunk.blocks.26.mlp.layers.1.weight 301338176 2304 576
+image_encoder.trunk.blocks.26.mlp.layers.1.bias 306646720 576
+image_encoder.trunk.blocks.27.norm1.weight 306649152 576
+image_encoder.trunk.blocks.27.norm1.bias 306651584 576
+image_encoder.trunk.blocks.27.attn.qkv.weight 306654016 576 1728
+image_encoder.trunk.blocks.27.attn.qkv.bias 310636160 1728
+image_encoder.trunk.blocks.27.attn.proj.weight 310643200 576 576
+image_encoder.trunk.blocks.27.attn.proj.bias 311970432 576
+image_encoder.trunk.blocks.27.norm2.weight 311972864 576
+image_encoder.trunk.blocks.27.norm2.bias 311975296 576
+image_encoder.trunk.blocks.27.mlp.layers.0.weight 311977728 576 2304
+image_encoder.trunk.blocks.27.mlp.layers.0.bias 317286272 2304
+image_encoder.trunk.blocks.27.mlp.layers.1.weight 317295616 2304 576
+image_encoder.trunk.blocks.27.mlp.layers.1.bias 322604160 576
+image_encoder.trunk.blocks.28.norm1.weight 322606592 576
+image_encoder.trunk.blocks.28.norm1.bias 323106816 576
+image_encoder.trunk.blocks.28.attn.qkv.weight 323109248 576 1728
+image_encoder.trunk.blocks.28.attn.qkv.bias 327090688 1728
+image_encoder.trunk.blocks.28.attn.proj.weight 327097728 576 576
+image_encoder.trunk.blocks.28.attn.proj.bias 328424960 576
+image_encoder.trunk.blocks.28.norm2.weight 328427392 576
+image_encoder.trunk.blocks.28.norm2.bias 328429824 576
+image_encoder.trunk.blocks.28.mlp.layers.0.weight 328432256 576 2304
+image_encoder.trunk.blocks.28.mlp.layers.0.bias 333740800 2304
+image_encoder.trunk.blocks.28.mlp.layers.1.weight 333750144 2304 576
+image_encoder.trunk.blocks.28.mlp.layers.1.bias 339062272 576
+image_encoder.trunk.blocks.29.norm1.weight 339064704 576
+image_encoder.trunk.blocks.29.norm1.bias 339067136 576
+image_encoder.trunk.blocks.29.attn.qkv.weight 339069568 576 1728
+image_encoder.trunk.blocks.29.attn.qkv.bias 343051008 1728
+image_encoder.trunk.blocks.29.attn.proj.weight 343058048 576 576
+image_encoder.trunk.blocks.29.attn.proj.bias 344385280 576
+image_encoder.trunk.blocks.29.norm2.weight 344387712 576
+image_encoder.trunk.blocks.29.norm2.bias 344390144 576
+image_encoder.trunk.blocks.29.mlp.layers.0.weight 344392576 576 2304
+image_encoder.trunk.blocks.29.mlp.layers.0.bias 350033024 2304
+image_encoder.trunk.blocks.29.mlp.layers.1.weight 350042368 2304 576
+image_encoder.trunk.blocks.29.mlp.layers.1.bias 355350912 576
+image_encoder.trunk.blocks.30.norm1.weight 355353344 576
+image_encoder.trunk.blocks.30.norm1.bias 355355776 576
+image_encoder.trunk.blocks.30.attn.qkv.weight 355358208 576 1728
+image_encoder.trunk.blocks.30.attn.qkv.bias 359339648 1728
+image_encoder.trunk.blocks.30.attn.proj.weight 359346688 576 576
+image_encoder.trunk.blocks.30.attn.proj.bias 360673920 576
+image_encoder.trunk.blocks.30.norm2.weight 360676352 576
+image_encoder.trunk.blocks.30.norm2.bias 360680064 576
+image_encoder.trunk.blocks.30.mlp.layers.0.weight 360682496 576 2304
+image_encoder.trunk.blocks.30.mlp.layers.0.bias 365991040 2304
+image_encoder.trunk.blocks.30.mlp.layers.1.weight 366000384 2304 576
+image_encoder.trunk.blocks.30.mlp.layers.1.bias 371308928 576
+image_encoder.trunk.blocks.31.norm1.weight 371311360 576
+image_encoder.trunk.blocks.31.norm1.bias 371313792 576
+image_encoder.trunk.blocks.31.attn.qkv.weight 371316224 576 1728
+image_encoder.trunk.blocks.31.attn.qkv.bias 375297664 1728
+image_encoder.trunk.blocks.31.attn.proj.weight 375304704 576 576
+image_encoder.trunk.blocks.31.attn.proj.bias 376633216 576
+image_encoder.trunk.blocks.31.norm2.weight 376635648 576
+image_encoder.trunk.blocks.31.norm2.bias 376638080 576
+image_encoder.trunk.blocks.31.mlp.layers.0.weight 376640512 576 2304
+image_encoder.trunk.blocks.31.mlp.layers.0.bias 381949056 2304
+image_encoder.trunk.blocks.31.mlp.layers.1.weight 381958400 2304 576
+image_encoder.trunk.blocks.31.mlp.layers.1.bias 387266944 576
+image_encoder.trunk.blocks.32.norm1.weight 387269376 576
+image_encoder.trunk.blocks.32.norm1.bias 387271808 576
+image_encoder.trunk.blocks.32.attn.qkv.weight 387274240 576 1728
+image_encoder.trunk.blocks.32.attn.qkv.bias 391257344 1728
+image_encoder.trunk.blocks.32.attn.proj.weight 391264384 576 576
+image_encoder.trunk.blocks.32.attn.proj.bias 392591616 576
+image_encoder.trunk.blocks.32.norm2.weight 392594048 576
+image_encoder.trunk.blocks.32.norm2.bias 392596480 576
+image_encoder.trunk.blocks.32.mlp.layers.0.weight 392598912 576 2304
+image_encoder.trunk.blocks.32.mlp.layers.0.bias 397907456 2304
+image_encoder.trunk.blocks.32.mlp.layers.1.weight 397916800 2304 576
+image_encoder.trunk.blocks.32.mlp.layers.1.bias 403225344 576
+image_encoder.trunk.blocks.33.norm1.weight 403227776 576
+image_encoder.trunk.blocks.33.norm1.bias 404557440 576
+image_encoder.trunk.blocks.33.attn.qkv.weight 404559872 576 1728
+image_encoder.trunk.blocks.33.attn.qkv.bias 408541312 1728
+image_encoder.trunk.blocks.33.attn.proj.weight 408548352 576 576
+image_encoder.trunk.blocks.33.attn.proj.bias 409875584 576
+image_encoder.trunk.blocks.33.norm2.weight 409878016 576
+image_encoder.trunk.blocks.33.norm2.bias 409880448 576
+image_encoder.trunk.blocks.33.mlp.layers.0.weight 409882880 576 2304
+image_encoder.trunk.blocks.33.mlp.layers.0.bias 415191424 2304
+image_encoder.trunk.blocks.33.mlp.layers.1.weight 415200768 2304 576
+image_encoder.trunk.blocks.33.mlp.layers.1.bias 420514048 576
+image_encoder.trunk.blocks.34.norm1.weight 420516480 576
+image_encoder.trunk.blocks.34.norm1.bias 420518912 576
+image_encoder.trunk.blocks.34.attn.qkv.weight 420521344 576 1728
+image_encoder.trunk.blocks.34.attn.qkv.bias 424502784 1728
+image_encoder.trunk.blocks.34.attn.proj.weight 424509824 576 576
+image_encoder.trunk.blocks.34.attn.proj.bias 425837056 576
+image_encoder.trunk.blocks.34.norm2.weight 425839488 576
+image_encoder.trunk.blocks.34.norm2.bias 425841920 576
+image_encoder.trunk.blocks.34.mlp.layers.0.weight 425844352 576 2304
+image_encoder.trunk.blocks.34.mlp.layers.0.bias 432480128 2304
+image_encoder.trunk.blocks.34.mlp.layers.1.weight 432489472 2304 576
+image_encoder.trunk.blocks.34.mlp.layers.1.bias 437798016 576
+image_encoder.trunk.blocks.35.norm1.weight 437800448 576
+image_encoder.trunk.blocks.35.norm1.bias 437802880 576
+image_encoder.trunk.blocks.35.attn.qkv.weight 437805312 576 1728
+image_encoder.trunk.blocks.35.attn.qkv.bias 441786752 1728
+image_encoder.trunk.blocks.35.attn.proj.weight 441793792 576 576
+image_encoder.trunk.blocks.35.attn.proj.bias 443121024 576
+image_encoder.trunk.blocks.35.norm2.weight 443123456 576
+image_encoder.trunk.blocks.35.norm2.bias 443127168 576
+image_encoder.trunk.blocks.35.mlp.layers.0.weight 443129600 576 2304
+image_encoder.trunk.blocks.35.mlp.layers.0.bias 448438144 2304
+image_encoder.trunk.blocks.35.mlp.layers.1.weight 448447488 2304 576
+image_encoder.trunk.blocks.35.mlp.layers.1.bias 453756032 576
+image_encoder.trunk.blocks.36.norm1.weight 453758464 576
+image_encoder.trunk.blocks.36.norm1.bias 453760896 576
+image_encoder.trunk.blocks.36.attn.qkv.weight 453763328 576 1728
+image_encoder.trunk.blocks.36.attn.qkv.bias 457744768 1728
+image_encoder.trunk.blocks.36.attn.proj.weight 457751808 576 576
+image_encoder.trunk.blocks.36.attn.proj.bias 459245056 576
+image_encoder.trunk.blocks.36.norm2.weight 459247488 576
+image_encoder.trunk.blocks.36.norm2.bias 459249920 576
+image_encoder.trunk.blocks.36.mlp.layers.0.weight 459252352 576 2304
+image_encoder.trunk.blocks.36.mlp.layers.0.bias 464560896 2304
+image_encoder.trunk.blocks.36.mlp.layers.1.weight 464570240 2304 576
+image_encoder.trunk.blocks.36.mlp.layers.1.bias 469878784 576
+image_encoder.trunk.blocks.37.norm1.weight 469881216 576
+image_encoder.trunk.blocks.37.norm1.bias 469883648 576
+image_encoder.trunk.blocks.37.attn.qkv.weight 469886080 576 1728
+image_encoder.trunk.blocks.37.attn.qkv.bias 473868800 1728
+image_encoder.trunk.blocks.37.attn.proj.weight 473875840 576 576
+image_encoder.trunk.blocks.37.attn.proj.bias 475203072 576
+image_encoder.trunk.blocks.37.norm2.weight 475205504 576
+image_encoder.trunk.blocks.37.norm2.bias 475207936 576
+image_encoder.trunk.blocks.37.mlp.layers.0.weight 475210368 576 2304
+image_encoder.trunk.blocks.37.mlp.layers.0.bias 480518912 2304
+image_encoder.trunk.blocks.37.mlp.layers.1.weight 480528256 2304 576
+image_encoder.trunk.blocks.37.mlp.layers.1.bias 485836800 576
+image_encoder.trunk.blocks.38.norm1.weight 485839232 576
+image_encoder.trunk.blocks.38.norm1.bias 485842944 576
+image_encoder.trunk.blocks.38.attn.qkv.weight 485845376 576 1728
+image_encoder.trunk.blocks.38.attn.qkv.bias 489826816 1728
+image_encoder.trunk.blocks.38.attn.proj.weight 489833856 576 576
+image_encoder.trunk.blocks.38.attn.proj.bias 491161088 576
+image_encoder.trunk.blocks.38.norm2.weight 491163520 576
+image_encoder.trunk.blocks.38.norm2.bias 491165952 576
+image_encoder.trunk.blocks.38.mlp.layers.0.weight 491168384 576 2304
+image_encoder.trunk.blocks.38.mlp.layers.0.bias 496476928 2304
+image_encoder.trunk.blocks.38.mlp.layers.1.weight 496486272 2304 576
+image_encoder.trunk.blocks.38.mlp.layers.1.bias 501796096 576
+image_encoder.trunk.blocks.39.norm1.weight 501798528 576
+image_encoder.trunk.blocks.39.norm1.bias 501800960 576
+image_encoder.trunk.blocks.39.attn.qkv.weight 501803392 576 1728
+image_encoder.trunk.blocks.39.attn.qkv.bias 505784832 1728
+image_encoder.trunk.blocks.39.attn.proj.weight 505791872 576 576
+image_encoder.trunk.blocks.39.attn.proj.bias 507119104 576
+image_encoder.trunk.blocks.39.norm2.weight 507121536 576
+image_encoder.trunk.blocks.39.norm2.bias 507123968 576
+image_encoder.trunk.blocks.39.mlp.layers.0.weight 507126400 576 2304
+image_encoder.trunk.blocks.39.mlp.layers.0.bias 513430400 2304
+image_encoder.trunk.blocks.39.mlp.layers.1.weight 513439744 2304 576
+image_encoder.trunk.blocks.39.mlp.layers.1.bias 518748288 576
+image_encoder.trunk.blocks.40.norm1.weight 518750720 576
+image_encoder.trunk.blocks.40.norm1.bias 518753152 576
+image_encoder.trunk.blocks.40.attn.qkv.weight 518755584 576 1728
+image_encoder.trunk.blocks.40.attn.qkv.bias 522737024 1728
+image_encoder.trunk.blocks.40.attn.proj.weight 522744064 576 576
+image_encoder.trunk.blocks.40.attn.proj.bias 524071296 576
+image_encoder.trunk.blocks.40.norm2.weight 524073728 576
+image_encoder.trunk.blocks.40.norm2.bias 524108096 576
+image_encoder.trunk.blocks.40.mlp.layers.0.weight 524110528 576 2304
+image_encoder.trunk.blocks.40.mlp.layers.0.bias 529419072 2304
+image_encoder.trunk.blocks.40.mlp.layers.1.weight 529428416 2304 576
+image_encoder.trunk.blocks.40.mlp.layers.1.bias 534736960 576
+image_encoder.trunk.blocks.41.norm1.weight 534739392 576
+image_encoder.trunk.blocks.41.norm1.bias 534741824 576
+image_encoder.trunk.blocks.41.attn.qkv.weight 534744256 576 1728
+image_encoder.trunk.blocks.41.attn.qkv.bias 538725696 1728
+image_encoder.trunk.blocks.41.attn.proj.weight 538732736 576 576
+image_encoder.trunk.blocks.41.attn.proj.bias 540391872 576
+image_encoder.trunk.blocks.41.norm2.weight 540394304 576
+image_encoder.trunk.blocks.41.norm2.bias 540396736 576
+image_encoder.trunk.blocks.41.mlp.layers.0.weight 540399168 576 2304
+image_encoder.trunk.blocks.41.mlp.layers.0.bias 545707712 2304
+image_encoder.trunk.blocks.41.mlp.layers.1.weight 545717056 2304 576
+image_encoder.trunk.blocks.41.mlp.layers.1.bias 551025600 576
+image_encoder.trunk.blocks.42.norm1.weight 551028032 576
+image_encoder.trunk.blocks.42.norm1.bias 551030464 576
+image_encoder.trunk.blocks.42.attn.qkv.weight 551032896 576 1728
+image_encoder.trunk.blocks.42.attn.qkv.bias 555015616 1728
+image_encoder.trunk.blocks.42.attn.proj.weight 555022656 576 576
+image_encoder.trunk.blocks.42.attn.proj.bias 556349888 576
+image_encoder.trunk.blocks.42.norm2.weight 556352320 576
+image_encoder.trunk.blocks.42.norm2.bias 556354752 576
+image_encoder.trunk.blocks.42.mlp.layers.0.weight 556357184 576 2304
+image_encoder.trunk.blocks.42.mlp.layers.0.bias 561665728 2304
+image_encoder.trunk.blocks.42.mlp.layers.1.weight 561675072 2304 576
+image_encoder.trunk.blocks.42.mlp.layers.1.bias 566983616 576
+image_encoder.trunk.blocks.43.norm1.weight 566986048 576
+image_encoder.trunk.blocks.43.norm1.bias 566989760 576
+image_encoder.trunk.blocks.43.attn.qkv.weight 566992192 576 1728
+image_encoder.trunk.blocks.43.attn.qkv.bias 570973632 1728
+image_encoder.trunk.blocks.43.attn.proj.weight 570980672 576 576
+image_encoder.trunk.blocks.43.attn.proj.bias 572307904 576
+image_encoder.trunk.blocks.43.norm2.weight 572310336 576
+image_encoder.trunk.blocks.43.norm2.bias 572312768 576
+image_encoder.trunk.blocks.43.mlp.layers.0.weight 572315200 576 2304
+image_encoder.trunk.blocks.43.mlp.layers.0.bias 577623744 2304
+image_encoder.trunk.blocks.43.mlp.layers.1.weight 577633088 2304 576
+image_encoder.trunk.blocks.43.mlp.layers.1.bias 582942912 576
+image_encoder.trunk.blocks.44.norm1.weight 582945344 576
+image_encoder.trunk.blocks.44.norm1.bias 582947776 576
+image_encoder.trunk.blocks.44.attn.qkv.weight 582950208 576 3456
+image_encoder.trunk.blocks.44.attn.qkv.bias 590912960 3456
+image_encoder.trunk.blocks.44.attn.proj.weight 590926912 1152 1152
+image_encoder.trunk.blocks.44.attn.proj.bias 596235456 1152
+image_encoder.trunk.blocks.44.norm2.weight 596240192 1152
+image_encoder.trunk.blocks.44.norm2.bias 596244928 1152
+image_encoder.trunk.blocks.44.mlp.layers.0.weight 596249664 1152 4608
+image_encoder.trunk.blocks.44.mlp.layers.0.bias 618810688 4608
+image_encoder.trunk.blocks.44.mlp.layers.1.weight 618829248 4608 1152
+image_encoder.trunk.blocks.44.mlp.layers.1.bias 640063040 1152
+image_encoder.trunk.blocks.44.proj.weight 640067776 576 1152
+image_encoder.trunk.blocks.44.proj.bias 642722112 1152
+image_encoder.trunk.blocks.45.norm1.weight 642726848 1152
+image_encoder.trunk.blocks.45.norm1.bias 642731584 1152
+image_encoder.trunk.blocks.45.attn.qkv.weight 642736320 1152 3456
+image_encoder.trunk.blocks.45.attn.qkv.bias 658661696 3456
+image_encoder.trunk.blocks.45.attn.proj.weight 658675648 1152 1152
+image_encoder.trunk.blocks.45.attn.proj.bias 663988928 1152
+image_encoder.trunk.blocks.45.norm2.weight 663993664 1152
+image_encoder.trunk.blocks.45.norm2.bias 663998400 1152
+image_encoder.trunk.blocks.45.mlp.layers.0.weight 664003136 1152 4608
+image_encoder.trunk.blocks.45.mlp.layers.0.bias 685236928 4608
+image_encoder.trunk.blocks.45.mlp.layers.1.weight 685255488 4608 1152
+image_encoder.trunk.blocks.45.mlp.layers.1.bias 706489280 1152
+image_encoder.trunk.blocks.46.norm1.weight 706494016 1152
+image_encoder.trunk.blocks.46.norm1.bias 706498752 1152
+image_encoder.trunk.blocks.46.attn.qkv.weight 706503488 1152 3456
+image_encoder.trunk.blocks.46.attn.qkv.bias 723756096 3456
+image_encoder.trunk.blocks.46.attn.proj.weight 723770048 1152 1152
+image_encoder.trunk.blocks.46.attn.proj.bias 729078592 1152
+image_encoder.trunk.blocks.46.norm2.weight 729083328 1152
+image_encoder.trunk.blocks.46.norm2.bias 729088064 1152
+image_encoder.trunk.blocks.46.mlp.layers.0.weight 729092800 1152 4608
+image_encoder.trunk.blocks.46.mlp.layers.0.bias 750326592 4608
+image_encoder.trunk.blocks.46.mlp.layers.1.weight 750345152 4608 1152
+image_encoder.trunk.blocks.46.mlp.layers.1.bias 771578944 1152
+image_encoder.trunk.blocks.47.norm1.weight 771583680 1152
+image_encoder.trunk.blocks.47.norm1.bias 771589696 1152
+image_encoder.trunk.blocks.47.attn.qkv.weight 771594432 1152 3456
+image_encoder.trunk.blocks.47.attn.qkv.bias 787519808 3456
+image_encoder.trunk.blocks.47.attn.proj.weight 787533760 1152 1152
+image_encoder.trunk.blocks.47.attn.proj.bias 792842304 1152
+image_encoder.trunk.blocks.47.norm2.weight 792847040 1152
+image_encoder.trunk.blocks.47.norm2.bias 792851776 1152
+image_encoder.trunk.blocks.47.mlp.layers.0.weight 792856512 1152 4608
+image_encoder.trunk.blocks.47.mlp.layers.0.bias 814090304 4608
+image_encoder.trunk.blocks.47.mlp.layers.1.weight 814108864 4608 1152
+image_encoder.trunk.blocks.47.mlp.layers.1.bias 835343936 1152
+image_encoder.neck.convs.0.conv.weight 835348672 1 1 1152 256
+image_encoder.neck.convs.0.conv.bias 836528448 256
+image_encoder.neck.convs.1.conv.weight 836529600 1 1 576 256
+image_encoder.neck.convs.1.conv.bias 837119552 256
+image_encoder.neck.convs.2.conv.weight 837120704 1 1 288 256
+image_encoder.neck.convs.2.conv.bias 837415744 256
+image_encoder.neck.convs.3.conv.weight 837416896 1 1 144 256
+image_encoder.neck.convs.3.conv.bias 837564480 256
+sam_prompt_encoder.pe_layer.positional_encoding_gaussian_matrix 871932160 128 2
+sam_prompt_encoder.point_embeddings.0.weight 871933312 256 1
+sam_prompt_encoder.point_embeddings.1.weight 871934464 256 1
+sam_prompt_encoder.point_embeddings.2.weight 872267520 256 1
+sam_prompt_encoder.point_embeddings.3.weight 872268672 256 1
+sam_prompt_encoder.not_a_point_embed.weight 872269824 256 1
+sam_prompt_encoder.mask_downscaling.0.weight 872270976 2 2 1 4
+sam_prompt_encoder.mask_downscaling.0.bias 872271168 4
+sam_prompt_encoder.mask_downscaling.1.weight 872271296 4
+sam_prompt_encoder.mask_downscaling.1.bias 872271424 4
+sam_prompt_encoder.mask_downscaling.3.weight 872271552 2 2 4 16
+sam_prompt_encoder.mask_downscaling.3.bias 872272704 16
+sam_prompt_encoder.mask_downscaling.4.weight 872272896 16
+sam_prompt_encoder.mask_downscaling.4.bias 872274368 16
+sam_prompt_encoder.mask_downscaling.6.weight 872274560 1 1 16 256
+sam_prompt_encoder.mask_downscaling.6.bias 872291072 256
+sam_prompt_encoder.no_mask_embed.weight 872292224 256 1
+sam_mask_decoder.transformer.layers.0.self_attn.q_proj.weight 872293376 256 256
+sam_mask_decoder.transformer.layers.0.self_attn.q_proj.bias 872555648 256
+sam_mask_decoder.transformer.layers.0.self_attn.k_proj.weight 872556800 256 256
+sam_mask_decoder.transformer.layers.0.self_attn.k_proj.bias 872819072 256
+sam_mask_decoder.transformer.layers.0.self_attn.v_proj.weight 872820224 256 256
+sam_mask_decoder.transformer.layers.0.self_attn.v_proj.bias 873082496 256
+sam_mask_decoder.transformer.layers.0.self_attn.out_proj.weight 873084928 256 256
+sam_mask_decoder.transformer.layers.0.self_attn.out_proj.bias 873347200 256
+sam_mask_decoder.transformer.layers.0.norm1.weight 873348352 256
+sam_mask_decoder.transformer.layers.0.norm1.bias 873349504 256
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.weight 873350656 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.bias 873481856 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.weight 873482496 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.bias 873613696 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight 873614336 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias 873745536 128
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight 873747456 128 256
+sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias 873878656 256
+sam_mask_decoder.transformer.layers.0.norm2.weight 873879808 256
+sam_mask_decoder.transformer.layers.0.norm2.bias 873880960 256
+sam_mask_decoder.transformer.layers.0.mlp.layers.0.weight 873882112 256 2048
+sam_mask_decoder.transformer.layers.0.mlp.layers.0.bias 875979392 2048
+sam_mask_decoder.transformer.layers.0.mlp.layers.1.weight 875987712 2048 256
+sam_mask_decoder.transformer.layers.0.mlp.layers.1.bias 878084992 256
+sam_mask_decoder.transformer.layers.0.norm3.weight 878086144 256
+sam_mask_decoder.transformer.layers.0.norm3.bias 878087296 256
+sam_mask_decoder.transformer.layers.0.norm4.weight 879415680 256
+sam_mask_decoder.transformer.layers.0.norm4.bias 879416832 256
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.weight 879417984 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.bias 879549184 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.weight 879549824 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.bias 879681024 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.weight 879681664 256 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.bias 879812864 128
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.weight 879813504 128 256
+sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.bias 879944704 256
+sam_mask_decoder.transformer.layers.1.self_attn.q_proj.weight 879951296 256 256
+sam_mask_decoder.transformer.layers.1.self_attn.q_proj.bias 880213568 256
+sam_mask_decoder.transformer.layers.1.self_attn.k_proj.weight 880214720 256 256
+sam_mask_decoder.transformer.layers.1.self_attn.k_proj.bias 880476992 256
+sam_mask_decoder.transformer.layers.1.self_attn.v_proj.weight 880478144 256 256
+sam_mask_decoder.transformer.layers.1.self_attn.v_proj.bias 880740416 256
+sam_mask_decoder.transformer.layers.1.self_attn.out_proj.weight 880741568 256 256
+sam_mask_decoder.transformer.layers.1.self_attn.out_proj.bias 881003840 256
+sam_mask_decoder.transformer.layers.1.norm1.weight 881004992 256
+sam_mask_decoder.transformer.layers.1.norm1.bias 881006144 256
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.weight 882334528 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.bias 882465728 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.weight 882466368 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.bias 882597568 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.weight 882598208 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.bias 882729408 128
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.weight 882730048 128 256
+sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.bias 882861248 256
+sam_mask_decoder.transformer.layers.1.norm2.weight 882862400 256
+sam_mask_decoder.transformer.layers.1.norm2.bias 882863552 256
+sam_mask_decoder.transformer.layers.1.mlp.layers.0.weight 882865984 256 2048
+sam_mask_decoder.transformer.layers.1.mlp.layers.0.bias 884963264 2048
+sam_mask_decoder.transformer.layers.1.mlp.layers.1.weight 884971584 2048 256
+sam_mask_decoder.transformer.layers.1.mlp.layers.1.bias 887068864 256
+sam_mask_decoder.transformer.layers.1.norm3.weight 887070016 256
+sam_mask_decoder.transformer.layers.1.norm3.bias 887071168 256
+sam_mask_decoder.transformer.layers.1.norm4.weight 887072320 256
+sam_mask_decoder.transformer.layers.1.norm4.bias 887073472 256
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.weight 887074624 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.bias 887205824 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.weight 887207744 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.bias 887338944 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.weight 887339584 256 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.bias 887470784 128
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.weight 887471424 128 256
+sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.bias 887602624 256
+sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.weight 887603776 256 128
+sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.bias 887734976 128
+sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.weight 887735616 256 128
+sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.bias 887866816 128
+sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.weight 887868736 256 128
+sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.bias 887999936 128
+sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.weight 888000576 128 256
+sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.bias 888131776 256
+sam_mask_decoder.transformer.norm_final_attn.weight 888132928 256
+sam_mask_decoder.transformer.norm_final_attn.bias 888134080 256
+sam_mask_decoder.iou_token.weight 888135232 256 1
+sam_mask_decoder.mask_tokens.weight 888136384 256 4
+sam_mask_decoder.obj_score_token.weight 888140608 256 1
+sam_mask_decoder.output_upscaling.0.weight 888141760 2 2 64 256
+sam_mask_decoder.output_upscaling.0.bias 889399488 64
+sam_mask_decoder.output_upscaling.1.weight 889399872 64
+sam_mask_decoder.output_upscaling.1.bias 889400256 64
+sam_mask_decoder.output_upscaling.3.weight 889400640 2 2 32 64
+sam_mask_decoder.output_upscaling.3.bias 889433536 32
+sam_mask_decoder.conv_s0.weight 889433792 1 1 256 32
+sam_mask_decoder.conv_s0.bias 889466688 32
+sam_mask_decoder.conv_s1.weight 889466944 1 1 256 64
+sam_mask_decoder.conv_s1.bias 889532608 64
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.0.weight 889532992 256 256
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.0.bias 889798848 256
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.1.weight 889800000 256 256
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.1.bias 890062272 256
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.2.weight 890063424 256 32
+sam_mask_decoder.output_hypernetworks_mlps.0.layers.2.bias 890096320 32
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.weight 890096576 256 256
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.bias 890358848 256
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.weight 890360000 256 256
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.bias 890622272 256
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.weight 890623424 256 32
+sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.bias 890988224 32
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.weight 890988480 256 256
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.bias 891250752 256
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.weight 891251904 256 256
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.bias 891514176 256
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.weight 891515328 256 32
+sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.bias 891548224 32
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.weight 891548480 256 256
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.bias 891810752 256
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.weight 891811904 256 256
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.bias 892075456 256
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.weight 892076608 256 32
+sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.bias 892109504 32
+sam_mask_decoder.iou_prediction_head.layers.0.weight 892109760 256 256
+sam_mask_decoder.iou_prediction_head.layers.0.bias 892372032 256
+sam_mask_decoder.iou_prediction_head.layers.1.weight 892373184 256 256
+sam_mask_decoder.iou_prediction_head.layers.1.bias 892635456 256
+sam_mask_decoder.iou_prediction_head.layers.2.weight 892636608 256 4
+sam_mask_decoder.iou_prediction_head.layers.2.bias 892640832 4
+sam_mask_decoder.pred_obj_score_head.layers.0.weight 892640960 256 256
+sam_mask_decoder.pred_obj_score_head.layers.0.bias 892904512 256
+sam_mask_decoder.pred_obj_score_head.layers.1.weight 892905664 256 256
+sam_mask_decoder.pred_obj_score_head.layers.1.bias 893167936 256
+sam_mask_decoder.pred_obj_score_head.layers.2.weight 893169088 256 1
+sam_mask_decoder.pred_obj_score_head.layers.2.bias 893170240 1
