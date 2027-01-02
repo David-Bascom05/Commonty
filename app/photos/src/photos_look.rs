@@ -104,7 +104,9 @@ pub fn watch(device: &Device) {
             match turn(s, &mine) {
                 Err(e) if s.now() && e != said => { eprintln!("photos: the look at the library waits: {e}"); said = e; }
                 Err(_) => {}
-                Ok(()) => said.clear(),
+                // (new ones came in between, and the rest is still to be looked at)
+                Ok(true) => { said.clear(); continue; }
+                Ok(false) => said.clear(),
             }
             rest(s, EVERY);
         }
@@ -123,17 +125,19 @@ fn rest(s: &Sitting, long: Duration) {
     }
 }
 
-/// One turn: what there is to look at now
-fn turn(s: &Sitting, here: &Here) -> Result<(), String> {
+/// One turn: what there is to look at now. Whether there is more
+pub(crate) fn turn(s: &Sitting, here: &Here) -> Result<bool, String> {
     let d = s.device();
+    let mut more = false;
     if on(d) {
         refresh(d, here)?;
         // (the first time all of them, with the library whole: what was hidden on a device that did not say)
         sweep(d, here)?;
-        photos(s, here)?;
-        videos(s, here)?;
+        more = photos(s, here)?;
+        if !more { videos(s, here)?; }
     }
-    people(s)
+    people(s)?;
+    Ok(more)
 }
 
 /// With the index as storage has it, and `shown` after it
@@ -319,33 +323,40 @@ use crate::e2e_look::broken;
 #[cfg(not(all(test, target_os = "linux")))]
 fn broken(_: &Id) -> Option<Vec<u8>> { None }
 
-/// The photos not looked at yet, by their tiles: small, of the grid, and mostly on this device
-fn photos(s: &Sitting, here: &Here) -> Result<(), String> {
+/// The photos not looked at yet, by their tiles: small, of the grid, and mostly on this device. On a first look at a large
+/// library those that come in meanwhile go first, and then it ends with more to do: the others' turn is next, so that a new
+/// photo has all of it soon
+fn photos(s: &Sitting, here: &Here) -> Result<bool, String> {
     let d = s.device();
     let wanted = || -> Result<Vec<Item>, String> {
         let (lib, index) = (library_of(d)?.read(), here.index().ok_or("locked")?);
         Ok(newest(may(&lib).into_iter().filter(|i| !seen(&index, i)).collect()))
     };
     let all = wanted()?;
-    if all.is_empty() { return Ok(()); }
-    if !looks::here(d) { return looks::get(d, on, watch); }
+    if all.is_empty() { return Ok(false); }
+    if !looks::here(d) { return looks::get(d, on, watch).map(|()| false); }
     // (before the model is opened, and before it says to the others that it looks)
-    if !Heat::default().plugged() { return Ok(()); }
-    if all.len() > FEW && !mine(d)? { return Ok(()); }
-    let Some(eyes) = looks::eyes(s)? else { return Ok(()) };
+    if !Heat::default().plugged() { return Ok(false); }
+    if all.len() > FEW && !mine(d)? { return Ok(false); }
+    let Some(eyes) = looks::eyes(s)? else { return Ok(false) };
     let (mut heat, mut learned, mut since) = (Heat::default(), Learned { s, here, rows: Vec::new(), since: Instant::now() }, Instant::now());
     let mut dear = Dear::default();
     let (mut away, mut said) = (0, String::new());
     let mut known: BTreeSet<Id> = all.iter().map(|i| i.id).collect();
     let mut all: std::collections::VecDeque<Item> = all.into();
+    // how many are left once those that came in meanwhile are done
+    let mut then = None;
     while let Some(i) = all.pop_front() {
+        if then.is_some_and(|t| all.len() < t) { learned.keep()?; return Ok(true); }
         if let Err(e) = calm(s, &mut heat) { learned.keep()?; return Err(e); }
         // what came in meanwhile goes first. And the others are told that this device still looks
         if since.elapsed() > EVERY {
             learned.keep()?;
-            if !on(d) || !mine(d)? { return Ok(()); }
+            if !on(d) || !mine(d)? { return Ok(false); }
             all.push_front(i);
+            let before = all.len();
             for new in wanted()?.into_iter().rev().filter(|n| !known.contains(&n.id)) { all.push_front(new); }
+            if all.len() > before { then = then.or(Some(before)); }
             known.extend(all.iter().map(|i| i.id));
             since = Instant::now();
             continue;
@@ -368,7 +379,7 @@ fn photos(s: &Sitting, here: &Here) -> Result<(), String> {
         breathe(s, began.elapsed());
     }
     learned.keep()?;
-    if away > 0 { Err(format!("{away} pictures could not be read: {said}")) } else { Ok(()) }
+    if away > 0 { Err(format!("{away} pictures could not be read: {said}")) } else { Ok(false) }
 }
 
 /// Whether the network costs money, asked now and then
