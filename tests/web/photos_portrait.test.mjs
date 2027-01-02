@@ -64,7 +64,7 @@ test("a face's place is read from its points, and a press is the nearest one's",
 
 test("every slider the device has is named in the tab", () => {
   const table = rust.match(/pub const SLIDERS[^=]*= &\[\n([\s\S]*?)\n\];/)[1], page = read("app/web/screens/photos/portrait.js");
-  const groups = [...page.matchAll(/^ {2}\["\w+", "(\w+)", \{(.*)\}\],$/gm)].flatMap(([, g, names]) => [...names.matchAll(/(\w+): "/g)].map(([, n]) => `${g}.${n}`));
+  const groups = [...page.matchAll(/^ {2}\["[\w ]+", "(\w+)", \{(.*)\}\],$/gm)].flatMap(([, g, names]) => [...names.matchAll(/(\w+): "/g)].map(([, n]) => `${g}.${n}`));
   const device = [...table.matchAll(/(?:to|both)\("(\w+)", "(\w+)"\)/g)].map(([, g, n]) => `${g}.${n}`);
   assert.ok(device.length > 20);
   assert.deepEqual([...groups].sort(), [...device].sort());
