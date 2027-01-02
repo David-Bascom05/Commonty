@@ -279,8 +279,7 @@ fn photos_one_that_comes_in_during_a_long_look_goes_first_and_ends_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let d = std::sync::Arc::new(device(dir.path()));
     let of = add(&d, &[("a", RED), ("b", RED), ("c", RED), ("d", RED), ("e", RED)]);
-    let models = Models::new(&d.dir.join("models")).unwrap();
-    for (f, at) in model() { models.receive(f, &mut std::fs::File::open(at).unwrap(), &mut |_| ()).unwrap(); }
+    looks::testing::made_up(&d.dir, ENGINE);
     let key = |v: &Value| <[u8; 32]>::try_from(hex::decode(v.as_str().unwrap()).unwrap()).unwrap();
     // the newest is the first
     let (then, new) = (d.clone(), std::sync::Arc::new(std::sync::Mutex::new(Value::Null)));
