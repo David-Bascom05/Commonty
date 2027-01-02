@@ -161,6 +161,18 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     move: (x, y) => mouse("mouseMoved", x, y),
     click: async (x, y) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); },
     tap: async (x, y) => { await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); },
+    // a finger from one place to another in `ms`; `hold`: it stays there until
+    // lift(); `on`: the one that stayed goes on
+    finger: async (from, to, { ms = 200, hold = false, on = false } = {}) => {
+      const at = ([x, y]) => [{ x: Math.round(x), y: Math.round(y) }], steps = Math.max(3, Math.round(ms / 16)), t0 = Date.now();
+      if (!on) await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+      for (let i = 1; i <= steps; i++) {
+        await new Promise((r) => setTimeout(r, Math.max(0, t0 + (ms * i) / steps - Date.now())));
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at([0, 1].map((k) => from[k] + ((to[k] - from[k]) * i) / steps)) });
+      }
+      if (!hold) await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    lift: () => send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
     key: async (key, code, text) => {
       const k = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };
       await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });

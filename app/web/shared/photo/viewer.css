@@ -1,20 +1,39 @@
 /* The photo viewer (viewer.js) and its zoom (look.js), over a dark ground */
-/* the photo is the whole window under the header; its details come up from
-   under it as the page is scrolled */
+/* the photo has the whole window, its header's place too; its details come up
+   from under it as the page is scrolled */
 :is(.ph-viewer, .ph-shared-view) { --ph-shade: rgba(15, 31, 51, .7); }
 /* no bar beside a photo: it takes the whole window */
-.ph-viewer { height: calc(100vh - var(--header)); overflow-y: auto; scrollbar-width: none; background: var(--navy-deep); color: #fff; }
+.ph-viewer { position: fixed; inset: 0; z-index: 1; overflow-y: auto; scrollbar-width: none; background: var(--navy-deep); color: #fff; }
 .ph-left { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.ph-bar { position: absolute; inset: 0 0 auto; z-index: 2; height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 12px; pointer-events: none; background: linear-gradient(var(--ph-shade), transparent); }
-.ph-bar .ph-act { pointer-events: auto; }
+.ph-left:not(.awake, .touch) { cursor: none; }
+.ph-bar { position: absolute; inset: 0 0 auto; z-index: 2; display: flex; align-items: center; gap: 6px; padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px; pointer-events: none; background: linear-gradient(var(--ph-shade), transparent); }
+.ph-bar .grow { flex: 1; }
+.ph-bar .ph-act { flex: none; }
+.ph-acts { display: flex; align-items: center; gap: 6px; }
+/* when it was taken, and under it where */
+.ph-when { min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; white-space: nowrap; font-size: var(--t-sm); line-height: 1.3; }
+.ph-when > * { overflow: hidden; text-overflow: ellipsis; }
+.ph-when b { font-weight: 600; }
+.ph-when small { font-size: var(--t-xs); color: var(--head-ink); }
+/* at rest: the photo alone */
+.ph-left > :is(.ph-bar, .ph-step, .ph-zoom) { opacity: 0; transition: opacity .15s; }
+.ph-left.awake > :is(.ph-bar, .ph-step, .ph-zoom) { opacity: 1; }
+.ph-left.awake > :is(.ph-step, .ph-zoom), .ph-left.awake > .ph-bar button { pointer-events: auto; }
+.ph-left > .ph-bar button { pointer-events: none; }
 .ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.ph-act[hidden] { display: none; }
+.ph-act.words { width: auto; gap: 8px; padding: 0 14px; font: 600 var(--t-sm) var(--sans); }
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
-.ph-act.here { color: var(--green); }
-.ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+/* (the green of the dark ground: kit.css, .c-dark) */
+.ph-act.here { color: #7CCBA2; } /* green that reads on the viewer's navy, as the film player's */
+.ph-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 .ph-stage.zoomed { touch-action: none; cursor: grab; }
 .ph-stage.panning { cursor: grabbing; }
+/* followed by a finger: the ones beside it are drawn too */
+.ph-stage.sliding { overflow: visible; will-change: transform; }
+.ph-near { position: absolute; }
 .ph-pic { position: absolute; }
-.ph-pic > img { width: 100%; height: 100%; display: block; }
+:is(.ph-pic, .ph-near) > img { width: 100%; height: 100%; display: block; }
 /* its pieces are ordered among themselves (look.js) and never over anything
    else: without this they covered the bar and + and - once they had loaded */
 .ph-deep { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
@@ -22,19 +41,25 @@
 /* close in, one of the photo's pixels is a square */
 .ph-pic.pixels img { image-rendering: pixelated; }
 .ph-step, .ph-zoom { position: absolute; z-index: 2; background: var(--ph-shade); }
-.ph-left .ph-step, .ph-zoom { opacity: 0; pointer-events: none; transition: opacity .15s; }
+.ph-left .ph-step, .ph-zoom { pointer-events: none; }
 .ph-step { top: calc(50% - 24px); left: 16px; width: 48px; height: 48px; border-radius: 50%; }
 .ph-step:hover { background: var(--navy-deep); }
 .ph-step.ph-next { left: auto; right: 16px; transform: scaleX(-1); }
 .ph-step[hidden], .ph-zoom[hidden] { display: none; }
 .ph-zoom { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; border-radius: var(--r); }
-.ph-left.awake .ph-step, .ph-step:focus-visible, .ph-zoom:focus-within { opacity: 1; pointer-events: auto; }
-/* + and - stay for as long as the photo is zoomed or the pointer is on it (not
-   asked of `hover: hover`: WebKitGTK does not say it has a pointer) */
-.ph-stage.zoomed ~ .ph-zoom, .ph-left:hover > .ph-zoom { opacity: 1; pointer-events: auto; }
+/* fingers zoom and step: a screen reader finds these two all the same */
+.ph-left.touch > .ph-step:not(:focus-visible), .ph-left.touch > .ph-zoom > button:not(:focus-visible) { opacity: 0; pointer-events: none; }
+.ph-left.touch > .ph-zoom:not(:focus-within) { background: none; }
 .ph-much { min-width: 58px; height: 44px; border: 0; background: transparent; color: #fff; font: 600 14px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; }
 /* over the buttons, never beside them: they would move from under the pointer */
 .ph-waits:not(:empty) { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r); background: var(--ph-shade); white-space: nowrap; font-size: 13px; color: var(--head-ink); }
-.ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; pointer-events: auto; }
-.ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
+.ph-left > .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; }
+.ph-left > .ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
 .ph-info { min-height: 45%; background: var(--paper); color: var(--ink); }
+@media (max-width: 720px) {
+  .ph-left > .ph-bar { inset: 0; align-items: flex-start; gap: 4px; padding-inline: 4px; background: linear-gradient(var(--ph-shade), transparent 96px); }
+  .ph-when { min-height: 44px; justify-content: center; }
+  /* under the thumb */
+  .ph-acts { position: absolute; inset: auto 0 0; justify-content: space-around; gap: 0; padding: 8px 4px calc(8px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(transparent, var(--ph-shade)); }
+}
+@media (prefers-reduced-motion: reduce) { .ph-left > :is(.ph-bar, .ph-step, .ph-zoom) { transition: none; } }
