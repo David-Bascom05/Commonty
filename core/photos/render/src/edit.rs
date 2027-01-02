@@ -1,13 +1,18 @@
 //! A photo as edited (photos.md, Editing): its recipe applied the way the
-//! editor shows it, for an export. The editor's own order: flipped, then
-//! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
-//! then cropped; the four adjustments as CSS filters in their order
+//! editor shows it, for an export. The tools first, on the photo as taken
+//! (stages.rs). Then the editor's own order: flipped, then
+//! turned, corrected for perspective, straightened and cropped at once
+//! (warp.rs); the four adjustments as CSS filters in their order
 //! (brightness, contrast, saturate, sepia for warmth), then a filter's
 //! steps, CSS filters too; then what is blurred;
 //! then the rest of the markup drawn
 //! in fractions of what that leaves, its line width a fraction of its width.
-use commonty_photos_core::recipe::{Look, Mark, Point, Recipe};
-use image::{imageops, Rgb, RgbImage};
+use commonty_photos_core::recipe::{Mark, Point, Recipe};
+use crate::stages::{self, Photo};
+use image::{Rgb, RgbImage};
+
+/// Something in the photo is hidden in a way only a newer version can draw.
+pub const NEWER: &str = "this photo hides something in a way that needs a newer version of Commonty";
 
 // a stroke's piece: from, to, in pixels
 type Segment = ((f32, f32), (f32, f32));
@@ -28,8 +33,13 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
 /// device does not draw
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
-    let img = drawn(original, recipe)?;
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { made(original, recipe, None) }
+
+/// The same of a smaller picture of the photo, whose original is `whole`.
+pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { made(picture, recipe, Some(whole)) }
+
+fn made(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<Vec<u8>, String> {
+    let img = drawn(original, recipe, whole)?;
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, 92)
         .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
@@ -37,24 +47,15 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The same, its pixels.
-pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String> {
+/// The same, its pixels: the one way an edit is drawn, for a file, the deep
+/// zoom and a collage alike. `whole`: the original's size, where `original` is
+/// a smaller picture of it.
+pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String> {
     recipe.check()?;
+    if recipe.uncovers() { return Err(NEWER.into()); }
     let mut img = source(original)?;
-    if recipe.flip {
-        imageops::flip_horizontal_in_place(&mut img);
-    }
-    for _ in 0..recipe.turns % 4 {
-        img = imageops::rotate90(&img);
-    }
-    if recipe.straighten != 0.0 {
-        img = straighten(&img, recipe.straighten);
-    }
-    if recipe.crop.is_some() {
-        // (turned already)
-        let (x, y, w, h) = Recipe { turns: 0, ..recipe.clone() }.frame(img.width(), img.height());
-        img = imageops::crop_imm(&img, x, y, w, h).to_image();
-    }
+    if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
+    let mut img = crate::warp::placed(img, recipe);
     adjust(&mut img, recipe);
     let w = img.width() as f32;
     // the photo is blurred, never the marks on it: under them all
@@ -67,46 +68,16 @@ pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String
     Ok(img)
 }
 
-// turned by `deg` clockwise about the middle and drawn larger just enough
-// that no corner shows (the editor turns it within its frame)
-fn straighten(img: &RgbImage, deg: f32) -> RgbImage {
-    let (w, h) = (img.width() as f32, img.height() as f32);
-    let a = deg.to_radians();
-    let (s, c) = (a.sin().abs(), a.cos());
-    let zoom = c + s * (w.max(h) / w.min(h));
-    let (cx, cy) = (w / 2.0, h / 2.0);
-    let (sin, cos) = (a.sin(), a.cos());
-    RgbImage::from_fn(img.width(), img.height(), |x, y| {
-        // back from the output to the source: undo the zoom, then the turn
-        let (dx, dy) = ((x as f32 + 0.5 - cx) / zoom, (y as f32 + 0.5 - cy) / zoom);
-        let sx = dx * cos + dy * sin + cx - 0.5;
-        let sy = -dx * sin + dy * cos + cy - 0.5;
-        bilinear(img, sx, sy)
-    })
-}
+// a step of the four adjustments from before tools: the CSS filter function
+// of that name
+#[derive(Clone, Copy, PartialEq)]
+enum Look { Brightness, Contrast, Saturate, Sepia }
 
-fn bilinear(img: &RgbImage, x: f32, y: f32) -> Rgb<u8> {
-    let (w, h) = (img.width() as i64 - 1, img.height() as i64 - 1);
-    let (x0, y0) = (x.floor() as i64, y.floor() as i64);
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let px = |x: i64, y: i64| img.get_pixel(x.clamp(0, w) as u32, y.clamp(0, h) as u32).0;
-    let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
-    let mut out = [0u8; 3];
-    for i in 0..3 {
-        let top = a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx;
-        let bottom = c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx;
-        out[i] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
-    }
-    Rgb(out)
-}
-
-// CSS filters' own formulas (Filter Effects 1), on 0..1 values: the
-// adjustments, then the filter's steps
+// CSS filters' own formulas (Filter Effects 1), on 0..1 values
 pub(crate) fn adjust(img: &mut RgbImage, r: &Recipe) {
     let mut looks = vec![(Look::Brightness, 1.0 + r.brightness), (Look::Contrast, 1.0 + r.contrast), (Look::Saturate, 1.0 + r.saturation), (Look::Sepia, (r.warmth.max(0.0) * 0.3).min(1.0))];
-    looks.extend(r.filter.iter().flat_map(|f| f.looks()));
     // one that changes nothing is not worked out
-    looks.retain(|&(l, v)| v != if matches!(l, Look::Sepia | Look::Grayscale) { 0.0 } else { 1.0 });
+    looks.retain(|&(l, v)| v != if l == Look::Sepia { 0.0 } else { 1.0 });
     if looks.is_empty() { return; }
     // each as a matrix and what is added
     let steps: Vec<([[f32; 3]; 3], f32)> = looks.into_iter().map(|(l, v)| {
@@ -123,11 +94,6 @@ pub(crate) fn adjust(img: &mut RgbImage, r: &Recipe) {
                 [0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k],
                 [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k],
                 [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k],
-            ], 0.0),
-            Look::Grayscale => ([
-                [0.2126 + 0.7874 * k, 0.7152 - 0.7152 * k, 0.0722 - 0.0722 * k],
-                [0.2126 - 0.2126 * k, 0.7152 + 0.2848 * k, 0.0722 - 0.0722 * k],
-                [0.2126 - 0.2126 * k, 0.7152 - 0.7152 * k, 0.0722 + 0.9278 * k],
             ], 0.0),
         }
     }).collect();
@@ -230,6 +196,7 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
             ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w)
         }
         Mark::Blur { .. } => return Ok(()), // done, under them all
+        Mark::Newer { near, .. } => return near.as_ref().map_or(Ok(()), |m| draw(img, m, w)),
         Mark::Text { at: p, text, color, size, .. } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color), alpha),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);
@@ -279,7 +246,7 @@ fn distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_photos_core::recipe::{Filter, Rect};
+    use commonty_photos_core::recipe::Rect;
 
     fn picture(w: u32, h: u32) -> Vec<u8> {
         let img = RgbImage::from_fn(w, h, |x, _| Rgb([(x * 255 / w) as u8, 100, 50]));
@@ -328,21 +295,6 @@ mod tests {
         assert!(red(280, 300) && red(320, 20));
         let (lo, hi) = (250..350).map(|x| back.get_pixel(x, 120).0[1]).fold((255, 0), |(l, h), v| (l.min(v), h.max(v)));
         assert!(hi - lo < 40, "the stripes are hidden: {lo} to {hi}");
-    }
-
-    #[test]
-    fn a_filter_is_over_the_adjustments() {
-        let src = picture(200, 200);
-        let with = |name: &str, strength, saturation| { let r = Recipe { filter: Some(Filter { name: name.into(), strength }), saturation, ..Default::default() }; open(&edited(&src, &r).unwrap()).get_pixel(150, 60).0.map(i32::from) };
-        let plain = open(&edited(&src, &Recipe::default()).unwrap()).get_pixel(150, 60).0.map(i32::from);
-        let apart = |a: [i32; 3], b: [i32; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).max().unwrap();
-        let grey = with("Mono", 1.0, 0.5);
-        assert!(apart(grey, [grey[0]; 3]) < 6, "no colour left, whatever the saturation: {grey:?}");
-        assert!(apart(with("Mono", 0.0, 0.0), plain) < 4);
-        for (name, _) in commonty_photos_core::recipe::FILTERS {
-            let (half, full) = (apart(with(name, 0.5, 0.0), plain), apart(with(name, 1.0, 0.0), plain));
-            assert!(full >= 5 && half <= full + 3, "{name}: {half}, {full}");
-        }
     }
 
     #[test]

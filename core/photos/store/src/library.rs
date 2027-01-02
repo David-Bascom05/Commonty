@@ -121,9 +121,9 @@ struct Local {
     #[serde(default)]
     form: u32,
 }
-// 1: an edit's filter. One more with each field an older version would leave
+// 2: an edit's tools. One more with each field an older version would leave
 // out, and `Local::doubted` names the entries that may have had it
-const FORM: u32 = 1;
+const FORM: u32 = 2;
 
 /// One of the library's parts, handed out in a moment to be read or written
 /// down while the library goes on: changed meanwhile, it is copied first.
@@ -294,7 +294,7 @@ const STATE: &str = "photos/state";
 const SINCE: &str = "photos/state-since";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
-fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
+pub(crate) fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 /// Where an album is kept, and where its details are (the app saves both
 /// through core's saves)
 pub const ALBUMS: &str = "photos/a/";
@@ -303,7 +303,7 @@ fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
-fn mark(content: &str) -> String { format!("photos/gone/{content}") }
+pub(crate) fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
@@ -342,7 +342,7 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
 // "photos/p/<size>/<month>-<n>": the month a pack holds
 fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
-fn month_of(i: &Item) -> u32 { core::entry(i).month() }
+pub(crate) fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
 /// on: a quarter of the machine, so an import never takes it from the
 /// window.
@@ -423,10 +423,10 @@ pub struct Placed {
 
 /// A made upload stored: what its entry needs, and its grid tiles.
 pub struct Ready {
-    name: String,
-    shared: bool,
-    item: Item,
-    grid: Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) name: String,
+    pub(crate) shared: bool,
+    pub(crate) item: Item,
+    pub(crate) grid: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Ready {
@@ -760,7 +760,8 @@ impl Photos {
     /// The account's fingerprint key: what an upload's work needs (`make`).
     pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
 
-    fn let_go(&self, name: &str) {
+    pub(crate) fn take_entry(&mut self, i: Item) { self.lib.take(i); }
+    pub(crate) fn let_go(&self, name: &str) {
         self.gone.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), self.turn);
         self.recent.forget(name);
         for m in [&self.tiles, &self.screens, &self.heads] { m.forget(name); }
@@ -817,7 +818,7 @@ impl Photos {
     /// change of it comes between.
     pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.locals.turn() }
 
-    fn writable(b: &dyn Blobs) -> Result<(), String> {
+    pub(crate) fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
             _ => Err("Photos is catching up with your other devices; try again in a moment".into()),
@@ -881,7 +882,7 @@ impl Photos {
 
     // an entry is written only while its original is not marked to be
     // freed (and is there): never lean on bytes that may be going
-    fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+    pub(crate) fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
         let there = |name: &str| b.list(name).map(|l| l.iter().any(|(n, _)| n == name));
         if there(&mark(content))? || !there(&kept_name)? {
@@ -1096,7 +1097,7 @@ impl Photos {
         Ok(out.into_iter().flatten().collect())
     }
 
-    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
+    pub(crate) fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let prefix = format!("photos/p/{key}-");
         // the last pack in storage now, not at this device's last look:
@@ -1571,7 +1572,9 @@ impl Photos {
     pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
 
     /// Change one entry and write that entry alone.
-    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
+    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_if(b, id, now, Self::original_kept, f) }
+    // `kept`: whether the original it then has is surely there
+    pub(crate) fn change_if(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, kept: fn(&dyn Blobs, &str) -> Result<(), String>, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
@@ -1579,7 +1582,7 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
-        let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
+        let wrote = kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),
             Err(e) => { self.lib.take(before); return Err(e); }
@@ -1753,7 +1756,7 @@ impl Photos {
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
         // mark originals nothing here refers to now; gc decides later
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
+        let contents: Vec<String> = gone.iter().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         for c in self.lib.unreferenced(&contents) {
             b.put(&mark(&c), now.to_string().as_bytes())?;
             self.seen_marks.insert(c, now);
@@ -1789,16 +1792,17 @@ impl Photos {
 
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
-    // another original than the one it was made with
+    // another original than the one it was made with, but for a copy written
+    // out (copies.rs): that one is marked only just before it does
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
-        let mut referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
+        let mut referenced: BTreeSet<String> = self.lib.items.values().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         let changed: BTreeSet<String> = self.changed_since(b)?.into_iter().collect();
         for name in &changed {
             let bytes = was(name);
             let read = bytes.as_deref().is_some_and(|x| if name.starts_with("photos/e/") {
-                serde_json::from_slice::<Item>(x).map(|i| referenced.insert(i.content)).is_ok()
+                serde_json::from_slice::<Item>(x).map(|i| referenced.extend(commonty_photos_core::copies::contents(&i).map(String::from))).is_ok()
             } else { serde_json::from_slice::<core::Album>(x).is_ok() });
             // it may be the one that refers to a marked original
             if !read { return Err(format!("{name} could not be read, so nothing is freed")); }

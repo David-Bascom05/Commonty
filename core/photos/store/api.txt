@@ -1,8 +1,10 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod colours
+crate: pub mod copies
 crate: pub mod joined
 crate: pub mod library
+crate: pub mod looks
 crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
@@ -69,6 +71,18 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::copies: impl Photos
+crate::copies: impl Photos :: pub fn copied(&self, b: &dyn Blobs, of: &[u8; 32], open: bool) -> Result<Pictures, String>
+crate::copies: impl Photos :: pub fn copy(&mut self, b: &dyn Blobs, of: &[u8; 32], recipe: &Recipe, p: Pictures, now: i64) -> Result<[u8; 32], String>
+crate::copies: impl Photos :: pub fn orphans(&self) -> Vec<[u8; 32]>
+crate::copies: pub fn drawn(b: &dyn Blobs, i: &Item) -> Result<Option<Drawn>, String>
+crate::copies: pub fn waiting(p: &Photos) -> bool
+crate::copies: pub fn write_out(p: &Shared, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<bool, String>
+crate::copies: pub fn write_out_all(p: &Shared, b: &dyn Blobs, now: i64) -> usize
+crate::copies: pub struct Drawn
+crate::copies: pub struct Drawn :: pub file: Vec<u8>
+crate::copies: pub struct Drawn :: pub pictures: Renditions
+crate::copies: pub struct Pictures
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
@@ -243,6 +257,25 @@ crate::library::here: impl Kept
 crate::library::here: impl Kept :: pub fn parse(id: &str) -> Option<Kept>
 crate::library::here: impl Photos
 crate::library::here: impl Photos :: pub fn files_of(&self, what: &Kept) -> Option<Vec<String>>
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks
+crate::looks: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Looks :: pub saved: Vec<Saved>
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub id: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub name: String
+crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub tools: Tools
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn find(&self, look: &str) -> Result<Look, String>
+crate::looks: impl Looks :: pub fn own(&self, look: &str) -> Result<&Saved, String>
+crate::looks: impl Looks :: pub fn taken(&self, name: &str) -> bool
+crate::looks: impl Saved
+crate::looks: impl Saved :: pub fn look(&self) -> Look
+crate::looks: pub const MOST: usize
+crate::looks: pub enum Change<'a>
+crate::looks: pub enum Change<'a> :: Delete { look: &'a str }
+crate::looks: pub enum Change<'a> :: Make { name: &'a str, tools: &'a Tools }
+crate::looks: pub enum Change<'a> :: Rename { look: &'a str, name: &'a str }
+crate::looks: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Looks, String>
+crate::looks: pub fn read(b: &dyn Blobs) -> Looks
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
 crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>

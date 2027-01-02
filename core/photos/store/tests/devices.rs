@@ -401,11 +401,11 @@ fn marks_are_as_solid_on_every_device() {
     assert!(b.list("photos/marks/").unwrap().is_empty());
 }
 
-// a version that knows no filter writes the entry again without it: the filter
+// a version that knows no tools writes the entry again without them: the look
 // is still there, on every device; an edit saved there is another edit
 #[test]
-fn a_filter_stays_through_an_older_version() {
-    use commonty_photos_core::recipe::{Filter, Recipe};
+fn a_look_stays_through_an_older_version() {
+    use commonty_photos_core::{looks, recipe::Recipe};
     let mut w = world();
     let id = w.id;
     let on = |w: &World, d: usize| marks::read(&w.devices[d].0, w.devices[d].1.library().get(&id).unwrap()).unwrap();
@@ -414,21 +414,21 @@ fn a_filter_stays_through_an_older_version() {
         let (b, p) = &mut w.devices[0];
         let name = format!("photos/e/{}", hex::encode(id));
         let mut v: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
-        v["edits"].as_object_mut().unwrap().remove("filter");
+        v["edits"].as_object_mut().unwrap().remove("tools");
         if let Some(t) = turns { v["edits"]["turns"] = t.into(); }
         v["changed"] = now.into();
         b.put(&name, &serde_json::to_vec(&v).unwrap()).unwrap();
         p.refresh(b).unwrap();
     };
-    // with more in the edit, and the filter alone
+    // with more in the edit, and the look alone
     for (n, turns) in [(0, 1u8), (1, 0)] {
         let at = T + 100 * n;
-        let r = Recipe { turns, filter: Some(Filter { name: "Mono".into(), strength: 0.5 }), ..Default::default() };
+        let r = Recipe { turns, tools: [(looks::LOOK.to_string(), looks::given("Mono").unwrap().tool())].into(), ..Default::default() };
         { let (b, p) = &mut w.devices[0]; p.edit(b, &id, at + 1, Some(r.clone())).unwrap(); }
         rewrites(&mut w, at + 20, None);
         w.sync();
         for d in 0..2 {
-            assert_eq!(w.devices[d].1.library().get(&id).unwrap().edits.as_ref().unwrap().filter, None);
+            assert_eq!(w.devices[d].1.library().get(&id).unwrap().edits.as_ref().unwrap().tools, Default::default());
             assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(r.clone()), None), "device {d}, {turns} turns");
         }
         // edited there: that is shown, and this is one step back

@@ -573,14 +573,14 @@ fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
 }
 
 // 0.14 opened the library once: it wrote the whole record down anew in its own
-// form, without the filter it does not know and with every stamp as it was
+// form, without the tools it does not know and with every stamp as it was
 #[test]
-fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
+fn a_look_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
     let a = ids(&p.add(&b, (0..3).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    let mono = || Some(commonty_photos_core::recipe::Recipe { filter: Some(commonty_photos_core::recipe::Filter { name: "Mono".into(), strength: 1.0 }), ..Default::default() });
+    let mono = || Some(commonty_photos_core::recipe::Recipe { tools: [(commonty_photos_core::looks::LOOK.to_string(), commonty_photos_core::looks::given("Mono").unwrap().tool())].into(), ..Default::default() });
     p.edit(&b, &a[0], T + 10, mono()).unwrap();
     p.refresh(&b).unwrap();
     p.save().unwrap();
@@ -604,15 +604,15 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
     };
     older(true);
     let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
-    let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
+    let look = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.tool("look").cloned());
     let mut p = device(d.path());
-    assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
+    assert!(look(&p, 1).is_some(), "what was written down alone is whole, and here at once");
     p.refresh(&b).unwrap();
-    assert!(filter(&p, 0).is_some() && filter(&p, 1).is_some());
+    assert!(look(&p, 0).is_some() && look(&p, 1).is_some());
     drop(p);
     // once: a later start reads none of them again
     let mut p = device(d.path());
-    assert!(filter(&p, 0).is_some());
+    assert!(look(&p, 0).is_some());
     assert_eq!(known(&p), 3);
     // and one changed before it was read again keeps it too
     p.save().unwrap();
@@ -620,10 +620,10 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
     disk.put(SINCE, b"[]").unwrap();
     older(false);
     let mut p = device(d.path());
-    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
+    assert!(look(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
     p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
     let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
-    assert!(there.favourite && there.edits.unwrap().filter.is_some());
+    assert!(there.favourite && there.edits.unwrap().tool("look").is_some());
 }
 
 // David's library (2026-12-14): videos and HEIC from old backups, with no
