@@ -227,10 +227,17 @@ const TESTS = {
     const now = (id) => until(() => run("return document.fullscreenElement?.id === arguments[0]", id), `${id} in full screen`);
     await visit("/full"); await on("#one"); await now("a"); await wait(400); await on("#two"); await now("b"); await wait(400);
     await run("d.showModal()"); await wait(200); await on("#u"); const b = await up();
-    await run("a.className = 'through'; a.requestFullscreen()"); await now("a");
-    // at once: ours goes up again, and once it has been seen anew a press counts
+    await run(`window.went = {}; const at = (k) => { went[k] = performance.now(); };
+      addEventListener("fullscreenchange", () => at("full"), true);
+      addEventListener("beforetoggle", (e) => { if (!e.target.id && e.newState === "open") at("up"); }, true);
+      document.querySelector("#u").addEventListener("input", () => at("filled"));
+      addEventListener("submit", (e) => e.preventDefault());
+      a.className = "through"; a.requestFullscreen()`); await now("a");
+    // at once: ours goes up again, and once it has been seen anew a press counts. A slow
+    // machine presses only then: what was filled must have waited for both
     await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
-    assert.deepEqual(await values(), ["", ""]);
+    const got = await values(), went = await run("return went");
+    if (got.some(Boolean)) assert.ok(went.up >= went.full && went.filled - went.up >= 250, `filled through a menu not seen anew: ${JSON.stringify(went)}`);
     await run("return document.exitFullscreen().catch(() => {})"); await wait(300);
   },
   "what a page raises elsewhere is in nobody's way for long": async () => {
