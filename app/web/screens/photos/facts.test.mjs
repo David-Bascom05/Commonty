@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { exposure, lens, measure, place } from "./facts.js";
 
 test("how it was taken, as a camera says it", () => {
-  assert.equal(exposure({ exposure: 1 / 125, aperture: 6.3, iso: 400 }), "1/125 s, f/6.3, ISO 400");
-  assert.equal(exposure({ exposure: 1 / 3 }), "1/3 s");
-  assert.equal(exposure({ exposure: 2.5, aperture: 8 }), "2.5 s, f/8");
+  assert.equal(exposure({ exposure: 1 / 125, aperture: 6.3, iso: 400, focal: 35 }), "35 mm, f/6.3, 1/125, ISO 400");
+  assert.equal(exposure({ exposure: 1 / 3 }), "1/3");
+  assert.equal(exposure({ exposure: 2.5, aperture: 8 }), "f/8, 2.5 s");
   assert.equal(exposure({ exposure: null, aperture: null, iso: null }), "");
 });
 
 test("the lens, and how long it was", () => {
-  assert.equal(lens({ lens: "Main", focal: 6.8, focal35: 26 }), "Main, 6.8 mm (26 mm on 35 mm film)");
-  assert.equal(lens({ lens: null, focal: 50, focal35: 50 }), "50 mm");
-  assert.equal(lens({ focal35: 26 }), "26 mm on 35 mm film");
+  assert.equal(lens({ lens: "Main", focal: 6.8, focal35: 26 }), "Main, as 26 mm on 35 mm film");
+  assert.equal(lens({ lens: null, focal: 50, focal35: 50 }), "");
+  assert.equal(lens({ focal35: 26 }), "as 26 mm on 35 mm film");
   assert.equal(lens({}), "");
 });
 
@@ -25,7 +25,7 @@ test("its size, and no made-up one", () => {
 });
 
 test("the town where one is near, and always the place", () => {
-  assert.equal(place({ near: "Boston", place: { lat: 42.36, lon: -71.06 } }), "Near Boston (42.3600, -71.0600)");
+  assert.equal(place({ near: "Boston", place: { lat: 42.36, lon: -71.06 } }), "Boston");
   assert.equal(place({ near: null, place: { lat: 30, lon: -45 } }), "30.0000, -45.0000");
   assert.equal(place({ place: null }), "");
 });

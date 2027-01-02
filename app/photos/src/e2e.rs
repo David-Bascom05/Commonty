@@ -271,7 +271,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let search = |typed: &str| ask(serde_json::json!({ "do": "open", "view": format!("search/{typed}") })).unwrap();
     let both = search("both");
     let month = both["summary"][0]["month"].clone();
-    assert!(both["summary"] == serde_json::json!([{ "month": 202311, "count": 2 }]) && both["first"]["entries"][0]["id"] == secret.as_str(), "{both}");
+    assert!(both["summary"] == serde_json::json!([{ "month": 202311, "count": 2, "days": [[14, 2]] }]) && both["first"]["entries"][0]["id"] == secret.as_str(), "{both}");
     assert_eq!(search("bo")["suggest"], serde_json::json!([{ "what": "album", "name": "Both", "search": "Both", "count": 2 }]));
     assert_eq!(search("november 14 beach")["first"]["entries"][0]["id"], id.as_str());
     assert_eq!(search("nothing like it")["summary"], serde_json::json!([]));
