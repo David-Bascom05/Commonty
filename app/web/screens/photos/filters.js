@@ -87,10 +87,17 @@ export function filters(ed, invoke) {
     const s = had.said;
     if (!s) return;
     const all = [{ name: "" }, ...(s.at ? [{ name: s.at }] : []), ...s.own, ...s.looks];
+    // kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page
+    const paint = (at, i) => { if (had.sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(had.sheet, (i % ACROSS) * had.px, Math.floor(i / ACROSS) * had.px, had.px, had.px, 0, 0, px, px); };
+    // the same looks: their buttons stay, or a press just then lands on one that is gone
+    const there = [...row.childNodes];
+    if (there.length === all.length && all.every((l, i) => there[i].value === l.name)) {
+      all.forEach((l, i) => { there[i].disabled = l.draws === false; paint(there[i].firstChild, i); });
+      return;
+    }
     row.replaceChildren(...all.map((l, i) => {
       const at = el("canvas", { width: px, height: px });
-      // kept in memory: WebKitGTK paints nothing of a GPU canvas put back in the page
-      if (had.sheet) at.getContext("2d", { willReadFrequently: true }).drawImage(had.sheet, (i % ACROSS) * had.px, Math.floor(i / ACROSS) * had.px, had.px, had.px, 0, 0, px, px);
+      paint(at, i);
       const b = iconButton(l.name || "No look", "photos", () => pick(l.name), { className: "ph-look" });
       b.value = l.name;
       b.disabled = l.draws === false;
