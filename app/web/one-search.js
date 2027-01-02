@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "./kit/dom.js";
+import { adopt } from "./kit/style.js";
 import { invoke, go, status, hasScreen } from "./app.js";
 import { appOn, byKey, catalog } from "./apps.js";
 import { chipsFor, many, said } from "./search-rules.js";
@@ -36,18 +37,24 @@ export function ownView(app, words) {
   return to && hasScreen(to[0]) ? to : null;
 }
 
+// under the words that say that nothing was found, in every app
+adopt("elsewhere", `
+.empty:has(> .elsewhere:not([hidden])) { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.elsewhere[hidden] { display: none; }
+`);
+
 /** For an app's own search that found nothing: how many there are in the other
  *  apps, and the way to them. Hidden while there are none */
 export function elsewhere(words, app) {
   if (!words?.trim()) return null;
-  const b = el("button", { type: "button", className: "elsewhere", hidden: true, onclick: () => go("search", { query: words }) });
+  const b = el("c-button", { label: "", variant: "secondary", className: "elsewhere", hidden: true, onclick: () => go("search", { query: words }) });
   const t = turn();
   let n = 0, more = false;
   findable().then((all) => all.filter((a) => a !== app && appOn(a, null) && (a !== "mail" || status.account)).forEach((a) => {
     ask(a, words, { most: 200, by: "elsewhere", turn: t }).then((f) => {
       n += many(f);
       more ||= f.more && f.n === undefined;
-      b.textContent = `${said(n, more)} in other apps`;
+      b.label = `${said(n, more)} in other apps`;
       b.hidden = n === 0;
     }, (e) => console.info("search: elsewhere", a, e));
   }), (e) => console.info("search: elsewhere", e));
