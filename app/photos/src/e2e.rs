@@ -1463,7 +1463,7 @@ fn a_program_edits(laptop: &Device, id: &str, entry: &dyn Fn(&str) -> serde_json
     assert!(lighter.width().max(lighter.height()) == 64 && lighter.dimensions() == was.dimensions());
     let sum = |i: &commonty_photos_render::RgbImage| i.as_raw().iter().map(|v| u64::from(*v)).sum::<u64>();
     assert!(sum(&lighter) > sum(&was) * 11 / 10, "a stop more light: {} and {}", sum(&lighter), sum(&was));
-    assert!(send(json!({ "do": "photos.get", "id": id, "what": "original", "format": "png" }), &Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]) }).is_err(), "one it does not reach");
+    assert!(send(json!({ "do": "photos.get", "id": id, "what": "original", "format": "png" }), &Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]), people: false }).is_err(), "one it does not reach");
     let (list, _) = send(json!({ "do": "photos.list" }), &may).unwrap();
     assert!(list["photos"].as_array().unwrap().iter().any(|p| p["id"] == copy.as_str() && p["edit"] == n), "{list}");
     // the editor opens on it, what was before it one step back

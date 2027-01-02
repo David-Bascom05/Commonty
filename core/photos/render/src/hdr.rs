@@ -49,7 +49,7 @@ fn marked(gain: &Gain, recipe: &Recipe, whole: (u32, u32), kept: &dyn Kept) -> R
     let (min, max) = (all().fold(0f32, f32::min), all().fold(0f32, f32::max));
     let span = (max - min).max(0.01);
     let levels = RgbImage::from_raw(gain.width, gain.height, all().map(|v| ((v - min) / span * 255.0 + 0.5) as u8).collect()).ok_or("a picture")?;
-    let mut framed = if recipe.crop.is_some() || recipe.straighten != 0.0 || Geometry::of(recipe).perspective.is_some() {
+    let mut framed = if recipe.crop.is_some() || recipe.straighten != 0.0 || !Geometry::of(recipe).perspective.is_none() {
         // at the photo's own size: cut at one of its small places, it would lie
         // some of the photo's pixels beside what it makes bright
         let large = edit::framed(imageops::resize(&levels, whole.0, whole.1, imageops::FilterType::Triangle), recipe);

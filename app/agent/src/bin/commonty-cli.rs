@@ -924,7 +924,7 @@ fn zip_size(s: &str) -> Result<u64, String> {
 
 // the app writes the zips and goes on without this command: it only tells how far it is
 fn export_zips(named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    for o in ["from", "until", "search", "edited"] {
+    for o in ["from", "until", "search", "edited", "developed", "format", "size"] {
         if named.contains_key(o) { return Err(format!("--{o} is not for zips: leave out --to")); }
     }
     let (album, year) = (named.get("album").cloned(), named.get("year").map(|y| y.parse::<i32>().map_err(|_| "a year like 2026")).transpose()?);

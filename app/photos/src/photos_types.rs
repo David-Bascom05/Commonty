@@ -1,4 +1,6 @@
 //! What a photo's kind of file changes in the app (photos-types.md)
+use crate::photos::Store;
+use commonty_app_device::device::Device;
 use commonty_photos_core::{library::Item, recipe::Recipe};
 use commonty_photos_render::{source, taken, Copy, Photo};
 
@@ -66,6 +68,8 @@ mod tests {
     fn a_program_is_given_the_type_and_size_it_asks_for() {
         let id = "01".repeat(32);
         let item = |media: u8| -> Item { serde_json::from_value(serde_json::json!({ "id": id, "fp": id, "content": "", "taken": 1_700_000_000, "bytes": 1, "width": 120, "height": 80, "media": media, "name": "a.b.NEF", "kind": "nef" })).unwrap() };
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(&tmp.path().join("app"));
         // the file itself, where nothing else is asked, and always for a video
         assert!(asked(&item(0), "original", None, None).unwrap().is_none() && asked(&item(0), "edited", None, None).unwrap().is_none());
         assert!(asked(&item(0), "developed", None, None).unwrap().is_none());
@@ -75,12 +79,12 @@ mod tests {
         let file = commonty_photos_render::sample(120, 80, 40);
         let small = asked(&item(0), "edited", None, Some(60)).unwrap().unwrap();
         let turned = Recipe { turns: 1, ..Recipe::default() };
-        let made = small.made(&item(0), &file, Some(&turned)).unwrap();
+        let made = small.made(&d, &item(0), &file, Some(&turned)).unwrap();
         assert_eq!((source(&made).unwrap().dimensions(), small.name("a.b.NEF", "edited", true)), ((40, 60), "a.b-edited.jpg".into()));
         assert_eq!(commonty_photos_core::exif::read(&made).taken, Some(1_700_000_000), "it sorts beside its photo");
         let raw = asked(&item(2), "developed", Some("tiff"), None).unwrap().unwrap();
         assert_eq!(raw.name("a.b.NEF", "developed", false), "a.b-developed.tif");
-        assert!(raw.made(&item(2), &file, None).is_ok());
+        assert!(raw.made(&d, &item(2), &file, None).is_ok());
         assert_eq!(asked(&item(2), "original", Some("jpeg"), None).unwrap().unwrap().name("a.NEF", "original", false), "a.jpg");
     }
 }
