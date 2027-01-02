@@ -199,7 +199,7 @@ pub fn apps(d: &Device) -> Vec<&'static str> {
 
 /// One app asked. An app that is off, or has nothing to find, is an error
 pub fn find(d: &Device, a: Asked) -> Result<Found, String> {
-    let finder = hooks::services().into_iter().find(|(n, _)| *n == a.app).ok_or("no such app")?.1.finder().ok_or("nothing is found in this app")?;
+    let finder = hooks::finder(&a.app)?;
     find_with(d, a, finder)
 }
 

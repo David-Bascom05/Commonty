@@ -7,6 +7,7 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::lock::Why;
 use commonty_app_device::signin::{self, Config};
 use commonty_app_device::device::Device;
+use commonty_app_device::find::{Ask, Finder, Found};
 use commonty_app_device::hooks::{self, BoxSeen, Said, Service};
 use commonty_accounts_limited::ordered::Order;
 use commonty_app_device::sitting::Sitting;
@@ -97,6 +98,10 @@ impl Service for Ear {
         assert!(take(Said { id: "1", title: "One", text: "a word" }), "what is said fails only itself");
         Ok(())
     }
+    fn finder(&self) -> Option<&'static dyn Finder> {
+        heard("finder");
+        Some(&Ear)
+    }
     fn tv_folders(&self) -> &'static [&'static str] {
         heard("tv_folders");
         &["ear/"]
@@ -112,6 +117,12 @@ impl Service for Ear {
     fn update_ready(&self) -> Option<String> {
         heard("update_ready");
         None
+    }
+}
+
+impl Finder for Ear {
+    fn find(&self, _: &Ask) -> Result<Found, String> {
+        Err("not this time".into())
     }
 }
 
@@ -235,6 +246,7 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(said, ["a word"]);
     assert!(hooks::texts(&device, "ear", None, &mut |_| false).is_err(), "a service that fails takes nobody with it");
     assert_eq!(hooks::texts(&device, "nobody", None, &mut |_| true), Ok(()));
+    assert!(hooks::finder("ear").is_ok() && hooks::finder("nobody").is_err());
     // a TV's part, by the app's name; an app that is not there is an error
     let tv = Tv::new([1; 32], [2; 32], 1).unwrap();
     let mut giving = Giving::start(&tv, &Silent, &Default::default());

@@ -470,6 +470,13 @@ pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::H
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.texts(device, wanted, take))).unwrap_or_else(|_| Err(format!("{name}: failed at texts, left out")))
 }
 
+/// What answers the one search for `service`; an app that is not there, or
+/// has nothing to find, is an error
+pub fn finder(service: &str) -> Result<&'static dyn crate::find::Finder, String> {
+    let (_, s) = services().into_iter().find(|(n, _)| *n == service).ok_or("no such app")?;
+    s.finder().ok_or_else(|| "nothing is found in this app".into())
+}
+
 /// What the recently viewed copies of every service but those named hold; a
 /// service that does not answer still holds what it last said
 pub fn held_except(device: &Device, except: &[&str]) -> u64 {
