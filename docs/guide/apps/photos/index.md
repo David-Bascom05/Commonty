@@ -5,7 +5,7 @@ description: Your photos and videos by date, with albums, a map and simple editi
 
 ![Photos: months of pictures, with the views on the left](timeline.png)
 
-Photos shows everything you added, newest first. The list on the left changes what you see: **Photos**, **Albums**, **Favourites**, **People**, **Collages**, **Archive**, **Map**, **Hidden**, **Trash**, **Import** and **Backup**. On a phone it is at the foot of the screen, the rest of it under **More**.
+Photos shows everything you added, newest first. The list on the left changes what you see: **Photos**, **Albums**, **Favourites**, **People**, **Collages**, **Archive**, **Map**, **Hidden**, **Trash**, **Import** and **Backup**. On a phone it opens with the button left of **Photos** at the top.
 
 ## Your first photos
 
