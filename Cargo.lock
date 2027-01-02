@@ -1840,12 +1840,9 @@ name = "commonty-app-files"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "commonty-ai-device",
- "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-looks",
- "commonty-looks",
  "commonty-power",
  "commonty-sheets",
  "commonty-storage",
@@ -1969,6 +1966,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-app-looks",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-mail-core",

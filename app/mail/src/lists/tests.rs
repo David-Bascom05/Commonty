@@ -43,7 +43,9 @@ pub(crate) fn raw(n: u32) -> Vec<u8> {
 
 // a message taken in: its file and its entry
 pub(crate) fn take(c: &mut Client, n: u32) -> Entry {
-    let body = raw(n);
+    take_raw(c, n, raw(n))
+}
+pub(crate) fn take_raw(c: &mut Client, n: u32, body: Vec<u8>) -> Entry {
     let mut e = rebuilt(format!("{n:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(n), &body, "ann@commonty.org", &spam::Filter::default());
     (e.read, e.unverified) = (false, false);
     tick(c);

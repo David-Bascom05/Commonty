@@ -1,4 +1,5 @@
 # commonty-app-looks: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(all(feature = "testing", target_os = "linux"))] pub mod testing
 crate: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Files>
 crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why
 crate: #[derive(Clone, Debug, Default, PartialEq)] pub enum Why :: Failed(String)
@@ -37,7 +38,12 @@ crate::kept: impl<A: Shelved> OfSitting for Read<A>
 crate::kept: impl<A> Default for Read<A>
 crate::kept: pub const ALIKE: f32
 crate::kept: pub fn id_of(content: &str) -> Arc<str>
+crate::kept: pub fn is_picture(name: &str) -> bool
 crate::kept: pub fn like<A: Shelved>(s: &Sitting, line: &str) -> Vec<Arc<str>>
 crate::kept: pub fn look(eyes: &Eyes, id: Arc<str>, file: &[u8]) -> Result<Kept, String>
+crate::kept: pub fn nothing(id: Arc<str>) -> Kept
 crate::kept: pub fn rests(worked: Duration) -> Option<Duration>
 crate::kept: pub fn tidy<A: Shelved>(d: &Device, gone: &dyn Fn(&str) -> bool)
+crate::testing: pub fn engine()
+crate::testing: pub fn made_up(dir: &Path, engine: &'static str)
+crate::testing: pub fn runs_as(engine: &'static str)
