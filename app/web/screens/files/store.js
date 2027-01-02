@@ -3,7 +3,7 @@
 // stands in what is read meanwhile, until the device has answered
 "use strict";
 
-import { invoke, fail } from "../../app.js";
+import { invoke, fail, toast, status } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { hold, tell as tellApp } from "../../leaving.js";
 
@@ -234,7 +234,9 @@ function change(a, wire, meant) {
   held();
   if (l) seen.set(at, after(l, a));
   const answer = line.then(() => a.wire).then(ask);
-  const end = (r) => { asked.delete(a); held(); if (meant && r?.names) renamed(meant, r.names, a.space); read(); };
+  const end = (r) => { asked.delete(a); held();
+    if (r?.stillBack?.length && status?.account?.contact) toast("Still kept from your recovery contact");
+    if (meant && r?.names) renamed(meant, r.names, a.space); read(); };
   line = answer.then(end, (e) => { fail(e); end(); });
   tell();
   return answer;

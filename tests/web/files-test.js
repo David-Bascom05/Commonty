@@ -355,6 +355,11 @@ const tests = {
       go("files", { folder: "In" });
       await until("in it", () => row("In/c.txt") && said("In/c.txt"));
       check("the folder's own choice", !(await menu("In/c.txt")).some((l) => l.includes("recovery contact")));
+      const store = await import("/screens/files/store.js"), toast = () => all(".c-toast").some((t) => t.textContent.includes("Still kept from your recovery contact"));
+      check("nothing is said yet", !toast());
+      device.more.move = () => ({ names: ["c.txt"], stillBack: ["c.txt"], undo: {} });
+      store.move([{ name: "In/c.txt" }], "");
+      await until("moved out of it, it says so", toast);
     } finally { device.more = {}; delete device.keptBack; delete status.account.contact; }
   },
   async "a copy is there at once, beside what is there, and an earlier version is put back"() {

@@ -286,7 +286,7 @@ fn new_folder(c: &mut Client, name: &str) -> Result<Value, String> {
 pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<Value, String> {
     let all = entries(c);
     let mut taken = taken(&all);
-    let had = [STARS, KEPT_BACK].map(|of| (of, marks(c, of, &taken)));
+    let had = [(STARS, marks(c, STARS, &taken)), (KEPT_BACK, backs(c, &all))];
     let (mut moves, mut got, mut going) = (Vec::new(), Vec::new(), BTreeSet::new());
     for (from, to) in wanted {
         if is_folder(from) && to.starts_with(from.as_str()) && to != from {
@@ -314,12 +314,16 @@ pub(crate) fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) 
     }
     // what is on them is on the new names first: a file is under no name without it
     let moved: Vec<(String, String)> = wanted.iter().zip(&got).map(|((from, _), to)| (from.clone(), to.clone())).collect();
-    let old = had.iter().map(|(of, had)| marks_follow(c, of, had, &moved)).collect::<Result<Vec<_>, _>>()?.concat();
+    let mut old = had.iter().map(|(of, had)| marks_follow(c, of, had, &moved)).collect::<Result<Vec<_>, _>>()?.concat();
+    // a conflict copy that is left behind is kept back by the name it is of
+    let left: BTreeSet<String> = all.iter().filter(|e| e.plain != e.shown && !going.contains(e.stored.as_str())).map(|e| mark_at(KEPT_BACK, &e.plain)).collect();
+    old.retain(|m| !left.contains(m));
+    let still = stay_back(c, &had[1].1, &all, &moved)?;
     c.rename_all(&moves).map_err(|e| e.to_string())?;
     if !old.is_empty() {
         c.delete_all(&old).map_err(|e| e.to_string())?;
     }
-    Ok(json!({ "names": got }))
+    Ok(json!({ "names": got, "stillBack": still }))
 }
 
 // a star is a small file of its own, so two devices star and unstar without
@@ -345,7 +349,15 @@ fn marks(c: &Client, of: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
 }
 
 fn mark(c: &mut Client, of: &str, names: &[String], on: bool) -> Result<Value, String> {
-    let all = taken(&entries(c));
+    let there = entries(c);
+    let all = taken(&there);
+    if of == KEPT_BACK && !on {
+        let back = backs(c, &there);
+        // a conflict copy is kept back with the file it is of
+        if let Some(e) = there.iter().find(|e| e.plain != e.shown && names.contains(&e.shown) && back.contains(&e.plain) && !names.contains(&e.plain)) {
+            return Err(format!("{}: let {} be opened first. This is another version of it", last(&e.shown), last(&e.plain)));
+        }
+    }
     let had = marks(c, of, &names.iter().cloned().collect());
     if on {
         if let Some(n) = names.iter().find(|n| !all.contains(*n)) {
@@ -379,12 +391,47 @@ fn marks_follow(c: &mut Client, of: &str, had: &BTreeSet<String>, moved: &[(Stri
     Ok(old)
 }
 
+// what is marked as kept back, by name; the file a conflict copy is of too,
+// though it may be there under no name of its own
+fn backs(c: &Client, all: &[Entry]) -> BTreeSet<String> {
+    let mut names = taken(all);
+    all.iter().filter(|e| e.plain != e.shown).for_each(|e| with_folders(&e.plain, &mut names));
+    marks(c, KEPT_BACK, &names)
+}
+
+fn with_folders(name: &str, names: &mut BTreeSet<String>) {
+    names.extend(name.match_indices('/').map(|(i, _)| name[..=i].to_string()));
+    names.insert(name.into());
+}
+
+// whether it, or a folder it is in, is among them
+fn is_back(back: &BTreeSet<String>, name: &str) -> bool {
+    back.contains(name) || name.match_indices('/').any(|(i, _)| back.contains(&name[..=i]))
+}
+
 /// The person's own files, each with whether it is kept back from a recovery
-/// contact: it, or a folder it is in
+/// contact: it, the file it is a conflict copy of, or a folder it is in
 pub fn kept_back(c: &Client) -> Vec<(Shown, bool)> {
-    let back = marks(c, KEPT_BACK, &taken(&entries(c)));
-    let out = |n: &str| back.contains(n) || n.match_indices('/').any(|(i, _)| back.contains(&n[..=i]));
-    shown(c).into_iter().map(|s| { let out = out(&s.name); (s, out) }).collect()
+    let all = entries(c);
+    let back = backs(c, &all);
+    let out: BTreeSet<&str> = all.iter().filter(|e| is_back(&back, &e.shown) || is_back(&back, &e.plain)).map(|e| e.stored.as_str()).collect();
+    shown(c).into_iter().map(|s| { let out = out.contains(s.stored.as_str()); (s, out) }).collect()
+}
+
+// what leaves a place kept back, or is no conflict copy of such a file any
+// more, stays kept back by a mark of its own, put on the new name before it
+// moves: only the person's word lets it in. `moved` is (from, to); those
+// marked so, by their new names. What has a mark itself takes that along
+fn stay_back(c: &mut Client, back: &BTreeSet<String>, all: &[Entry], moved: &[(String, String)]) -> Result<Vec<String>, String> {
+    let mut still = Vec::new();
+    for (from, to) in moved.iter().filter(|(from, to)| from != to && !back.contains(from)) {
+        let was = is_back(back, from) || of(all, from).any(|e| e.shown == *from && is_back(back, &e.plain));
+        if was && !is_back(back, to) {
+            c.put(&mark_at(KEPT_BACK, to), to.as_bytes()).map_err(|e| e.to_string())?;
+            still.push(to.clone());
+        }
+    }
+    Ok(still)
 }
 
 fn copy(c: &mut Client, names: &[String], to: &str, arranges: bool) -> Result<Value, String> {
@@ -419,12 +466,13 @@ fn copy(c: &mut Client, names: &[String], to: &str, arranges: bool) -> Result<Va
         return Err("There is no file in it to copy".into());
     }
     // a copy of what is kept back is kept back as well
-    let had = marks(c, KEPT_BACK, &taken);
+    let had = backs(c, &all);
     let copied: Vec<(String, String)> = names.iter().cloned().zip(got.iter().cloned()).collect();
     marks_follow(c, KEPT_BACK, &had, &copied)?;
+    let still = stay_back(c, &had, &all, &copied)?;
     c.copy_all(&copies).map_err(|e| e.to_string())?;
     for f in &folders { make(c, f)?; }
-    Ok(json!({ "names": got }))
+    Ok(json!({ "names": got, "stillBack": still }))
 }
 
 // what a person sees of a file's past: its versions, and those from before it
@@ -497,6 +545,7 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
     let mut taken = taken(&entries(c));
     let in_trash: BTreeSet<VersionId> = c.deleted().iter().map(|l| l.version).collect();
     let (mut back, mut beside, mut again, mut got) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut renamed = Vec::new();
     for g in items {
         let id = version_of(&g.version).ok_or("which file?")?;
         // only what the person deleted: never an app's file, nor another's name
@@ -525,7 +574,15 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
             beside.push((to.clone(), id));
         }
         taken.insert(to.clone());
+        if to != shown { renamed.push((shown, to.clone())); }
         got.push(to);
+    }
+    // one that comes back under another name is kept back as it was
+    let mut names = BTreeSet::new();
+    renamed.iter().for_each(|(was, to)| { with_folders(was, &mut names); with_folders(to, &mut names); });
+    let had = marks(c, KEPT_BACK, &names);
+    for (_, to) in renamed.iter().filter(|(was, to)| is_back(&had, was) && !is_back(&had, to)) {
+        c.put(&mark_at(KEPT_BACK, to), to.as_bytes()).map_err(|e| e.to_string())?;
     }
     for f in folders.iter().filter(|f| arranges && !f.is_empty()) {
         let bare = f.trim_end_matches('/');
@@ -607,7 +664,9 @@ impl Device {
                 let c = self.read_copy()?;
                 let all = entries(&c);
                 let names = taken(&all);
-                let (starred, back) = (marks(&c, STARS, &names), marks(&c, KEPT_BACK, &names));
+                let (starred, mut back) = (marks(&c, STARS, &names), backs(&c, &all));
+                back.extend(all.iter().filter(|e| e.plain != e.shown && back.contains(&e.plain)).map(|e| e.shown.clone()).collect::<Vec<_>>());
+                back.retain(|n| names.contains(n));
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = all.into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| {
                     let mut t = json!({ "name": e.shown, "size": e.size, "time": e.time });
@@ -1066,6 +1125,59 @@ mod tests {
         keep(json!(["g/", "g (2)/", "e.txt", "e (2).txt"]), false).unwrap();
         assert_eq!(back(), Vec::<String>::new());
         assert!(keep(json!(["photos/state"]), true).is_err() && keep(json!(["none"]), true).is_err());
+    }
+
+    // out of a folder kept back, by whatever way: said, and kept back by itself
+    #[test]
+    fn what_leaves_a_folder_kept_back_stays_kept_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["f/a.txt", "f/b.txt", "f/c.txt", "f/in/d.txt", "f/in/e.txt", "z.txt", "o/x.txt"]);
+        let back = |n: &str| kept_back(&d.read_copy().unwrap()).into_iter().find(|x| x.0.name == n).unwrap_or_else(|| panic!("no {n}")).1;
+        let ask = |v: Value| ask(&d, v).unwrap();
+        ask(json!({ "do": "keepBack", "names": ["f/"], "on": true }));
+        assert_eq!(ask(json!({ "do": "move", "names": ["f/a.txt", "f/in/", "z.txt"], "to": "o" }))["stillBack"], json!(["o/a.txt", "o/in/"]));
+        assert!(back("o/a.txt") && back("o/in/d.txt") && !back("o/z.txt") && !back("o/x.txt"));
+        assert_eq!(ask(json!({ "do": "rename", "name": "f/b.txt", "to": "b.txt" }))["stillBack"], json!(["b.txt"]));
+        assert_eq!(ask(json!({ "do": "copy", "names": ["f/c.txt"], "to": "o" }))["stillBack"], json!(["o/c.txt"]));
+        assert!(back("b.txt") && back("o/c.txt") && back("f/c.txt"));
+        // moved within it, nothing is said; and the folder's word still lets that in
+        assert_eq!(ask(json!({ "do": "rename", "name": "f/c.txt", "to": "f/k.txt" }))["stillBack"], json!([]));
+        ask(json!({ "do": "keepBack", "names": ["f/"], "on": false }));
+        assert!(!back("f/k.txt") && back("b.txt") && back("o/in/e.txt"));
+        ask(json!({ "do": "keepBack", "names": ["o/in/", "b.txt"], "on": false }));
+        assert!(!back("b.txt") && !back("o/in/e.txt") && back("o/a.txt"));
+
+        // put back from Trash under another name, as its own is a folder's now
+        let undo = ask(json!({ "do": "delete", "names": ["o/a.txt"] }))["undo"].clone();
+        put(&d, &["o/a.txt/new.txt"]);
+        assert_eq!(ask(undo)["names"], json!(["o/a (2).txt"]));
+        assert!(back("o/a (2).txt"));
+    }
+
+    // another device's version of a file kept back has a name of its own here
+    #[test]
+    fn the_second_version_of_a_file_kept_back_is_kept_back_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+        d.save_file("a/plan.txt", b"ours").unwrap();
+        ask(&d, json!({ "do": "keepBack", "names": ["a/plan.txt"], "on": true })).unwrap();
+        b.put("a/plan.txt", b"theirs, longer").unwrap();
+        for _ in 0..3 {
+            d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            b.sync().unwrap();
+        }
+        let all = || kept_back(&d.read_copy().unwrap()).into_iter().filter(|x| x.0.name.starts_with("a/") || x.0.name.starts_with("b")).map(|x| (x.0.name, x.1)).collect::<Vec<_>>();
+        let second = all().into_iter().map(|x| x.0).find(|n| n != "a/plan.txt").unwrap();
+        assert!(all().len() == 2 && all().iter().all(|x| x.1), "{:?}", all());
+        assert!(ask(&d, json!({ "do": "list" })).unwrap()["keptBack"].as_array().unwrap().contains(&json!(second)));
+        assert!(ask(&d, json!({ "do": "keepBack", "names": [second], "on": false })).is_err());
+        // the first goes elsewhere, and then the second
+        ask(&d, json!({ "do": "rename", "name": "a/plan.txt", "to": "b1.txt" })).unwrap();
+        assert!(all().len() == 2 && all().iter().all(|x| x.1), "{:?}", all());
+        let second = all().into_iter().map(|x| x.0).find(|n| n != "b1.txt").unwrap();
+        ask(&d, json!({ "do": "rename", "name": second, "to": "b2.txt" })).unwrap();
+        assert_eq!(all(), [("b1.txt".into(), true), ("b2.txt".into(), true)]);
     }
 
     // beside what is there, a folder with its empty ones, never into itself

@@ -204,8 +204,10 @@ in the same storage (files.md, Names), nor a shared space's.
 
 - Out: a file kept back, or one in a folder that is, however deep, also if it comes there later.
 - What is kept back is marked like a star, by a small file of its own (`.commonty/files/kept-back/`). The mark goes
-  on the new name before the file is renamed or moved, and a copy gets it too. A file moved out of a folder
-  kept back is in, unless it has a mark itself.
+  on the new name before the file is renamed or moved, and a copy gets it too.
+- **What leaves a folder kept back stays kept back**, by a mark of its own put on its new name first, and said in one
+  line: moved, renamed, copied, or put back from Trash under another name. So does another device's version of a
+  file kept back, which has a name of its own. Only the person's word lets it in.
 
 ## Threats, and the test each gets
 
