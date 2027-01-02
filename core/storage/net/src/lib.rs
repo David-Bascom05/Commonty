@@ -15,6 +15,7 @@ pub mod config;
 pub mod copies;
 #[cfg(unix)]
 pub mod convert;
+mod dials;
 pub mod disks;
 pub mod feed;
 pub mod link;

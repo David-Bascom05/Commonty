@@ -140,7 +140,7 @@ pub struct RemoteStore {
     agent: ureq::Agent,
     latency: Option<(u64, Arc<Latency>)>,
     // a Noise connection per direct route, kept while it works
-    direct: Mutex<HashMap<usize, crate::noise::Client>>,
+    dials: Arc<crate::dials::Dials>,
     // which of the box's disks this asks (0: the box's own place)
     disk: u64,
     // the transport, for Net routes
@@ -170,6 +170,8 @@ pub const PROBE_EVERY: u64 = 60;
 // also for a frame the relay's budget then holds back, and a round asks for
 // every stripe. The next round tries them again
 const UNREACHED_FOR: u64 = 300;
+// past every route's own limit for a connection (link::DIAL)
+const LONGEST_DIAL: Duration = Duration::from_secs(12);
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -196,7 +198,7 @@ impl RemoteStore {
             preferred: AtomicUsize::new(0),
             agent,
             latency: None,
-            direct: Mutex::new(HashMap::new()),
+            dials: Arc::default(),
             disk: 0,
             link: None,
             budget: None,
@@ -268,11 +270,7 @@ impl RemoteStore {
                 }
             }
         };
-        let kept = self
-            .direct
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&at);
+        let kept = self.dials.take(at);
         // a kept connection may have been closed: then one new try
         let (mut c, fresh) = match kept {
             Some(c) => (c, false),
@@ -285,11 +283,37 @@ impl RemoteStore {
             }
             r => r?,
         };
-        self.direct
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(at, c);
+        self.dials.keep(at, c);
         Ok(answer)
+    }
+
+    fn ready(&self, at: usize) -> bool {
+        self.dials.ready(at, &self.routes[at], self.link.as_ref())
+    }
+
+    // The routes a device's request takes: those with a connection open now
+    // (a moment is waited for the first, when nothing better is known), the
+    // relay, and how many that is; then the rest, for when the relay fails
+    fn quickly(&self, direct: &[usize], relays: &[usize]) -> (Vec<usize>, usize) {
+        let first = self.preferred.load(Ordering::Relaxed);
+        let by_relay = relays.contains(&first);
+        let any = || direct.iter().any(|at| self.ready(*at));
+        let t = now();
+        let due = t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY;
+        if !any() && (due || !by_relay) {
+            self.probed.store(t, Ordering::Relaxed);
+            for at in direct {
+                self.dials.start(*at, &self.routes[*at], self.key, self.link.clone());
+            }
+            if !by_relay {
+                self.dials.wait(crate::dials::GRACE, any);
+            }
+        }
+        let (mut order, rest): (Vec<usize>, Vec<usize>) = direct.iter().partition(|at| self.ready(**at));
+        order.extend(relays);
+        let quick = order.len();
+        order.extend(rest);
+        (order, quick)
     }
 
     fn budget_for(&self, url: &str) -> Option<Arc<RelayBudget>> {
@@ -420,9 +444,11 @@ impl RemoteStore {
             ));
         }
         let small = req.body.len() < 64 * 1024;
+        let (relays, direct): (Vec<usize>, Vec<usize>) = (0..self.routes.len()).partition(|at| matches!(self.routes[*at], Route::Relay(_)));
+        let device = self.urgency == Urgency::Urgent && !relays.is_empty() && !direct.is_empty();
         let mut first = self.preferred.load(Ordering::Relaxed);
         // a preferred relay: the routes before it again now and then
-        if first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
+        if !device && first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
             let t = now();
             if t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY {
                 self.probed.store(t, Ordering::Relaxed);
@@ -438,10 +464,25 @@ impl RemoteStore {
         let relay_only = self.urgency == Urgency::Background
             && others < self.routes.len()
             && now().saturating_sub(self.unreached.load(Ordering::Relaxed)) < UNREACHED_FOR;
-        for i in 0..self.routes.len() {
-            let at = (first + i) % self.routes.len();
+        let began = Instant::now();
+        let (order, quick) = match device {
+            true => self.quickly(&direct, &relays),
+            false => ((0..self.routes.len()).map(|i| (first + i) % self.routes.len()).collect(), self.routes.len()),
+        };
+        for (i, at) in order.into_iter().enumerate() {
             if relay_only && !relayed(at) {
                 continue;
+            }
+            // the relay did not do it: what has no connection is waited for
+            if i >= quick && !self.ready(at) {
+                if !self.dials.in_vain(at, began, Duration::from_secs(PROBE_EVERY)) {
+                    self.dials.start(at, &self.routes[at], self.key, self.link.clone());
+                    self.dials.wait(LONGEST_DIAL, || self.ready(at));
+                }
+                if !self.ready(at) {
+                    last = self.dials.error(at);
+                    continue;
+                }
             }
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
@@ -559,6 +600,8 @@ fn answered(name: &str, ans: Answer) -> io::Error {
 impl PieceStore for RemoteStore {
     fn ask_again(&self) {
         self.unreached.store(0, Ordering::Relaxed);
+        self.probed.store(0, Ordering::Relaxed);
+        self.dials.forget();
         self.box_backoff.ok();
     }
 
@@ -1006,6 +1049,112 @@ mod tests {
         assert_eq!(n(&ha), 2);
         assert_eq!(sc.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(n(&hex(&[0xcc; 32])), 0, "every relay request waits when the node itself is refused");
+    }
+
+    // A box behind a relay stand-in that hands each frame to `server`, and
+    // how many went that way
+    fn relay_to(server: Arc<crate::server::PieceServer>) -> (String, Arc<AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() { break; }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap(); }
+                }
+                let mut body = vec![0; len];
+                if r.read_exact(&mut body).is_err() { continue; }
+                count.fetch_add(1, Ordering::SeqCst);
+                let answer = server.handle(&body);
+                let mut w = &s;
+                let _ = write!(w, "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", answer.len());
+                let _ = w.write_all(&answer);
+            }
+        });
+        (url, seen)
+    }
+
+    fn a_box(dir: &std::path::Path) -> (ed25519_dalek::SigningKey, Arc<dyn KeySigner>, Arc<crate::server::PieceServer>) {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+        let owner = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let disk = Arc::new(commonty_storage::boxes::DirStore::create(dir).unwrap());
+        let server = Arc::new(crate::server::PieceServer::new(disk, key.clone(), &[owner.verifying_key().to_bytes()], &[], &[], 1 << 30));
+        // a box takes nothing signed in the second it started
+        std::thread::sleep(Duration::from_millis(1100));
+        (key, Arc::new(owner), server)
+    }
+
+    // Away from home the box's own address swallows every packet: the relay
+    // answers at once, also when that address is due to be tried again. Once
+    // it answers, the next request leaves the relay
+    #[test]
+    fn a_device_asks_the_relay_while_the_other_routes_are_dialled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (key, signer, server) = a_box(&tmp.path().join("box"));
+        let (relay, relayed) = relay_to(server.clone());
+        // takes the call, says nothing until it is served
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = silent.local_addr().unwrap();
+        let s = RemoteStore::new(key.verifying_key().to_bytes(), signer, vec![Route::Direct(format!("http://{at}")), Route::Relay(relay)]).urgency(Urgency::Urgent);
+        let began = Instant::now();
+        s.free().unwrap();
+        assert!(began.elapsed() < Duration::from_secs(2), "the first took {:?}", began.elapsed());
+        for due in [false, true] {
+            if due { s.probed.store(0, Ordering::Relaxed); }
+            let began = Instant::now();
+            s.free().unwrap();
+            assert!(began.elapsed() < Duration::from_millis(300), "the next, tried again {due}: {:?}", began.elapsed());
+        }
+        assert_eq!(relayed.load(Ordering::SeqCst), 3);
+
+        // home again
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let listener = { let _in = rt.enter(); tokio::net::TcpListener::from_std(silent).unwrap() };
+        rt.spawn(crate::service::direct(listener, server, key));
+        let began = Instant::now();
+        while !s.ready(0) {
+            assert!(began.elapsed() < Duration::from_secs(5), "no connection opened behind");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..3 { s.free().unwrap(); }
+        assert_eq!(relayed.load(Ordering::SeqCst), 3, "the relay is left");
+        assert_eq!(s.route_used(), Some(&s.routes[0]));
+    }
+
+    // At home nothing goes through the relay; and a relay that is down costs
+    // no request where the box answers a little late
+    #[test]
+    fn a_device_near_its_box_never_asks_the_relay_and_waits_for_the_box_without_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (key, signer, server) = a_box(&tmp.path().join("box"));
+        let (relay, relayed) = relay_to(server.clone());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let near = Route::Direct(format!("http://{}", listener.local_addr().unwrap()));
+        rt.spawn(crate::service::direct(listener, server.clone(), key.clone()));
+        let k = key.verifying_key().to_bytes();
+        let s = RemoteStore::new(k, signer.clone(), vec![near, Route::Relay(relay)]).urgency(Urgency::Urgent);
+        for _ in 0..4 { s.free().unwrap(); }
+        assert_eq!(relayed.load(Ordering::SeqCst), 0);
+
+        let late = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let far = Route::Direct(format!("http://{}", late.local_addr().unwrap()));
+        let s = RemoteStore::new(k, signer, vec![far, Route::Relay("http://127.0.0.1:1".into())]).urgency(Urgency::Urgent);
+        let h = rt.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            late.set_nonblocking(true).unwrap();
+            let listener = { let _in = h.enter(); tokio::net::TcpListener::from_std(late).unwrap() };
+            h.spawn(crate::service::direct(listener, server, key));
+        });
+        s.free().unwrap();
     }
 
     // The relay's budget spent and the box out of reach otherwise: the other

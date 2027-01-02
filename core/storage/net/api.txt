@@ -387,6 +387,17 @@ crate::copies: pub trait Payment: Send + Sync :: fn migrated(&self, _renames: &[
 crate::copies: pub trait Payment: Send + Sync :: fn refused(&self) -> Vec<[u8; 32]>
 crate::copies: pub trait Payment: Send + Sync :: fn take(&self, copy: [u8; 32], tokens: Vec<String>, units: u32) -> Result<(), String>
 crate::copies: pub trait Payment: Send + Sync :: fn units(&self, cpu_millis: u64, memory: u64) -> u32
+crate::dials: #[derive(Default)] pub struct Dials
+crate::dials: impl Dials
+crate::dials: impl Dials :: pub fn error(&self, at: usize) -> io::Error
+crate::dials: impl Dials :: pub fn forget(&self)
+crate::dials: impl Dials :: pub fn in_vain(&self, at: usize, began: Instant, within: Duration) -> bool
+crate::dials: impl Dials :: pub fn keep(&self, at: usize, c: noise::Client)
+crate::dials: impl Dials :: pub fn ready(&self, at: usize, route: &Route, link: Option<&Arc<Link>>) -> bool
+crate::dials: impl Dials :: pub fn start(self: &Arc<Self>, at: usize, route: &Route, key: Key, link: Option<Arc<Link>>)
+crate::dials: impl Dials :: pub fn take(&self, at: usize) -> Option<noise::Client>
+crate::dials: impl Dials :: pub fn wait(&self, most: Duration, any: impl Fn() -> bool)
+crate::dials: pub const GRACE: Duration
 crate::disks: impl DiskServers
 crate::disks: impl DiskServers :: pub fn new(key: SigningKey, disks: Vec<(u64, Option<PieceServer>)>, states: Vec<(u64, PathBuf)>) -> DiskServers
 crate::disks: impl DiskServers :: pub fn servers(&self) -> Vec<Arc<PieceServer>>
@@ -435,6 +446,7 @@ crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
 crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
 crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
+crate::link: impl Link :: pub fn open(&self, to: &NodeAddr) -> io::Result<()>
 crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
 crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
