@@ -66,13 +66,21 @@
 .ph-left > .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; }
 .ph-left > .ph-stage.panning ~ .ph-step { opacity: 0; pointer-events: none; }
 .ph-info { position: relative; z-index: 3; margin-top: calc(-1 * var(--under, 0px)); min-height: 45%; background: var(--paper); color: var(--ink); }
-@media (max-width: 720px) {
+@media (max-width: 720px) and (pointer: coarse) {
+  .ph-viewer { --ph-shade: rgba(0, 0, 0, .6); --acts: calc(64px + env(safe-area-inset-bottom, 0px)); background: #000; } /* black: on a phone's screen the photo's edge and the glass are one */
   .ph-left > .ph-bar { inset: 0; align-items: flex-start; gap: 4px; padding-inline: 4px; background: linear-gradient(var(--ph-shade), transparent 96px); }
   .ph-when { min-height: 44px; justify-content: center; }
-  .ph-strip { bottom: calc(60px + env(safe-area-inset-bottom, 0px)); height: 52px; background: none; }
+  button.ph-when { padding: 0; border: 0; background: none; color: inherit; font: var(--t-sm)/1.3 var(--sans); text-align: left; cursor: pointer; }
+  .ph-strip { bottom: var(--acts); height: 52px; background: none; }
   .ph-strip-row { top: 6px; }
-  .ph-left:has(> .ph-stage > video) { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
-  /* under the thumb */
-  .ph-acts { position: absolute; inset: auto 0 0; justify-content: space-around; gap: 0; padding: 8px 4px calc(8px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(transparent, var(--ph-shade)); }
+  .ph-left:has(> .ph-stage > video) { padding-bottom: calc(52px + var(--acts)); }
+  /* under the thumb, each with its word */
+  .ph-acts { position: absolute; inset: auto 0 0; gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(transparent, var(--ph-shade) 50%); }
+  .ph-acts:empty { display: none; }
+  .ph-acts .ph-act.words { flex: 1 1 0; min-width: 0; height: 56px; flex-direction: column; gap: 4px; padding: 0 2px; font-size: var(--t-xs); white-space: nowrap; }
+  /* the details: a sheet over the lower part */
+  .ph-info { min-height: 60%; border-radius: var(--r-lg) var(--r-lg) 0 0; } /* as high as it rises (viewer.js, far) before all in it is read */
+  .ph-info::before { content: ""; display: block; width: 36px; height: 4px; margin: 0 auto; translate: 0 8px; border-radius: 2px; background: var(--line); }
+  .ph-info .ph-fact[data-at="10"] { order: -1; } /* when it was taken, over the caption */
 }
 @media (prefers-reduced-motion: reduce) { .ph-left > :is(.ph-bar, .ph-step, .ph-zoom, .ph-strip, .ph-controls) { transition: none; } }

@@ -7,6 +7,7 @@ import { register } from "node:module";
 
 // every module the two screens and the picking import is a stand-in that reads `globalThis.page`
 const stands = {
+  "kit/handheld.js": `export const handheld = () => false;`,
   "kit/dom.js": `export const el = (...a) => globalThis.page.el(...a); export const icon = () => null;`,
   "kit/button.js": ``, "kit/tabs.js": ``, "kit/field.js": ``, "kit/iconbutton.js": ``, "photos/parts.js": ``,
   "kit/menu.js": `export const menuButton = (host, items) => { host.items = items; return host; };`,

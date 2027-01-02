@@ -71,10 +71,14 @@ with 20,000 made-up photos.
 **Looking at one photo** (photos.md has the whole of it)
 
 - The photo has the whole window. Over it: Back, its day and time and the town;
-  Share, heart, Edit, Details, Trash, More. On a phone those six are at the
-  foot, under the thumb. Add to album, Download, Keep on this device, Hide and
+  Share, heart, Edit, Details, Trash, More. Add to album, Download, Keep on this device, Hide and
   what other parts add are under More; on a computer some of those have a
   button of their own.
+- On a phone the ground is black. Above: Back, the date with its time, heart,
+  More. Along the foot, icon and word: Share, Edit, Add to album, Trash. A tap
+  hides both rows. A tap on the date, or a finger going up, raises the details
+  as a sheet over the lower six tenths: date, caption, place with a small map,
+  camera, file. The photo stays above it, moved up as far as the sheet needs.
 - All of it goes after two seconds without movement, + and - too, zoomed or
   not. It stays while the mouse or the keyboard is on a button, or a menu is
   open. A move, a key, or a tap brings it back; that tap presses nothing.
@@ -146,6 +150,9 @@ with 20,000 made-up photos.
 - An empty library is three buttons: on a phone Back up this phone, Import
   from Google Photos, Add photos; on a computer Add photos, Import from Google
   Photos, Back up a folder.
+- A phone is a narrow screen used by a finger, said in one place
+  (`kit/handheld.js`, and the same words in the style sheets). Its layouts are
+  for it alone: a computer's window has the computer's pages at any width.
 - On a phone the list of sections opens over the whole screen, from the button
   left of the app's name (the kit's header). No bar of sections under the
   header and none at the foot: the photos go down to the window's end. Monty is

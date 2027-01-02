@@ -49,7 +49,8 @@
 @media (prefers-reduced-motion: reduce) { .ph-memory-stage > * { transition: none; } }
 .ph-trouble { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: var(--t-sm); }
 .ph-add[hidden] { display: none; }
-@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 8px; right: 8px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
+.ph-add c-iconbutton { display: none; }
+@media (min-width: 721px) { .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 8px; right: 8px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
 .ph-far { display: flex; flex-direction: column; gap: 8px; }
 .ph-far:empty { display: none; }
 .ph-far b { font-size: var(--t-lg); }
@@ -316,12 +317,12 @@
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
   .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .ph-cards { align-content: start; }
-  /* no second bar: the list opens from the header (kit/header.js) */
+  /* the menu is one row above the page, moved sideways; a phone has none (below) */
   .ph-page { flex-direction: column; }
-  .ph-page .ph-nav { display: none; }
-  .ph-add .ph-btn { display: none; }
-  .ph-full .ph-main { padding: 12px 12px 20px; gap: 12px; }
+  .ph-page .ph-nav { flex: none; flex-direction: row; gap: 20px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .ph-page .ph-nav button { flex: none; gap: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; font: 500 var(--t) var(--sans); color: var(--ink-4); }
+  .ph-page .ph-nav button[aria-selected="true"] { border-bottom-color: var(--green); font-weight: 600; color: var(--navy); }
+  .ph-page .ph-nav .icon { display: none; }
   /* Trash's own two things under its name */
   .ph-timeline .ph-head.ph-two { flex-wrap: wrap; }
   /* always a second line for the two, however short the first is */
@@ -329,7 +330,7 @@
   .ph-head.ph-two > #trash-days { order: 2; flex: 1; }
   .ph-head.ph-two > .ph-btn { order: 2; }
   .ph-head.ph-two > #trash-days::before { content: none; }
-  .ph-main { flex: 1; min-height: 0; padding: 4px 4px 0; gap: 4px; }
+  .ph-main { flex: 1; min-height: 0; padding: 12px 4px 0; }
   .ph-timeline .ph-main { height: auto; padding-right: 4px; }
   /* one row whatever the month is called: the grid below never moves for it */
   .ph-timeline .ph-head { padding-right: 0; flex-wrap: nowrap; gap: 8px; }
@@ -338,7 +339,6 @@
   /* what could not be read, with its two buttons, takes a line of its own */
   .ph-timeline .ph-head:has(> .ph-note .c-again) { flex-wrap: wrap; }
   .ph-timeline .ph-note:has(.c-again) { order: 9; flex: 0 0 100%; display: flex; align-items: center; gap: 4px; }
-  .ph-timeline .ph-sizer { margin-right: 0; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
   .ph-trims .ph-ed-stage { margin-bottom: 196px; }
@@ -361,6 +361,17 @@
   .ph-angle .ph-dial { flex: 1; width: auto; min-width: 0; }
   .ph-angle > span:first-child { display: none; }
   .ph-facts { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
+}
+/* a phone (kit/handheld.js) */
+@media (max-width: 720px) and (pointer: coarse) {
+  /* no second bar: the list opens from the header (kit/header.js) */
+  .ph-page .ph-nav { display: none; }
+  .ph-add .ph-btn { display: none; }
+  .ph-add c-iconbutton { display: block; }
+  .ph-cards { align-content: start; }
+  .ph-full .ph-main { padding: 12px 12px 20px; gap: 12px; }
+  .ph-main { padding: 4px 4px 0; gap: 4px; }
+  .ph-timeline .ph-sizer { margin-right: 0; }
 }
 /* low, and wide enough: beside Monty's corner, so the photo keeps the room */
 /* a phone on its side: two rows, so there is room for the photo */
@@ -559,6 +570,7 @@
   .ph-album-page .ph-head, .ph-album-words, .ph-order, .ph-day h3 { padding-inline: 12px; }
   .ph-album-bar, .ph-pick-bar { gap: 6px; }
   .ph-album-head { flex-direction: column; align-items: stretch; gap: 12px; }
+  .ph-page:has(> .ph-album-page) .ph-nav { display: none; }
   .ph-album-cover { width: 100%; height: 62vw; border-radius: 0; }
   .ph-sq-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
   .ph-add-first { margin-top: 10vh; }

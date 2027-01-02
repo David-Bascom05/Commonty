@@ -519,7 +519,7 @@ parts.whole = async () => {
     hold(await p.run("window.__dev.views.at(-1)") === `${size.width}x${size.height}`, "its picture is made for the whole window");
     await p.settles("/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d+, \\d{4}, \\d+:\\d\\d/.test(document.querySelector('.ph-when b').textContent) && document.querySelector('.ph-when small').textContent", "its day and time, and where it was taken");
     hold(await p.run(`${over}`) === all, "what lies over it is there at first");
-    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === `Share,Favourite,Edit,Details,${touch ? "" : "Archive,"}Move to Trash,More`, "the buttons, few");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts .ph-act')].filter((b) => b.offsetParent).map((b) => b.ariaLabel).join()") === (touch ? "Share,Edit,Add to album,Move to Trash" : "Share,Favourite,Edit,Details,Archive,Move to Trash,More"), "the buttons, few");
     hold(await p.run("(() => { const all = [...document.querySelectorAll('.ph-bar .ph-act, .ph-when')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()); return all.every((r) => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.height >= 34) && all.every((r, i) => all.every((q, j) => i >= j || r.right <= q.left || q.right <= r.left || r.bottom <= q.top || q.bottom <= r.top)); })()"), "each on the screen, none over another");
     await p.picture("whole");
     // at rest the photo alone
@@ -975,6 +975,72 @@ parts.facts = async () => {
   }
 };
 
+// An open photo on a phone: black, back, its date, Favourite and More above,
+// what is done along the foot in words, and the details a sheet over the
+// lower part, by a tap on the date or a finger going up
+parts.page = async () => {
+  for (const [width, height] of [[412, 867], [360, 740]]) {
+    const p = await photos({ width, height, coarse: true }, { photos: 60, years: 1, org: true }), at = `at ${width}`;
+    const open = (is) => p.run(`(() => { const e = window.__dev.all.find((e) => ${is} && !e.trashed && !e.hidden && !e.video && e.town); return import("./app.js").then((m) => { m.go("photo", { id: e.id, view: "timeline", month: e.month }); }); })()`);
+    const middle = (q) => p.run(`(() => { const r = document.querySelector(${JSON.stringify(q)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const top = "document.querySelector('.ph-info').getBoundingClientRect().top", sheet = `Math.abs(${top} - innerHeight * 0.4) < 3`;
+    await open("e.w > e.h");
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-when small').textContent", "a photo is open");
+    hold(await p.run("getComputedStyle(document.querySelector('.ph-viewer')).backgroundColor") === "rgb(0, 0, 0)", "on black");
+    hold(await p.run("[...document.querySelectorAll('.ph-bar > button')].map((b) => b.ariaLabel ?? b.className).join()") === "Back,ph-when,Favourite,More", "above it");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts button')].map((b) => b.innerText.trim()).join()") === "Share,Edit,Add to album,Trash", "at the foot, in words");
+    hold(await p.run("[...document.querySelectorAll('.ph-acts button')].every((b) => b.scrollWidth <= b.clientWidth && b.clientHeight >= 48 && b.getBoundingClientRect().bottom <= innerHeight)"), `each word has its room ${at}`);
+    await p.picture("page");
+    await p.tap(width / 2, height / 2);
+    await p.settles("getComputedStyle(document.querySelector('.ph-bar')).opacity === '0'", "a tap hides both");
+    await new Promise((r) => setTimeout(r, 500)); // not a double tap
+    await p.tap(width / 2, height / 2);
+    await p.settles("getComputedStyle(document.querySelector('.ph-bar')).opacity === '1'", "and another brings them");
+    await new Promise((r) => setTimeout(r, 500));
+    await p.tap(...await middle(".ph-when"));
+    await p.settles(sheet, `the date raises the details over the lower part ${at}`);
+    hold(await p.run(`(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return r.top >= 0 && r.bottom <= ${top} + 1; })()`), `a wide photo is whole above them ${at}`);
+    const rows = JSON.parse(await p.run("JSON.stringify(['.ph-fact[data-at=\"10\"]', '.ph-caption', '.ph-fact[data-at=\"40\"]', '.ph-fact[data-at=\"20\"]', '.ph-fact[data-at=\"90\"]'].map((q) => document.querySelector(q)?.getBoundingClientRect().top ?? null))"));
+    hold(rows.every((y, i) => y !== null && (!i || y > rows[i - 1])), `date, caption, place, camera, file: ${rows}`);
+    await p.settles("document.querySelector('.ph-little[data-drawn]')", "with its small map");
+    await p.picture("page-sheet");
+    await p.finger([width / 2, 120], [width / 2, 320], { ms: 200 });
+    await p.settles("document.querySelector('.ph-viewer').scrollTop === 0", "a finger down puts them away");
+    await open("e.h > e.w");
+    await p.settles("document.querySelector('.ph-pic img')?.naturalHeight > document.querySelector('.ph-pic img')?.naturalWidth", "a tall one");
+    await p.rest();
+    await p.picture("page-tall");
+    await p.finger([width / 2, height * 0.6], [width / 2, height * 0.35], { ms: 200 });
+    await p.settles(sheet, `a finger going up raises them too ${at}`);
+    hold(await p.run(`document.querySelector('.ph-pic').getBoundingClientRect().bottom > innerHeight * 0.25`), "the tall one is in sight");
+    await p.picture("page-tall-sheet");
+    await p.close();
+  }
+};
+
+// A computer's window, however narrow, has the computer's pages: the menu, the
+// buttons in the head, the photo's bar at the top, details under the photo.
+// The phone's are for a narrow screen and a finger
+parts.mouse = async () => {
+  for (const width of [1280, 900, 760, 600]) {
+    const p = await photos({ width, height: 800 }, { photos: 300, years: 1, org: true }), at = `with a mouse at ${width}`;
+    hold(await p.run("[...document.querySelectorAll('.ph-nav button')].filter((b) => b.checkVisibility()).map((b) => b.querySelector('.label').textContent).join()") === "Photos,Albums,Favourites,Map,Hidden,Trash,Import,Backup", `the menu ${at}`);
+    hold(await p.run("document.querySelector('.ph-add .ph-btn').checkVisibility() && !document.querySelector('.ph-add c-iconbutton').checkVisibility()"), `Add photos in words ${at}`);
+    hold(await p.run("Boolean(document.querySelector('#monty .m-btn')?.checkVisibility())"), `Monty in his corner ${at}`);
+    await p.picture("mouse");
+    await p.run("[...document.querySelectorAll('button, c-button')].find((b) => b.textContent.trim() === 'Select' && b.checkVisibility())?.click(); document.querySelector('.ph-tile').click()");
+    await p.settles("document.querySelector('.ph-many:not([hidden])')", `selecting ${at}`);
+    hold(await p.run("(() => { const bar = document.querySelector('.ph-many').getBoundingClientRect(), all = [...document.querySelectorAll('.ph-many button')].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect()); return bar.top < 200 && all.length > 5 && all.every((r) => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom + 1); })()"), `what can be done is in the head, all of it ${at}`);
+    await p.picture("mouse-many");
+    const e = JSON.parse(await p.run("JSON.stringify(window.__dev.all.find((e) => e.w > e.h && !e.video && !e.trashed && !e.hidden))"));
+    await go(p, "photo", { id: e.id, view: "timeline", month: e.month });
+    await p.settles("document.querySelector('.ph-pic img') && document.querySelector('.ph-fact')", `a photo ${at}`);
+    hold(await p.run("document.querySelector('.ph-acts').getBoundingClientRect().bottom < 100 && !document.querySelector('.ph-acts .words') && [...document.querySelectorAll('.ph-acts button')].map((b) => b.ariaLabel).join() === 'Share,Favourite,Edit,Details,Move to Trash,More' && [...document.querySelectorAll('.ph-acts button')].every((b) => b.getBoundingClientRect().right <= innerWidth)"), `its buttons are at the top ${at}`);
+    hold(await p.run("getComputedStyle(document.querySelector('.ph-viewer')).backgroundColor !== 'rgb(0, 0, 0)' && getComputedStyle(document.querySelector('.ph-info')).borderTopLeftRadius === '0px'"), `no phone's ground nor sheet ${at}`);
+    await p.close();
+  }
+};
+
 // What could not be read says so where it belongs, and can be tried again
 parts.trouble = async () => {
   const p = await photos(WIDE, { photos: 800, years: 2 });
@@ -1030,9 +1096,12 @@ parts.share = async () => {
     await p.press("Undo");
     await p.settles("window.__dev.shared[0].entries.length === 0", "and taken back");
     // one for an album of one's own
-    await p.press("More");
-    await p.settles("window.__menu()[0]", "More opens");
-    await p.run("window.__menu().find((b) => b.textContent.includes('Add to album')).click()");
+    if (size === PHONE) await p.press("Add to album"); // at its foot
+    else {
+      await p.press("More");
+      await p.settles("window.__menu()[0]", "More opens");
+      await p.run("window.__menu().find((b) => b.textContent.includes('Add to album')).click()");
+    }
     await p.settles(`${names}.includes('Iceland')`, "Add to album has one's own");
     await p.key("Escape");
     await p.settles("!document.querySelector('.c-popup')", "closed");
@@ -1089,7 +1158,7 @@ parts.out = async () => {
   const q = await photos(PHONE, { photos: 300, years: 1, phone: true });
   hold(await q.run("![...document.querySelectorAll('.ph-nav, .ph-nav button')].some((b) => b.checkVisibility())"), "no bar of sections");
   hold(await q.run("(() => { const s = document.querySelector('.ph-scroll').getBoundingClientRect(), t = Math.min(...[...document.querySelectorAll('.ph-tile')].map((x) => x.getBoundingClientRect().top)); return Math.abs(s.bottom - innerHeight) <= 1 && t <= 145; })()"), "the photos go down to the window's end, and begin high");
-  hold(await q.run("!document.querySelector('#monty .m-btn')?.offsetParent"), "Monty is not on the photos");
+  hold(await q.run("!document.querySelector('#monty .m-btn')?.checkVisibility()"), "Monty is not on the photos");
   await q.picture("out-phone");
   hold(await q.run("document.querySelector('.ph-nav').tabs.map((t) => t.label).join()") === "Photos,Albums,Favourites,People,Collages,Archive,Clean up,Map,Hidden,Trash,Import,Backup,Ask Monty", "the whole list, and Monty in it");
   // a line of it picked, as the list does it
