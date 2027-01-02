@@ -14,7 +14,7 @@ use commonty_app_core::message;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
 static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
@@ -529,13 +529,20 @@ fn from_device(command: &str, args: &Value) -> bool {
     }
 }
 
+/// As long on the way as `netSlow` says, and no longer once a step makes the
+/// network faster: one step can hold an answer and the next let it come,
+/// however slow the machine is between the two
+fn on_the_way() {
+    let (asked, slow) = (Instant::now(), world().net_slow_ms);
+    while asked.elapsed() < Duration::from_millis(slow.min(world().net_slow_ms)) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
-    let slow = world().net_slow_ms;
     // what the app answers from the device alone is not slowed
-    if slow > 0 && !from_device(command, args) {
-        std::thread::sleep(Duration::from_millis(slow));
-    }
+    if !from_device(command, args) { on_the_way(); }
     // no box and no service answers: only what the device has. Projects' records
     // and Passwords' vault are on it (projects.md, passwords.md)
     if world().offline && !from_device(command, args) && !matches!(command, "try_now" | "projects" | "passwords") {
@@ -5717,8 +5724,8 @@ fn android() -> Vec<Step> {
         s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type the code instead'), 300)", "c-field#device-code"),
         s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
         // or the computer's code is scanned, the phone's own way
-        // while the answer is waited for, the button says so
-        s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 2000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),
+        // while the answer is waited for, the button says so; the next step lets it come
+        s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 600000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),
         s("Scanned", "__w.world({ netSlow: 0 })", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
@@ -7044,6 +7051,20 @@ mod sections {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_on_its_way_comes_once_the_network_is_fast_again() {
+        world().net_slow_ms = 600_000;
+        let asked = std::thread::spawn(on_the_way);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!asked.is_finished(), "held until a step lets it come");
+        world().net_slow_ms = 0;
+        let begun = Instant::now();
+        while !asked.is_finished() {
+            assert!(begun.elapsed() < Duration::from_secs(20), "it waits out the slow network's time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn on_the_phone_every_import_of_a_step_goes_through_the_page() {
