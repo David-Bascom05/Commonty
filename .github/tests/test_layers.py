@@ -119,6 +119,8 @@ KEEPS = {
     "app/photos/src/photos_phone.rs": (["KEEPING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_news.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_talk.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_export.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
@@ -169,7 +171,7 @@ KEEPS = {
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
-NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/preview.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/preview.rs", "/preview_family.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
 
 
 class Threads(unittest.TestCase):

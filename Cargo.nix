@@ -343,6 +343,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-looks" = rec {
+      packageId = "commonty-app-looks";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-looks";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-mail" = rec {
       packageId = "commonty-app-mail";
       build = internal.buildRustCrateWithFeatures {
@@ -6555,6 +6565,10 @@ rec {
             packageId = "commonty-ai-runtime";
           }
           {
+            name = "commonty-looks";
+            packageId = "commonty-looks";
+          }
+          {
             name = "libc";
             packageId = "libc";
             target = { target, features }: ("linux" == target."os" or null);
@@ -6576,6 +6590,11 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-looks";
+            packageId = "commonty-looks";
+            features = [ "testing" ];
+          }
           {
             name = "image";
             packageId = "image";
@@ -6851,6 +6870,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
           }
           {
             name = "commonty-app-mail";
@@ -7255,6 +7278,7 @@ rec {
           }
         ];
         features = {
+          "preview" = [ "commonty-app-device/testing" ];
           "stand-in" = [ "commonty-app-translate/stand-in" "commonty-translate/stand-in" ];
           "vulkan" = [ "commonty-app-ai/vulkan" ];
         };
@@ -8399,6 +8423,39 @@ rec {
         ];
 
       };
+      "commonty-app-looks" = rec {
+        crateName = "commonty-app-looks";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/looks; };
+        libName = "commonty_app_looks";
+        dependencies = [
+          {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-looks";
+            packageId = "commonty-looks";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "testing" ];
+      };
       "commonty-app-mail" = rec {
         crateName = "commonty-app-mail";
         version = "0.1.0";
@@ -9314,6 +9371,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+          }
+          {
             name = "commonty-app-org";
             packageId = "commonty-app-org";
           }
@@ -9324,6 +9385,10 @@ rec {
           {
             name = "commonty-fonts";
             packageId = "commonty-fonts";
+          }
+          {
+            name = "commonty-looks";
+            packageId = "commonty-looks";
           }
           {
             name = "commonty-photos-collage";
@@ -9365,6 +9430,10 @@ rec {
           {
             name = "commonty-photos-store";
             packageId = "commonty-photos-store";
+          }
+          {
+            name = "commonty-power";
+            packageId = "commonty-power";
           }
           {
             name = "commonty-shared-notify";
@@ -9445,6 +9514,16 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-looks";
+            packageId = "commonty-looks";
+            features = [ "testing" ];
           }
           {
             name = "commonty-photos-testing";
@@ -11557,6 +11636,10 @@ rec {
             packageId = "commonty-ai-engine";
           }
           {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
             name = "commonty-storage-media";
             packageId = "commonty-storage-media";
           }
@@ -11589,8 +11672,14 @@ rec {
             name = "serde_json";
             packageId = "serde_json";
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "testing" ];
       };
       "commonty-loopback" = rec {
         crateName = "commonty-loopback";
