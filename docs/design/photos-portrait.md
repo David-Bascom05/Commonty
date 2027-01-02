@@ -221,6 +221,14 @@ copied from a photo.
   conceal brush go along on the face. A tool comes and goes with somebody over four
   pictures. What was seen behind somebody, or filled, is kept while the camera can be
   followed, by hand too. Keep and Push are a photo's alone.
+- **A video** (`app/photos/src/photos_portrait_film.rs`, `core/storage/ffmpeg/src/
+  clip.rs`, `film.rs`, `remake.rs`): drawn anew and saved beside the one it is from,
+  which stays, with its sound, date, place and caption. Up to a minute long, at most
+  1080 by 1920, 30 pictures a second, as H.264. Who is in its first picture has the
+  numbers; `all` is whoever comes later too. What is made of a hidden one is hidden
+  from its first moment, and one hidden or locked while it is worked on leaves
+  nothing. Its pictures are never on the disk. One is made at a time, on a Linux
+  computer that has ffmpeg; elsewhere it says so.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
@@ -228,8 +236,10 @@ copied from a photo.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
 Not yet: hair coloured by a brush; a person's own looks;
-the points of a face moved by hand; a shape of one's own kept; films in the app (they are
-drawn, and not yet saved).
+the points of a face moved by hand; a shape of one's own kept; the tab on a video (the
+editor opens photos only; `portraitFilm` is there for it, with how far it is, a look at
+the first picture and a stop); the film in a motion photo; a video's own pictures a
+second, and its HDR.
 
 ## Makeup, per skin tone
 
@@ -304,6 +314,9 @@ the person's and are the wall's now, those not as the wall is, in per cent:
   2; tone 9 is alike. On a still face most tools change no more from picture to
   picture than the camera's own noise does; dark makeup on light skin up to twice as
   much. Only made-up films were tried.
+- A video takes about 20 times its length to make on 4 cores: a picture of 1080 by 1920
+  is drawn in 0.36 s with Auto, in 0.62 s with a narrower face and lipstick too, while
+  the next ones are looked at (0.5 s for every second one).
 - The body's tools were tried on one made-up body standing, seen from the front, in a
   shirt and trousers: not on somebody sitting, from the side, or in a skirt or coat.
 - Somebody else in the photo is never copied from if they are set too; one nobody set
@@ -330,6 +343,9 @@ photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, shape?: "Slim" 
                spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }], push?: [{ r, at }] }, { hold: [{ r, at }] }] }
 ```
 
+Of a video, `photos.edit` takes `portrait` alone and answers `{ id, portrait }`: the new
+one's id. It answers once the video is made. `preview` is its first picture.
+
 What is painted takes a colour and a style too: `makeup: { lips: { much: 40, colour:
 "#a8323e", style: "matt" } }`; on the command line `--makeup lips=40/#a8323e/matt`.
 `look: { from: <id>, face?: 1, much?: 70 }` is the makeup in another photo the
@@ -342,7 +358,8 @@ names repeat between groups (`--eyes light=20`); `--smooth 30` is the skin's.
 
 Each threat's test: what was found is stored only in the photo's own records and
 goes with it, and Hidden photos are looked at by no program and by the editor only
-while Hidden is open (`app/photos/src/e2e_portrait.rs`); a model with other bytes is
+while Hidden is open (`app/photos/src/e2e_portrait.rs`, and for a video
+`e2e_portrait_film.rs`); a model with other bytes is
 not kept (`photos_portrait.rs`) and not read (`core/photos/portrait/tests/models.rs`).
 
 ## How it is drawn

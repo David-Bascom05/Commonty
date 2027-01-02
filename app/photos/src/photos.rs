@@ -272,6 +272,9 @@ pub struct Sending<'a> {
 impl<'a> Sending<'a> {
     pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, here: false, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
+    /// Nothing is sent from here: the next sync does
+    pub(crate) fn kept_here(&mut self) { self.here = true; }
+
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
     fn abort(&self) {

@@ -20,6 +20,8 @@ mod e2e_filing;
 mod e2e_locked;
 #[cfg(all(test, unix))]
 mod e2e_portrait;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_portrait_film;
 #[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
@@ -45,6 +47,7 @@ pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
 pub mod photos_portrait;
+pub mod photos_portrait_film;
 pub mod photos_search;
 pub mod photos_zoom;
 

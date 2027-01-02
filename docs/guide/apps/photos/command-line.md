@@ -28,6 +28,7 @@ commonty photos trash <id>
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version.
 - `export` numbers a name that is already there instead of replacing it.
 - `edit` changes only what you name, and never the original. Add `--preview look.jpg` to see it first without saving. Allow **Edit photos** when the app asks.
+- `edit` with the face and body options also takes a video of up to a minute. It makes a new video beside it and prints its id, which takes about 20 times as long as the video. This needs a Linux computer that has ffmpeg.
 - `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `trash` asks you in the app first.
 

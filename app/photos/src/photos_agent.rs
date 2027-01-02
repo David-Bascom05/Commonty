@@ -369,7 +369,7 @@ impl PhotosAgentExt for Device {
             }
             Request::PhotosFaces { id } => {
                 let i = id_of(&id)?;
-                let may = || { let lib = p.read(); reached(&lib, grant, &i).filter(|i| i.media != 1).map(|_| ()).ok_or("no such photo") };
+                let may = || { let lib = p.read(); reached(&lib, grant, &i).map(|_| ()).ok_or("no such photo") };
                 may()?;
                 let here = crate::photos_portrait::people(self, &i, false)?;
                 may()?;
@@ -379,6 +379,19 @@ impl PhotosAgentExt for Device {
                 edit_ok(grant)?;
                 let i = id_of(&e.id)?;
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
+                if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
+                    let may = || reached(&p.read(), grant, &i).map(|_| ()).ok_or("no such photo".to_string());
+                    let (Some(set), 1) = (e.tools.get("portrait"), e.tools.len()) else { return Err("of a video only portrait can be set".into()) };
+                    let lib = p.read();
+                    let others = Screen::of(&lib, Store(self), grant, i);
+                    if e.preview {
+                        let (jpeg, set) = crate::photos_portrait_film::preview(self, &i, false, set, &others)?;
+                        may()?;
+                        return Ok(Reply::Then(json!({ "size": jpeg.len(), "portrait": set }), vec![Box::new(std::io::Cursor::new(jpeg)) as Box<dyn Read + Send>]));
+                    }
+                    edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    return crate::photos_portrait_film::save(self, &i, false, set, &others, &|_, _| { self.photos_unlocked()?; may() }).map(Reply::Json);
+                }
                 let made = {
                     // (the library as it stands, held by nobody: however long
                     // a tool draws, nothing waits for it)

@@ -94,7 +94,7 @@ photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
 photos.edit   { id, was?, preview?, <tool>: {...} }  its tools by name; + the picture with preview
-photos.faces  { id }                      the people in a photo by place, never by name
+photos.faces  { id }                      the people in a photo or a video by place, never by name
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port
