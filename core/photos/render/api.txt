@@ -11,6 +11,10 @@ crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32,
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>
 crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
+crate: pub mod ask
+crate: pub mod light
+crate: pub mod portrait
+crate: pub mod stages
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
@@ -20,8 +24,22 @@ crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
 crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
-crate: pub use edit::edited
+crate: pub use edit::
+crate: pub use image::RgbImage
+crate: pub use stages::Photo
 crate: pub use text::
+crate::ask: pub const ASKS: &[Ask]
+crate::ask: pub fn ask(recipe: &mut Recipe, asked: &Map<String, Value>, seen: &dyn Seen) -> Result<Map<String, Value>, String>
+crate::ask: pub struct Ask
+crate::ask: pub struct Ask :: pub apply: fn(&mut Recipe, &Value, &dyn Seen) -> Result<Value, String>
+crate::ask: pub struct Ask :: pub name: &'static str
+crate::ask: pub trait Seen
+crate::ask: pub trait Seen :: fn look(&self, _name: &str) -> Result<Recipe, String>
+crate::ask: pub trait Seen :: fn other(&self, _id: &str) -> Result<RgbImage, String>
+crate::ask: pub trait Seen :: fn people(&self) -> Result<Vec<commonty_photos_core::found::Person>, String>
+crate::ask: pub trait Seen :: fn people_of(&self, _id: &str) -> Result<Vec<commonty_photos_core::found::Person>, String>
+crate::ask: pub trait Seen :: fn picture(&self) -> Result<&RgbImage, String>
+crate::ask: pub trait Seen :: fn selected(&self, _id: &str) -> Result<Mask, String>
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
@@ -32,8 +50,221 @@ crate::deep: pub const LEVELS: usize
 crate::deep: pub const PIECE: u32
 crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
+crate::edit: pub const NEWER: &str
+crate::edit: pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String>
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
+crate::edit: pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>
+crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub width: u32
+crate::light: impl Curve
+crate::light: impl Picture
+crate::light: impl Picture :: pub fn each(&mut self, f: impl Fn([f32; 3]) -> [f32; 3] + Sync)
+crate::light: impl Picture :: pub fn of(img: &RgbImage) -> Self
+crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
+crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
+crate::light: pub fn luminance(p: [f32; 3]) -> f32
+crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::portrait: pub fn marks(p: &Picture, who: &Person) -> Vec<[f32; 4]>
+crate::portrait: pub mod film
+crate::portrait: pub use ask::look_of
+crate::portrait: pub use worn::worn
+crate::portrait::ask: pub fn look_of(img: &image::RgbImage, people: &[Person], face: Option<usize>) -> Result<Value, String>
+crate::portrait::ask: pub fn portrait(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, String>
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: Filled
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: No
+crate::portrait::before: #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)] pub enum Known :: Seen
+crate::portrait::before: #[derive(Default)] pub struct Before
+crate::portrait::before: impl Before
+crate::portrait::before: impl Before :: pub fn at(&self, x: f32, y: f32) -> [f32; 3]
+crate::portrait::before: impl Before :: pub fn filled(&mut self, x: usize, y: usize, p: [f32; 3])
+crate::portrait::before: impl Before :: pub fn known(&self, x: usize, y: usize) -> Known
+crate::portrait::before: impl Before :: pub fn onto(&mut self, p: &Picture, free: &(impl Fn(usize, usize) -> bool + Sync))
+crate::portrait::before: impl Before :: pub fn saw(&mut self, x: usize, y: usize, p: [f32; 3])
+crate::portrait::behind: pub fn behind(look: &mut[[f32; 3]], (w, h): (usize, usize), hole: &[bool], free: &[bool], there: &[bool]) -> Vec<(i32, i32)>
+crate::portrait::bends: impl Frame
+crate::portrait::bends: pub fn face(one: &One, head: &Head, field: &mut Field)
+crate::portrait::body: #[derive(Clone)] pub struct Frame
+crate::portrait::body: #[derive(Clone)] pub struct Frame :: pub long: f32
+crate::portrait::body: impl Frame
+crate::portrait::body: impl Frame :: pub fn of(one: &One, head: Option<&Head>, size: (u32, u32)) -> Option<Frame>
+crate::portrait::body: pub fn body(one: &One, f: &Frame, field: &mut Field)
+crate::portrait::body: pub fn push(lines: &[Stroke], size: (u32, u32), field: &mut Field)
+crate::portrait::eyes: pub fn draw(s: &mut Sheet, p: &Places, one: &One)
+crate::portrait::eyes: pub fn teeth(s: &mut Sheet, p: &Places, white: f32, stains: f32)
+crate::portrait::film: impl Film
+crate::portrait::film: impl Film :: pub fn draw(&mut self, img: &RgbImage, here: &[(u32, Person, f32)]) -> RgbImage
+crate::portrait::film: impl Film :: pub fn of(asked: &Value, first: &RgbImage, people: &[Person], others: &dyn Seen) -> Result<(Film, Value), String>
+crate::portrait::film: impl Seen for First<'_>
+crate::portrait::film: pub fn still(img: &RgbImage) -> Result<Vec<u8>, String>
+crate::portrait::film: pub struct Film
+crate::portrait::hair: impl Hair
+crate::portrait::hair: impl Hair :: pub fn of(s: &Sheet, p: &Places, face: &Face, size: (u32, u32)) -> Option<Hair>
+crate::portrait::hair: pub fn beard(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::hair: pub fn draw(s: &mut Sheet, p: &Places, hair: &Hair, skin: Option<[f32; 3]>, one: &One)
+crate::portrait::hair: pub fn fine(head: &Head, size: (u32, u32), (lo, hi): ((f32, f32), (f32, f32))) -> Option<Grid>
+crate::portrait::hair: pub fn grid(head: &Head, face: &Face, size: (u32, u32)) -> Option<Grid>
+crate::portrait::hair: pub fn on_limbs(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)
+crate::portrait::hair: pub struct Hair
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub r: f32
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub red: f32
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub sure: f32
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub x: f32
+crate::portrait::heal: #[derive(Clone, Copy, Debug)] pub struct Blob :: pub y: f32
+crate::portrait::heal: pub fn find(s: &Sheet, p: &Places, skin: &Skin) -> Vec<Blob>
+crate::portrait::heal: pub fn heal(s: &mut Sheet, skin: &Plane, e: f32, spots: &[Blob]) -> Vec<Moved>
+crate::portrait::makeup: pub fn brows(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn chance(n: u32, k: u32) -> f32
+crate::portrait::makeup: pub fn chosen(group: &str, name: &str, h: &How) -> [f32; 3]
+crate::portrait::makeup: pub fn draw(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn foundation(s: &mut Sheet, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn ink(c: [u8; 3]) -> [f32; 3]
+crate::portrait::makeup: pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment)
+crate::portrait::makeup: pub fn lens(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::makeup: pub fn lids_of(p: &Places, skin: &Skin) -> Plane
+crate::portrait::makeup: pub fn lips_of(s: &Sheet, p: &Places, skin: &Skin) -> Plane
+crate::portrait::makeup: pub fn mend(s: &mut Sheet, p: &Places, skin: &Skin, k: f32)
+crate::portrait::makeup: pub fn rich(mid: f32) -> f32
+crate::portrait::makeup: pub fn rims_of(p: &Places) -> Plane
+crate::portrait::makeup: pub struct Pigment
+crate::portrait::makeup: pub struct Pigment :: pub body: f32
+crate::portrait::makeup: pub struct Pigment :: pub mid: f32
+crate::portrait::makeup: pub struct Pigment :: pub to: [f32; 3]
+crate::portrait::places: impl Head
+crate::portrait::places: impl Head :: pub fn down(&self) -> (f32, f32)
+crate::portrait::places: impl Head :: pub fn of(f: &Face, size: (u32, u32)) -> Option<Head>
+crate::portrait::places: impl Head :: pub fn room(&self, side: f32, up: f32, down: f32) -> ((f32, f32), (f32, f32))
+crate::portrait::places: impl Places
+crate::portrait::places: impl Places :: pub fn filled(&self, ids: &[usize]) -> Plane
+crate::portrait::places: impl Places :: pub fn from(&self, id: usize, right: f32, down: f32) -> (f32, f32)
+crate::portrait::places: impl Places :: pub fn grown(&self, ids: &[usize], by: f32) -> Plane
+crate::portrait::places: impl Places :: pub fn iris(&self, side: usize) -> ((f32, f32), f32)
+crate::portrait::places: impl Places :: pub fn line(&self, ids: &[usize]) -> Vec<(f32, f32)>
+crate::portrait::places: impl Places :: pub fn near(&self, ids: &[usize], r: f32) -> Plane
+crate::portrait::places: impl Places :: pub fn of(h: &Head, g: Grid) -> Places
+crate::portrait::places: impl Skin
+crate::portrait::places: impl Skin :: pub fn of(s: &Sheet, p: &Places, who: &Person, size: (u32, u32)) -> Option<Skin>
+crate::portrait::places: pub const BROWS: [[usize; 10]; 2]
+crate::portrait::places: pub const EYES: [[usize; 16]; 2]
+crate::portrait::places: pub const FOLDS: [[usize; 5]; 2]
+crate::portrait::places: pub const FOREHEAD: [usize; 20]
+crate::portrait::places: pub const IRIS: [usize; 2]
+crate::portrait::places: pub const LIPS: [usize; 20]
+crate::portrait::places: pub const MOUTH: [usize; 20]
+crate::portrait::places: pub const OVAL: [usize; 36]
+crate::portrait::places: pub const UNDER: [[usize; 17]; 2]
+crate::portrait::places: pub fn middle(mut v: Vec<f32>) -> (f32, f32)
+crate::portrait::places: pub fn part(area: &Area, parts: &[Part], g: Grid, size: (u32, u32)) -> Plane
+crate::portrait::places: pub fn share(mut v: Vec<f32>, of: f32) -> f32
+crate::portrait::places: pub struct Head
+crate::portrait::places: pub struct Head :: pub at: Vec<(f32, f32)>
+crate::portrait::places: pub struct Head :: pub eyes: f32
+crate::portrait::places: pub struct Places
+crate::portrait::places: pub struct Places :: pub at: Vec<(f32, f32)>
+crate::portrait::places: pub struct Places :: pub down: (f32, f32)
+crate::portrait::places: pub struct Places :: pub e: f32
+crate::portrait::places: pub struct Places :: pub h: usize
+crate::portrait::places: pub struct Places :: pub w: usize
+crate::portrait::places: pub struct Skin
+crate::portrait::places: pub struct Skin :: pub all: Plane
+crate::portrait::places: pub struct Skin :: pub face: Plane
+crate::portrait::places: pub struct Skin :: pub over: Plane
+crate::portrait::places: pub struct Skin :: pub tone: [(f32, f32); 3]
+crate::portrait::places: pub struct Skin :: pub wash: Plane
+crate::portrait::shape: #[derive(Default)] pub struct Field
+crate::portrait::shape: impl Bent
+crate::portrait::shape: impl Field
+crate::portrait::shape: impl Field :: pub fn add(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
+crate::portrait::shape: impl Field :: pub fn is_empty(&self) -> bool
+crate::portrait::shape: impl Field :: pub fn then(&mut self, w: impl Fn(f32, f32) -> (f32, f32) + Sync + Send + 'static)
+crate::portrait::shape: pub fn bend(p: &mut Picture, one: &One, others: &[One], field: &Field, ((lo, hi), eyes): (Span, f32), keep: &(impl Fn(f32, f32) -> f32 + Sync), mut before: Option<&mut Before>)
+crate::portrait::shape: pub fn between(px: &[[f32; 3]], (w, h): (usize, usize), x: f32, y: f32) -> [f32; 3]
+crate::portrait::shape: pub type Way = Box<dyn Fn(f32, f32) -> (f32, f32) + Sync + Send>
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub by: (f32, f32)
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub much: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub r: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub x: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug)] pub struct Moved :: pub y: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid :: pub h: usize
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid :: pub step: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid :: pub w: usize
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid :: pub x: f32
+crate::portrait::sheet: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Grid :: pub y: f32
+crate::portrait::sheet: #[derive(Clone, Debug, Default, PartialEq)] pub struct Plane
+crate::portrait::sheet: #[derive(Clone, Debug, Default, PartialEq)] pub struct Plane :: pub h: usize
+crate::portrait::sheet: #[derive(Clone, Debug, Default, PartialEq)] pub struct Plane :: pub v: Vec<f32>
+crate::portrait::sheet: #[derive(Clone, Debug, Default, PartialEq)] pub struct Plane :: pub w: usize
+crate::portrait::sheet: #[derive(Default)] pub struct Fine
+crate::portrait::sheet: #[derive(Default)] pub struct Fine :: pub gain: Option<Plane>
+crate::portrait::sheet: #[derive(Default)] pub struct Fine :: pub moved: Vec<Moved>
+crate::portrait::sheet: impl Fine
+crate::portrait::sheet: impl Grid
+crate::portrait::sheet: impl Grid :: pub fn cell(&self, x: f32, y: f32) -> (f32, f32)
+crate::portrait::sheet: impl Grid :: pub fn over(size: (u32, u32), lo: (f32, f32), hi: (f32, f32), mut step: f32) -> Option<Grid>
+crate::portrait::sheet: impl Grid :: pub fn under(&self, p: &Picture) -> (std::ops::Range<usize>, std::ops::Range<usize>)
+crate::portrait::sheet: impl Plane
+crate::portrait::sheet: impl Plane :: pub fn at(&self, x: f32, y: f32) -> f32
+crate::portrait::sheet: impl Plane :: pub fn blur(&self, cells: f32) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn blur_in(&self, weight: &Plane, cells: f32) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn calm(&self, weight: &Plane, cells: f32, edge: f32) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn each(&self, f: impl Fn(f32) -> f32) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn filled(w: usize, h: usize, line: &[(f32, f32)]) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn near(w: usize, h: usize, line: &[(f32, f32)], r: f32) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn new(w: usize, h: usize) -> Self
+crate::portrait::sheet: impl Plane :: pub fn root(&self) -> Plane
+crate::portrait::sheet: impl Plane :: pub fn with(&self, other: &Plane, f: impl Fn(f32, f32) -> f32) -> Plane
+crate::portrait::sheet: impl Sheet
+crate::portrait::sheet: impl Sheet :: pub fn brightness(&self) -> Plane
+crate::portrait::sheet: impl Sheet :: pub fn now_at(&self, i: usize) -> [f32; 3]
+crate::portrait::sheet: impl Sheet :: pub fn of(p: &Picture, grid: Grid) -> Sheet
+crate::portrait::sheet: impl Sheet :: pub fn onto(&self, p: &mut Picture, keep: impl Fn(f32, f32) -> f32 + Sync, fine: Option<&Fine>)
+crate::portrait::sheet: pub const EPS: f32
+crate::portrait::sheet: pub fn apart(px: [f32; 3]) -> [f32; 3]
+crate::portrait::sheet: pub fn bright(t: [f32; 3]) -> f32
+crate::portrait::sheet: pub fn far(line: &[(f32, f32)], x: f32, y: f32) -> f32
+crate::portrait::sheet: pub fn rise(a: f32, b: f32, x: f32) -> f32
+crate::portrait::sheet: pub fn three(f: impl Fn(usize) -> Plane + Sync) -> [Plane; 3]
+crate::portrait::sheet: pub fn together(t: [f32; 3]) -> [f32; 3]
+crate::portrait::sheet: pub fn two<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B)
+crate::portrait::sheet: pub struct Sheet
+crate::portrait::sheet: pub struct Sheet :: pub grid: Grid
+crate::portrait::sheet: pub struct Sheet :: pub now: [Plane; 3]
+crate::portrait::sheet: pub struct Sheet :: pub was: [Plane; 3]
+crate::portrait::skin: pub fn even(s: &mut Sheet, e: f32, skin: &Skin, k: f32)
+crate::portrait::skin: pub fn glow(s: &mut Sheet, p: &Places, skin: &Plane, k: f32)
+crate::portrait::skin: pub fn plump(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::skin: pub fn puff(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::skin: pub fn shine(s: &mut Sheet, e: f32, skin: &Skin, k: f32)
+crate::portrait::skin: pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32)
+crate::portrait::skin: pub fn tone(s: &mut Sheet, skin: &Skin, one: &One)
+crate::portrait::skin: pub fn under(s: &mut Sheet, p: &Places, skin: &Plane, one: &One)
+crate::portrait::skin: pub fn wrinkles(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::worn: pub fn worn(p: &Picture, who: &Person) -> Option<Value>
+crate::stages: impl Photo
+crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
+crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
+crate::stages: impl Photo :: pub fn of(img: &RgbImage, whole: (u32, u32)) -> Self
+crate::stages: impl Photo :: pub fn taken(taken: Picture, whole: (u32, u32)) -> Self
+crate::stages: impl See<'_>
+crate::stages: impl See<'_> :: pub fn amount(&self, tool: &str) -> f32
+crate::stages: pub const MEASURED: u32
+crate::stages: pub const STAGES: &[Stage]
+crate::stages: pub fn any(r: &Recipe) -> bool
+crate::stages: pub struct Photo
+crate::stages: pub struct See<'a>
+crate::stages: pub struct See<'a> :: pub recipe: &'a Recipe
+crate::stages: pub struct See<'a> :: pub scale: f32
+crate::stages: pub struct See<'a> :: pub small: &'a Picture
+crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
+crate::stages: pub struct Stage
+crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
+crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>

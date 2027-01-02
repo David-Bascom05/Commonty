@@ -212,6 +212,7 @@ crate::library: pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upl
 crate::library: pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String>
 crate::library: pub fn screen_name(id: &[u8; 32]) -> String
 crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
+crate::library: pub mod beside
 crate::library: pub struct Locals
 crate::library: pub struct Look
 crate::library: pub struct Made<'a>
@@ -235,6 +236,9 @@ crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::
 crate::library: pub use here::Kept
+crate::library::beside: impl Ready
+crate::library::beside: impl Ready :: pub fn beside(self, of: &Item) -> Ready
+crate::library::beside: pub fn made(fp_key: &[u8; 32], of: &Item, bytes: Vec<u8>, picture: &[u8]) -> Made<'static>
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Album(String)
 crate::library::here: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kept :: Photo([u8; 32])
