@@ -108,7 +108,7 @@ pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String {
 // what the Cloudflare relay must not see: who places what, whose inbox is
 // written to
 fn never_relayed(op: crate::wire::Op) -> bool {
-    matches!(op, crate::wire::Op::Place | crate::wire::Op::People)
+    matches!(op, crate::wire::Op::Place | crate::wire::Op::People | crate::wire::Op::Contact)
 }
 
 async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, base: &str) -> Result<(), String> {
@@ -1544,7 +1544,7 @@ mod lan_tests {
     #[test]
     fn a_placement_and_an_inbox_are_refused_through_the_relay() {
         use crate::wire::Op;
-        assert!(super::never_relayed(Op::Place) && super::never_relayed(Op::People) && !super::never_relayed(Op::Get));
+        assert!(super::never_relayed(Op::Place) && super::never_relayed(Op::People) && super::never_relayed(Op::Contact) && !super::never_relayed(Op::Get));
     }
 
     #[test]

@@ -10,6 +10,7 @@ crate: pub mod book_asks
 crate: pub mod closed
 crate: pub mod compute_now
 crate: pub mod config
+crate: pub mod contacts
 crate: pub mod copies
 crate: pub mod disks
 crate: pub mod drops
@@ -286,6 +287,43 @@ crate::config: pub fn load_or_make_key(path: &Path) -> Result<SigningKey, Error>
 crate::config: pub fn owner_signer(keys: &commonty_storage::keys::Keys) -> SigningKey
 crate::config: pub fn place_for(key: &Key, region: &str, home: &str, name: &str) -> Place
 crate::config: pub fn place_id(key: &Key) -> u64
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask :: Holds = 3
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask :: Out = 5
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask :: Put = 1
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask :: Take = 4
+crate::contacts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u64)] pub enum Ask :: Told = 2
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept :: pub door: Vec<u8>
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept :: pub order: Order
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept :: pub sealed: Vec<u8>
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept :: pub share: Share
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Kept :: pub signature: [u8; 64]
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Holds
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Holds :: pub app: String
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Holds :: pub key: u64
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Holds :: pub naming: u64
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Holds :: pub number: u64
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Shown
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Shown :: pub naming: u64
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Shown :: pub proof: Proof
+crate::contacts: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Shown :: pub signature: String
+crate::contacts: impl Contacts
+crate::contacts: impl Contacts :: pub fn answer(&self, storage: &Key, owner: bool, req: &Request, now: u64) -> Answer
+crate::contacts: impl Contacts :: pub fn load(data: &Path, log: Arc<dyn Log>, policy: Policy, time: Box<dyn TimeSource>) -> io::Result<Contacts>
+crate::contacts: impl Contacts :: pub fn pass(&self, serves: &dyn Fn(&Key) -> bool) -> io::Result<()>
+crate::contacts: impl Contacts :: pub fn reads(&self, storage: &Key, op: Op, inner: &str, from: &Key, now: u64) -> bool
+crate::contacts: impl Kept
+crate::contacts: impl Kept :: pub fn encode(&self) -> Vec<u8>
+crate::contacts: impl Kept :: pub fn read(r: &mut Reader) -> Result<Kept, String>
+crate::contacts: impl Log for crate::removed::UsersLog
+crate::contacts: pub const DIR: &str
+crate::contacts: pub const NAME: &str
+crate::contacts: pub fn put_body(k: &Kept, lists: &[Vec<u8>]) -> Vec<u8>
+crate::contacts: pub fn shown_bytes(fleet: &Key, account: &Key, naming: u64, device: &Key) -> Vec<u8>
+crate::contacts: pub struct Contacts
+crate::contacts: pub trait Log: Send + Sync
+crate::contacts: pub trait Log: Send + Sync :: fn state(&self) -> Result<State, String>
 crate::convert: impl Convert
 crate::convert: impl Convert :: pub async fn answer(self: Arc<Self>, conn: Conn)
 crate::convert: impl Convert :: pub fn check(&self, bytes: &[u8], now: u64) -> Result<Order, String>
@@ -1011,6 +1049,7 @@ crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart ::
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Adder
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Checker
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Contact
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Peer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Stranger
@@ -1069,6 +1108,7 @@ crate::server: pub fn prefix_ok(prefix: &str) -> bool
 crate::server: pub fn spot_answer(body: &[u8]) -> Option<spot::Answer>
 crate::server: pub fn spot_body(a: &spot::Answer) -> Vec<u8>
 crate::server: pub struct PieceServer
+crate::server: pub struct PieceServer :: pub contacts: std::sync::OnceLock<Arc<crate::contacts::Contacts>>
 crate::server: pub struct PieceServer :: pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>
 crate::server: pub struct PieceServer :: pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>
 crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
@@ -1227,6 +1267,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum O
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ChargedUsage = 21
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Contact = 31
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Delete = 5
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Disks = 10
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Exists = 3
