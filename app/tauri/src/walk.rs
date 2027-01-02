@@ -3154,7 +3154,7 @@ fn desktop() -> Vec<Step> {
         s("HiddenTrash", "__w.click('.ph-head c-button button', 'Trash')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden photos in Trash' && document.querySelector('.ph-count').textContent === '1 photo' && document.querySelector('.ph-tile :is(canvas, img)')"),
         s("HiddenRestore", "document.querySelector('.ph-tile').click(); setTimeout(() => document.querySelector('.ph-act[aria-label=Restore]').click(), 800)", "=document.querySelector('.ph-scroll .empty')?.textContent === 'Trash is empty' && window.__hiddenClosed === false"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
-        s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
+        s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Google Photos|Ente|Commonty|Last import' && /Missing.*takeout-20260102T030405Z-002\\.zip/.test(document.querySelector('.ph-outcome').textContent) && document.querySelector('.ph-outcome .ph-btn').textContent === 'Try again' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // Trash is emptied only once the question is answered
         s("PhotoTrashAsk", "(async () => { const inv = window.__TAURI__.core.invoke, pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__emptied = async () => (await inv('photos', { action: { do: 'walkEmptied' } })).times; window.__trash = null; __w.click('.ph-nav button', 'Trash'); await pause(600); __w.click('.ph-head .ph-btn', 'Empty Trash'); await pause(500); window.__trash = { times: await window.__emptied() }; })()", "=(window.__note = `emptied ${window.__trash?.times} times unasked`) && window.__trash?.times === 0 && /for good: [0-9,.]+ photos/.test(document.querySelector('.c-popup-text')?.textContent) && document.activeElement?.textContent === 'Cancel'"),
         s("PhotoTrashCancel", "(async () => { window.__trash = null; __w.click('.c-popup .c-btn', 'Cancel'); await new Promise((r) => setTimeout(r, 300)); window.__trash = { times: await window.__emptied() }; })()", "=window.__trash?.times === 0 && !document.querySelector('.c-popup') && document.querySelector('.ph-head h1')?.textContent === 'Trash'"),
@@ -3186,6 +3186,12 @@ fn desktop() -> Vec<Step> {
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         // a phone's own card: its switches, folders and what is up already; and the computer's again after it
         s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
+        // Memories off takes its parts' lines away, and on brings them back as they were
+        s("PhotoOwnSettings", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.menu('Photos settings'), 400)", "=document.querySelector('c-settings[data-app=photos] .page-title')?.textContent === 'Photos settings' && document.querySelectorAll('.ph-switches .part').length === 5"),
+        s("PhotoSwitches", "document.querySelector('.ph-switches [data-key=\"trips\"] button').click(); setTimeout(() => document.querySelector('.ph-switches [data-key=\"memories\"] button').click(), 300)", "=(window.__note = [...document.querySelectorAll('.ph-switches [data-key]')].map((l) => l.dataset.key).join()) && !document.querySelector('.ph-switches .part') && document.querySelector('.ph-switches [data-key=\"memories\"] button').ariaChecked === 'false' && document.querySelector('.ph-switches [data-key=\"looks\"]')"),
+        s("PhotoSwitchesBack", "document.querySelector('.ph-switches [data-key=\"memories\"] button').click()", "=document.querySelectorAll('.ph-switches .part').length === 5 && document.querySelector('.ph-switches [data-key=\"trips\"] button').ariaChecked === 'false'"),
+        s("PhotosExport", "__w.click('c-settings c-row button', 'Export')", "=document.querySelector('.ph-head h1')?.textContent === 'Export' && document.querySelector('.ph-main').innerText.includes('18,516 photos, 84.3 GB')"),
+        s("PhotosExportFolder", "__w.click('.ph-main button', 'Choose')", "=document.querySelector('.ph-picked')?.textContent === '/home/ann/Documents' && [...document.querySelectorAll('.ph-main button')].some((b) => b.textContent.trim() === 'Export' && !b.disabled)"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('c-settings[data-app=files] c-toggle') && document.querySelector('c-settings[data-app=files] c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('c-settings .to button', 'Files')", ".fs-list .fs-row"),
@@ -6356,10 +6362,14 @@ fn photos(action: &Value) -> Result<Value, String> {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
         "addedLater" => Ok(json!([])),
+        "exportLook" => Ok(json!({ "photos": 18_516, "bytes": 84_300_000_000u64, "people": true, "years": [2026, 2025, 2024], "albums": [{ "id": "a1", "name": "Hallstatt" }] })),
+        "exportPick" => Ok(json!({ "folder": "/home/ann/Documents" })),
+        what if what.starts_with("export") => Ok(json!({ "there": false, "running": false })),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
-            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
-                "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [] }))
+            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
+                "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [], "outcome": if running { Value::Null } else { json!({ "files": 19_030, "copies": 417, "elsewhere": 0, "left": 0, "lockedShown": 0, "came": 18_204, "already": 312, "albums": 41, "trash": 96, "partner": 0, "missing": ["takeout-20260102T030405Z-002.zip"],
+                    "broken": [["takeout-20260102T030405Z-003.zip", "not whole: download it again"]], "noFile": 2, "noFileNames": ["IMG_2071.JPG", "IMG_2072.JPG"], "bare": 7, "failed": 1, "failures": [["MVI_0007.MOV", "damaged: download it again"]], "again": true }) } }))
         }
         "open" if PHOTOS_OPEN_FAILS.load(Ordering::SeqCst) => Err("Photos is catching up with your other devices; try again in a moment".into()),
         "ahead" => {
@@ -6457,11 +6467,20 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkPhoneBackup" => { *PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()) = action["view"].clone(); Ok(json!({ "ok": true })) }
         "backupSet" => {
             let mut b = PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner());
+            // a switch answered after the walk was a computer again changes nothing:
+            // the page asked for its folders without end
+            if b.is_null() { return Ok(json!({ "ok": true })); }
             for k in ["on", "wifi", "charging"] { if let Some(v) = action[k].as_bool() { b[k] = json!(v); } }
             if let (Some(at), Some(chosen)) = (action["at"].as_u64(), action["chosen"].as_bool()) {
                 for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
             }
             Ok(b.clone())
+        }
+        // every line there will be, whether it is built or not
+        "switches" | "switch" => {
+            let mut off = SWITCHED_OFF.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(key) = action["key"].as_str() { off.retain(|k| k != key); if action["on"] == false { off.push(key.into()); } }
+            Ok(json!(commonty_photos_store::switches::SWITCHES.iter().map(|s| json!({ "key": s.key, "name": s.name, "of": s.of, "on": !off.iter().any(|k| k == s.key) })).collect::<Vec<_>>()))
         }
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
@@ -6557,6 +6576,7 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
 }
 // the phone's backup as the page is given it, null for a computer
 static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
+static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded
@@ -6963,6 +6983,13 @@ mod sections {
 
     // an app the build lists has steps of its own, and no app is walked that
     // the build does not list; Backups is a page of the account menu, not an app
+    #[test]
+    fn a_phones_switch_that_comes_late_leaves_the_computers_folders() {
+        photos(&json!({ "do": "walkPhoneBackup", "view": null })).unwrap();
+        photos(&json!({ "do": "backupSet", "at": 0, "chosen": true })).unwrap();
+        assert_eq!(photos(&json!({ "do": "backupView" })).unwrap()["folders"][0]["name"], "Camera");
+    }
+
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org", "backups"].contains(s)).collect();

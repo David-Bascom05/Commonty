@@ -41,6 +41,7 @@
 .ph-facts { display: flex; flex-direction: column; gap: 14px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
+.ph-fact c-button { margin: -9px 0; }
 .ph-caption { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .ph-caption textarea { font: 15px var(--sans); padding: 10px; border: 1px solid var(--edge); border-radius: var(--r); resize: none; }
 /* the editor: the photo over the window, one strip of controls under it */
@@ -138,7 +139,9 @@
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
 .ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
+.ph-cards.import { grid-template-rows: auto; align-content: start; }
+.ph-cards.import .ph-line { flex-wrap: wrap; }
+.ph-cards.import .ph-picked { min-width: 90px; }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
 /* Backup and Trash is higher than a low window: one page that scrolls */
@@ -150,6 +153,7 @@
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
+.ph-switches .part { padding-left: 52px; }
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
@@ -181,6 +185,12 @@
 /* low, and wide enough: beside Monty's corner, so the photo keeps the room */
 @media (min-width: 560px) and (max-width: 720px) and (max-height: 620px) { .ph-ed-strip { right: 88px; bottom: 8px; } }
 .ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-export { gap: 14px; }
+.ph-export p { margin: 0; }
+.ph-export .ph-where { color: var(--ink-4); overflow-wrap: anywhere; }
+.ph-export .ph-what { flex: none; max-width: 60%; }
+.ph-export .ph-picked { text-align: right; }
+.ph-export c-pin { max-width: 380px; }
 .ph-progress { width: 100%; height: 10px; accent-color: var(--green); }
 .ph-status { font-size: 14px; }
 .ph-failures { font-size: 13px; color: var(--ink-4); margin: 0; padding-left: 18px; }

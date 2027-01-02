@@ -7,6 +7,8 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_added_away;
 #[cfg(all(test, unix))]
+mod e2e_takeout;
+#[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e_tv;
@@ -30,18 +32,24 @@ pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
 pub mod photos_phone;
+pub mod photos_dates;
+pub mod towns;
 pub mod photos_draft;
+#[cfg(not(target_os = "android"))]
+pub mod photos_export;
 pub mod photos_filing;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_here;
 pub mod photos_import;
+pub mod photos_import_own;
 pub mod photos_mend;
 pub mod photos_on_tv;
 mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
+pub mod photos_switches;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;
@@ -96,6 +104,7 @@ impl Service for Photos {
         // what arrived while the library was not being watched
         if photos::used_here(device) {
             photos::read_again(device);
+            photos_switches::tidy(device);
         }
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
@@ -104,6 +113,8 @@ impl Service for Photos {
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains("photos") {
             photos::read_again(device);
+            // one turned off on another device
+            photos_switches::tidy(device);
         }
     }
     fn tv_folders(&self) -> &'static [&'static str] {

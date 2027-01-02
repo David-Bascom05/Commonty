@@ -412,6 +412,22 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
+    /// zips of the whole library, one album or one year, which the app
+    /// writes into `to` (a folder there is): begun here, asked every time
+    #[serde(rename = "photos.export.zips")]
+    PhotosExportZips {
+        to: String,
+        #[serde(default)]
+        album: Option<String>,
+        #[serde(default)]
+        year: Option<i32>,
+        /// how large one may be, in bytes; 0: all in one
+        #[serde(default)]
+        size: u64,
+    },
+    /// how far the export is
+    #[serde(rename = "photos.export.state")]
+    PhotosExportState,
     #[serde(rename = "photos.albums")]
     PhotosAlbums,
     #[serde(rename = "photos.albumAdd")]
@@ -669,6 +685,8 @@ pub enum Risk {
     TrashPhotos { count: u64 },
     /// every photo the grant reaches
     ExportAllPhotos,
+    /// zips of photos written into this folder
+    ExportPhotosTo { to: String, whole: bool },
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
     /// a browser asks about more different sites in a minute than a person opens
@@ -784,6 +802,7 @@ impl Risk {
             }
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
+            Risk::ExportPhotosTo { to, whole } => format!("export {} as zips into {to}", if *whole { "every photo you have, originals and all," } else { "photos, originals and all," }),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
@@ -986,7 +1005,7 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
@@ -1005,7 +1024,7 @@ impl Request {
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
@@ -1070,6 +1089,8 @@ impl Request {
             PhotosGet { .. } => "photos.get",
             PhotosImport { .. } => "photos.import",
             PhotosExport { .. } => "photos.export",
+            PhotosExportZips { .. } => "photos.export.zips",
+            PhotosExportState => "photos.export.state",
             PhotosAlbums => "photos.albums",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
@@ -1140,6 +1161,7 @@ impl Request {
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
             Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
             Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
+            Request::PhotosExportZips { to, album, year, .. } => Some(Risk::ExportPhotosTo { to: to.clone(), whole: album.is_none() && year.is_none() }),
             // an alias's member, as the program said it: the app sends only
             // if that is whom the alias reaches
             Request::MailSend { to, subject, confirm, .. } => {
@@ -1434,7 +1456,16 @@ impl Request {
                 Ok(())
             }
             PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
-            PhotosAlbums => Ok(()),
+            PhotosExportZips { to, album, year, size } => {
+                photo_choice(album.as_deref(), None, None, None)?;
+                if !plain(to, 4096) || !std::path::Path::new(to).is_absolute() { return Err("a whole path to a folder".into()); }
+                if album.is_some() && year.is_some() { return Err("an album or a year, not both".into()); }
+                if year.is_some_and(|y| !(0..=9999).contains(&y)) { return Err("a year like 2026".into()); }
+                // (smaller ones would be more zips than photos)
+                if *size != 0 && *size < 100_000_000 { return Err("zips of at least 100 MB".into()); }
+                Ok(())
+            }
+            PhotosAlbums | PhotosExportState => Ok(()),
             PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
@@ -1776,6 +1807,17 @@ mod tests {
         assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
         assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
         assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
+        // zips, written by the app where the program says: asked with the folder's name, whatever is in them
+        for more in [json!({}), json!({ "album": album }), json!({ "year": 2026 })] {
+            let mut r = json!({ "do": "photos.export.zips", "to": "/home/a/out" });
+            r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            assert!(p(r).unwrap().risk().unwrap().words().contains("/home/a/out"));
+        }
+        for bad in [json!({ "to": "out" }), json!({ "to": "/a\nb" }), json!({ "to": "/a", "size": 5 }), json!({ "to": "/a", "album": "x" })] {
+            let mut r = json!({ "do": "photos.export.zips" });
+            r.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(p(r).is_err());
+        }
         assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
         assert!(Grant { write: false, albums: Some(vec![]) }.check().is_err());
     }

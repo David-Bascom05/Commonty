@@ -1168,6 +1168,20 @@ in
     cat log
     mv log $out
   '';
+  # Photos' dates in a real Chromium: shown no surer than known, corrected and
+  # undone (tests/window/photos-dates.mjs)
+  photos-dates-window = inBrowser "photos-dates-window" [ ] ''
+    node ${./window}/photos-dates.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Photos' export in a real Chromium: what is asked, and what it says
+  # (tests/window/photos-export.mjs)
+  photos-export-window = inBrowser "photos-export-window" [ ] ''
+    node ${./window}/photos-export.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''
