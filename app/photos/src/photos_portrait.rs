@@ -56,8 +56,9 @@ pub fn people(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Here>, Stri
 fn look(device: &Device, id: &Key, hidden: bool) -> Result<Arc<Here>, String> {
     // the models first: without them the photo is not read
     let finder = finder(device)?;
-    let bytes = library_of(device)?.read().image(&Store(device), Size::Screen, id, hidden)?;
-    let img = commonty_photos_render::source(&bytes)?;
+    // (a video's first picture, as it is made from)
+    let film = library_of(device)?.read().get(id, hidden).is_some_and(|i| i.media == 1);
+    let img = if film { crate::photos_portrait_film::first(device, id, hidden)? } else { commonty_photos_render::source(&library_of(device)?.read().image(&Store(device), Size::Screen, id, hidden)?)? };
     let found = finder.find(&Seen { w: img.width() as usize, h: img.height() as usize, rgb: img.as_raw() })?;
     found.check()?;
     let light = commonty_photos_render::light::Picture::of(&img);
@@ -74,7 +75,7 @@ pub fn people_in(device: &Device, img: &commonty_photos_render::RgbImage) -> Res
 }
 
 // read for one photo and let go: 31 MB of files, a tenth of a second
-fn finder(device: &Device) -> Result<Arc<dyn Finder>, String> {
+pub(crate) fn finder(device: &Device) -> Result<Arc<dyn Finder>, String> {
     #[cfg(test)]
     if let Some(f) = device.this_sitting().and_then(|s| s.memory(|m: &mut Looked| m.finder.clone())).flatten() { return Ok(f); }
     let st = models(device)?;
@@ -140,9 +141,10 @@ pub fn faces(here: &Here) -> Value {
 /// What the editor's tab asks; None where it is not about Portrait.
 /// "portrait": the models' state, and the sliders there are. "portraitGet":
 /// fetches the models. "portraitPeople": who is in the photo. "portraitLook":
-/// the makeup in another photo, `id`, as a look.
+/// the makeup in another photo, `id`, as a look. "portraitFilm": a video.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
-    matches!(what, "portrait" | "portraitGet" | "portraitPeople" | "portraitLook").then(|| {
+    matches!(what, "portrait" | "portraitGet" | "portraitPeople" | "portraitLook" | "portraitFilm").then(|| {
+        if what == "portraitFilm" { return crate::photos_portrait_film::window(device, action, hidden); }
         if what == "portraitPeople" {
             let (i, p) = (crate::photos::id(action)?, library_of(device)?);
             let may = || p.read().check(&[i], device.hidden_open());

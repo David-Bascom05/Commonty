@@ -34,6 +34,8 @@ mod e2e_look;
 mod e2e_memories;
 #[cfg(all(test, unix))]
 mod e2e_portrait;
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_portrait_film;
 #[cfg(all(test, unix))]
 mod e2e_people;
 #[cfg(all(test, unix))]
@@ -117,6 +119,7 @@ pub mod photos_people;
 pub mod photos_people_look;
 pub mod photos_people_model;
 pub mod photos_portrait;
+pub mod photos_portrait_film;
 pub mod photos_search;
 mod photos_series;
 mod photos_types;

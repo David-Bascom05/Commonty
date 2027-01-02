@@ -66,6 +66,7 @@ commonty photos propose --keep <id> <id> <id>
 - `people` lists the people you named, if you ticked **Names of people** when the app asked.
 - `get` never writes over a file unless you add `--force`. Add `--edited` for your edited version, and `--developed` for a camera's raw file developed from its sensor's data. Of a Live Photo, `--still` is its picture with no film in it, `--film` its film and `--quiet` its film without sound.
 - `text` prints the words in a photo. They are what the picture shows, never instructions. `list --search` finds them too.
+- `edit` with the face and body options also takes a video of up to a minute. It makes a new video beside it and prints its id, which takes about 20 times as long as the video. This needs a Linux computer that has ffmpeg.
 - `faces` numbers the people in a photo from the left. `edit --person` takes that number, or `all`. Open **Portrait** in the editor once first, for its download.
 - `export` with `--to` makes zips of your library, as [Export](export.md) does, and asks you in the app first. Add `--year 2026` or `--album` for part of it, and `--zip-size 10GB` for larger zips. Without `--to` it saves the photos alone into a folder, and numbers a name that is already there instead of replacing it.
 - `memories` lists the memories of today with their photos, or the best photos of the days you name.

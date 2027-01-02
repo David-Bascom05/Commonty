@@ -111,7 +111,7 @@ photos.favourite { ids, on }
 photos.archive { ids, on }
 photos.hide   { ids }                        asks every time
 photos.looks  { change? }                    the looks; or make, import, rename or delete one of the member's own
-photos.faces  { id }                      the people in a photo by place, never by name
+photos.faces  { id }                      the people in a photo or a video by place, never by name
 photos.similar { kind?, limit?, skip? }      the groups of Clean up, which is best and why they are together
 photos.compare { ids }                       what is known of each, and how sharp it is
 photos.propose { keep, go }                  shown in Clean up, where the person alone approves it

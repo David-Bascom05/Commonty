@@ -20,13 +20,16 @@ impl Drop for Clip {
 pub struct Want { pub wide: u32, pub high: u32, pub fps: u32, pub pictures: u32 }
 
 impl Clip {
-    pub fn open(total: u64, read: serve::Ranges, w: Want) -> Result<Clip, String> {
+    pub fn open(total: u64, read: serve::Ranges, w: Want) -> Result<Clip, String> { Clip::times(total, read, w, "-1") }
+    /// The same, and it gives no more at its end.
+    pub fn once(total: u64, read: serve::Ranges, w: Want) -> Result<Clip, String> { Clip::times(total, read, w, "0") }
+    fn times(total: u64, read: serve::Ranges, w: Want, again: &str) -> Result<Clip, String> {
         if !crate::still::available() { return Err(crate::film::NOT_HERE.into()); }
         if w.wide == 0 || w.high == 0 || w.wide > 4096 || w.high > 4096 || w.fps == 0 { return Err("no such size".into()); }
         let pid = Arc::new(OnceLock::new());
         let session = serve::start([127, 0, 0, 1].into(), total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
         let (wide, high) = (w.wide, w.high);
-        let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-stream_loop", "-1", "-f", "mov", "-i", &session.url, "-map", "0:v:0", "-an",
+        let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-stream_loop", again, "-f", "mov", "-i", &session.url, "-map", "0:v:0", "-an",
             "-vf", &format!("fps={},scale={wide}:{high}:force_original_aspect_ratio=increase,crop={wide}:{high}", w.fps), "-frames:v", &w.pictures.to_string(), "-threads", "2", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"].map(String::from).to_vec();
         let mut cmd = sandbox::command("ffmpeg", &args)?;
         cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
@@ -79,6 +82,14 @@ mod tests {
         let light: Vec<u8> = std::iter::from_fn(|| c.picture()).map(|p| { assert_eq!(p.len(), 2700); p[1350] }).collect();
         assert_eq!(light.len(), 25);
         assert!(light[8] > light[1] + 100 && light[11] < light[8] - 60 && light[21] < light[18] - 60, "{light:?}");
+    }
+
+    #[test]
+    fn one_seen_once_ends() {
+        if !crate::still::available() { eprintln!("no contained ffmpeg here: not tried"); return; }
+        let (total, read) = held(film(Shape { wide: 64, high: 48, fps: 10, pictures: 10 }, None, |_| Ok(vec![90; 64 * 48 * 3])).unwrap());
+        let mut c = Clip::once(total, read, Want { wide: 30, high: 30, fps: 10, pictures: 25 }).unwrap();
+        assert_eq!(std::iter::from_fn(|| c.picture()).count(), 10);
     }
 
     #[test]

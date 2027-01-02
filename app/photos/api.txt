@@ -41,6 +41,7 @@ crate: pub mod photos_people_look
 crate: pub mod photos_people_model
 crate: pub mod photos_phone
 crate: pub mod photos_portrait
+crate: pub mod photos_portrait_film
 crate: pub mod photos_search
 crate: pub mod photos_select
 crate: pub mod photos_similar
@@ -586,6 +587,13 @@ crate::photos_portrait: pub fn people(device: &Device, id: &Key, hidden: bool) -
 crate::photos_portrait: pub fn people_in(device: &Device, img: &commonty_photos_render::RgbImage) -> Result<Vec<Person>, String>
 crate::photos_portrait: pub struct Here
 crate::photos_portrait: pub struct Here :: pub people: Vec<Person>
+crate::photos_portrait_film: impl Source
+crate::photos_portrait_film: impl commonty_app_device::sitting::OfSitting for Job
+crate::photos_portrait_film: impl commonty_app_device::sitting::OfSitting for One
+crate::photos_portrait_film: pub const LONGEST_MS: u32
+crate::photos_portrait_film: pub fn first(d: &Device, id: &[u8; 32], open: bool) -> Result<RgbImage, String>
+crate::photos_portrait_film: pub fn preview(d: &Device, id: &[u8; 32], open: bool, set: &Value, others: &dyn Seen) -> Result<(Vec<u8>, Value), String>
+crate::photos_portrait_film: pub fn save(d: &Device, id: &[u8; 32], open: bool, set: &Value, others: &dyn Seen, may: &(dyn Fn(u32, u32) -> Result<(), String> + Sync)) -> Result<Value, String>
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
