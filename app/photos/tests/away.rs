@@ -203,7 +203,7 @@ fn without_an_index() {
 // Hidden while the rest of the library is being read: hidden from then on, by
 // this start of the app and by the next, stopped right after it or at the end
 #[test]
-#[ignore = "needs the library read in portions"]
+#[ignore = "some minutes long"]
 fn a_photo_hidden_while_the_library_is_read_stays_hidden() {
     let n = 400;
     let a = Away::unindexed(n, 8);
@@ -228,8 +228,14 @@ fn a_photo_hidden_while_the_library_is_read_stays_hidden() {
     d.unlock_now(Some(PIN), &|_| Ok(())).unwrap();
     d.after_unlock();
     a.relay.trip.store(150, SeqCst);
-    let (shown, reading) = ids(&d);
-    assert!(reading && !shown.is_empty() && shown.len() < n, "{} shown, reading {reading}", shown.len());
+    let began = Instant::now();
+    let (shown, reading) = loop {
+        let now = ids(&d);
+        if !now.0.is_empty() { break now; }
+        assert!(now.1 && began.elapsed() < Duration::from_secs(60), "nothing shown, reading {}", now.1);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(reading && shown.len() < n, "{} shown, reading {reading}", shown.len());
     let gone = &shown[0];
     d.photos(&json!({ "do": "hide", "id": gone, "on": true })).unwrap();
     let copied = a.w.tmp.path().join("stopped");
