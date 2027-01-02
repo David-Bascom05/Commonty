@@ -30,6 +30,9 @@ pub enum Service {
     Computers,
     /// the browser extension's alone: asked by a browser itself (`peer::browser`)
     Passwords,
+    /// how the recovery contact stands, and what somebody let this account
+    /// open. Choosing, "No", opening and the switches are the window's
+    Recovery,
 }
 
 impl Service {
@@ -41,6 +44,7 @@ impl Service {
             Service::Photos => "Photos",
             Service::Computers => "Computers",
             Service::Passwords => "Passwords",
+            Service::Recovery => "Recovery",
         }
     }
 }
@@ -418,6 +422,10 @@ pub enum Request {
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
     PhotosAlbumRemove { album: String, ids: Vec<String> },
+    /// kept from a recovery contact, with all in it. Letting them open it
+    /// again is the window's
+    #[serde(rename = "photos.albumKeepBack")]
+    PhotosAlbumKeepBack { album: String },
     /// to Trash (asked every time)
     #[serde(rename = "photos.trash")]
     PhotosTrash { ids: Vec<String> },
@@ -441,6 +449,15 @@ pub enum Request {
     /// request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
+    /// how this account's recovery contact stands, and whose contact it is
+    #[serde(rename = "recovery.list")]
+    RecoveryList,
+    /// what `person` let this account open of one app, 200 from `from` on
+    #[serde(rename = "recovery.things")]
+    RecoveryThings { person: String, app: String, #[serde(default)] from: u64 },
+    /// copies of these kept among this account's own files
+    #[serde(rename = "recovery.save")]
+    RecoverySave { person: String, app: String, things: Vec<String> },
     /// the logins that fit a site, by title and user name, no secret; the
     /// site is the browser's own record of the frame's origin
     #[serde(rename = "passwords.fits")]
@@ -914,6 +931,18 @@ fn photo_choice(album: Option<&str>, from: Option<i64>, to: Option<i64>, words: 
     Ok(())
 }
 
+/// The most things saved by one request
+pub const MOST_SAVED: usize = 200;
+
+// somebody's name, and an app's as Settings has it
+fn theirs(person: &str, app: &str) -> Result<(), String> {
+    if !plain(person, 100) {
+        return Err("whose contact? A name".into());
+    }
+    let ok = (1..=20).contains(&app.len()) && app.bytes().all(|b| b.is_ascii_lowercase());
+    ok.then_some(()).ok_or_else(|| format!("{app:?}: not an app"))
+}
+
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -987,8 +1016,9 @@ impl Request {
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
-            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            RecoveryList | RecoveryThings { .. } | RecoverySave { .. } => Service::Recovery,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
     }
@@ -1006,14 +1036,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
+            | ComputersKey | RecoveryList | RecoveryThings { .. } | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosAlbumKeepBack { .. } | PhotosTrash { .. }
+            | ComputersConnect { .. } | ComputersSign { .. } | RecoverySave { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -1073,12 +1103,16 @@ impl Request {
             PhotosAlbums => "photos.albums",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
+            PhotosAlbumKeepBack { .. } => "photos.albumKeepBack",
             PhotosTrash { .. } => "photos.trash",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
+            RecoveryList => "recovery.list",
+            RecoveryThings { .. } => "recovery.things",
+            RecoverySave { .. } => "recovery.save",
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
@@ -1439,8 +1473,17 @@ impl Request {
                 photo_choice(Some(album), None, None, None)?;
                 photo_ids(ids)
             }
+            PhotosAlbumKeepBack { album } => photo_choice(Some(album), None, None, None),
             PhotosTrash { ids } => photo_ids(ids),
-            ComputersList | ComputersKey | PasswordsOpen => Ok(()),
+            ComputersList | ComputersKey | RecoveryList | PasswordsOpen => Ok(()),
+            RecoveryThings { person, app, .. } => theirs(person, app),
+            RecoverySave { person, app, things } => {
+                theirs(person, app)?;
+                if things.is_empty() || things.len() > MOST_SAVED || !things.iter().all(|t| plain(t, 300)) {
+                    return Err(format!("1 to {MOST_SAVED} things, by their ids"));
+                }
+                Ok(())
+            }
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
                 if text.trim().is_empty() || text.len() > 200 || text.chars().any(|c| hidden(c) || c.is_control()) {
@@ -1803,6 +1846,23 @@ mod tests {
         let r = p(json!({ "do": "git.runDelete", "repo": "a", "run": "r1" })).unwrap();
         assert_eq!(r.risk().unwrap().words(), "delete the CI run r1 of a, with its log and artifacts");
         assert!(p(json!({ "do": "git.runs", "repo": "a" })).unwrap().risk().is_none());
+    }
+
+    // what changes a recovery contact is an account action: no request says it
+    #[test]
+    fn a_recovery_contact_is_read_here_and_changed_in_the_app_alone() {
+        assert_eq!(p(json!({ "do": "recovery.list" })).unwrap().service(), Service::Recovery);
+        assert!(p(json!({ "do": "recovery.things", "person": "cleo", "app": "photos" })).is_ok());
+        assert!(p(json!({ "do": "recovery.things", "person": "cleo", "app": "../x" })).is_err());
+        assert!(p(json!({ "do": "recovery.things", "person": "", "app": "photos" })).is_err());
+        let save = |n: usize| p(json!({ "do": "recovery.save", "person": "cleo", "app": "photos", "things": vec!["a"; n] }));
+        assert!(save(1).unwrap().writes() && save(MOST_SAVED).is_ok());
+        assert!(save(0).is_err() && save(MOST_SAVED + 1).is_err());
+        for name in ["name", "end", "no", "close", "open", "ask", "askThem", "switch", "app"] {
+            let sent = json!({ "do": format!("recovery.{name}"), "person": "cleo", "days": 14, "app": "photos", "on": true });
+            assert_eq!(p(sent).unwrap_err(), IN_THE_APP, "{name}");
+            assert_eq!(p(json!({ "do": format!("recovery.{name}") })).unwrap_err(), IN_THE_APP, "{name}");
+        }
     }
 
     #[test]

@@ -55,6 +55,7 @@ const allowed = new Set([
   "dictation",
   "passwords",
   "people",
+  "recovery",
   "explain",
   "emoji",
   "files",

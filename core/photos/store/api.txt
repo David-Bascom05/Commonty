@@ -1,7 +1,9 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod colours
+crate: pub mod copied
 crate: pub mod joined
+crate: pub mod kept_back
 crate: pub mod library
 crate: pub mod marks
 crate: pub mod pmtiles
@@ -69,10 +71,21 @@ crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
 crate::colours: pub enum Change<'a> :: Used(&'a str)
 crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
+crate::copied: impl Read for Checked<'_>
+crate::copied: pub fn read_kept<'a>(mut from: Box<dyn Read + 'a>) -> Result<Box<dyn Read + 'a>, String>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub albums: BTreeSet<String>
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub originals: bool
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub photos: BTreeSet<String>
+crate::kept_back: pub fn album(b: &dyn Blobs, album: &str, holds: &[[u8; 32]], out: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn hold(b: &dyn Blobs, album: &str, holds: &[[u8; 32]], leaving: Option<&[[u8; 32]]>, now: i64) -> Result<bool, String>
+crate::kept_back: pub fn originals(b: &dyn Blobs, on: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn photos(b: &dyn Blobs, ids: &[[u8; 32]], out: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn read(b: &dyn Blobs) -> Result<KeptBack, String>
 crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
@@ -182,6 +195,7 @@ crate::library: impl Photos :: pub fn trash_days(&self) -> u32
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn undrawn(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
+crate::library: impl Photos :: pub fn unread_names(&self) -> &BTreeSet<String>
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
 crate::library: impl Photos :: pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String>

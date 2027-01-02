@@ -1,0 +1,31 @@
+[package]
+name = "commonty-app-recovery"
+description = "The app's recovery contacts (docs/design/recovery-contacts.md): the person's side and the contact's, on this device"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-agent = { path = "../agent" }
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-contacts = { path = "../../core/accounts/contacts" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-storage = { path = "../../core/storage/store" }
+commonty-storage-net = { path = "../../core/storage/net" }
+base64 = "0.22"
+crypto_box = { version = "0.9", features = ["seal", "std"] }
+ed25519-dalek = "2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-keystore = { path = "../keystore" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }

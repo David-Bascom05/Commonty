@@ -137,6 +137,10 @@ whoever may write to a box can tell from its answer whether that person has a fr
 inbox there, though not whether anyone is in it: otherwise a yes that came to the
 wrong box would be taken for refused.
 
+**A recovery contact's invitation** is the one thing in this inbox that is for another part of the app
+(recovery-contacts.md): `Say::Contact`, a short text. It is handed on only if it comes from a friend, and stays in the inbox until
+it was taken (`an_invitation_reaches_a_friend_s_app_once_and_a_stranger_s_never`). The inbox keeps nothing of it.
+
 ## Threats, each with a test
 
 | Threat | Answer |

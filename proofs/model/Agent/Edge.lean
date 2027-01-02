@@ -5,7 +5,7 @@ this computer may have the Commonty app do.
 A request arrives as its name on the wire. `parse` is the hard allow-list: the listed requests by
 name, nothing else (`proto::parse`; a name not on it is answered "Do this in the Commonty app").
 The app's actions are the listed requests served, or an account action (devices, passkeys, the
-recovery key, removing ways in, "Is this you?", members, the PIN and organisations), which only the window reaches.
+recovery key, the recovery contact, removing ways in, "Is this you?", members, the PIN and organisations), which only the window reaches.
 The state is the lock (the sitting's epoch while unlocked), the programs allowed per service, and
 the connections, each opened in a sitting. `edge` is what one request on one connection comes to.
 
@@ -30,7 +30,7 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 namespace Agent.Edge
 
 inductive Service where
-  | git | files | mail | photos | computers | passwords
+  | git | files | mail | photos | computers | passwords | recovery
   deriving DecidableEq, Repr
 
 /-- The normalized service operations (`proto::Request`). `git.at` validates
@@ -44,6 +44,7 @@ inductive Req where
   | photosAlbumAdd | photosAlbumRemove | photosTrash
   | computersList | computersReach | computersConnect | computersKey | computersSign
   | passwordsFits | passwordsFind | passwordsFill | passwordsCode | passwordsMake | passwordsUsed | passwordsKnown | passwordsKeep | passwordsOpen
+  | recoveryList | recoveryThings | recoverySave
   deriving DecidableEq, Repr
 
 def Req.service : Req → Service
@@ -55,6 +56,7 @@ def Req.service : Req → Service
   | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => .photos
   | .computersList | .computersReach | .computersConnect | .computersKey | .computersSign => .computers
   | .passwordsFits | .passwordsFind | .passwordsFill | .passwordsCode | .passwordsMake | .passwordsUsed | .passwordsKnown | .passwordsKeep | .passwordsOpen => .passwords
+  | .recoveryList | .recoveryThings | .recoverySave => .recovery
 
 /-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
 the app finds it, by the same rule (`confirmed`), as are exporting the whole library (an export
@@ -81,6 +83,7 @@ def Req.name : Req → String
   | .passwordsFits => "passwords.fits" | .passwordsFind => "passwords.find" | .passwordsFill => "passwords.fill"
   | .passwordsCode => "passwords.code" | .passwordsMake => "passwords.make" | .passwordsUsed => "passwords.used" | .passwordsKnown => "passwords.known" | .passwordsKeep => "passwords.keep"
   | .passwordsOpen => "passwords.open"
+  | .recoveryList => "recovery.list" | .recoveryThings => "recovery.things" | .recoverySave => "recovery.save"
 
 def listed : List Req :=
   [.gitRepos, .gitList, .gitFetch, .gitPush, .gitLfsUpload, .gitLfsDownload, .gitPublic,
@@ -89,7 +92,7 @@ def listed : List Req :=
    .photosAlbums, .photosAlbumAdd, .photosAlbumRemove, .photosTrash,
    .computersList, .computersReach, .computersConnect, .computersKey, .computersSign,
    .passwordsFits, .passwordsFind, .passwordsFill, .passwordsCode, .passwordsMake, .passwordsUsed, .passwordsKnown, .passwordsKeep,
-   .passwordsOpen]
+   .passwordsOpen, .recoveryList, .recoveryThings, .recoverySave]
 
 /-- The allow-list: a name is a request only if it is one of the listed requests' names. -/
 def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
@@ -97,7 +100,7 @@ def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
 /-- What only the app's window does. -/
 inductive Account where
   | addDevice | revoke | addPasskey | addSecurityKey | setPassword | recoveryKey | removeWay
-  | isThisYou | changePin | members | invite | addBox | removeBox | signIn | organisations
+  | isThisYou | changePin | members | invite | addBox | removeBox | signIn | organisations | recoveryContact
   deriving DecidableEq, Repr
 
 def Account.name : Account → String
@@ -106,11 +109,11 @@ def Account.name : Account → String
   | .recoveryKey => "recovery" | .removeWay => "manage" | .isThisYou => "isThisYou"
   | .changePin => "changePin" | .members => "admin" | .invite => "invite"
   | .addBox => "addBox" | .removeBox => "removeBox" | .signIn => "signIn"
-  | .organisations => "org"
+  | .organisations => "org" | .recoveryContact => "recoveryContact"
 
 def accounts : List Account :=
   [.addDevice, .revoke, .addPasskey, .addSecurityKey, .setPassword, .recoveryKey, .removeWay,
-   .isThisYou, .changePin, .members, .invite, .addBox, .removeBox, .signIn, .organisations]
+   .isThisYou, .changePin, .members, .invite, .addBox, .removeBox, .signIn, .organisations, .recoveryContact]
 
 /-- Everything the app can do. -/
 inductive Action where

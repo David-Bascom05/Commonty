@@ -805,6 +805,7 @@ impl Photos {
 
     /// Entries, albums and packs the last refresh could not read
     pub fn unread(&self) -> usize { self.unread.len() }
+    pub fn unread_names(&self) -> &BTreeSet<String> { &self.unread }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.

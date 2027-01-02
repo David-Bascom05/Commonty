@@ -62,6 +62,7 @@ pub const COMMANDS: &[&str] = &[
     "dictation",
     "passwords",
     "people",
+    "recovery",
     "explain",
     "emoji",
     "files",
@@ -281,6 +282,10 @@ pub struct AccountView {
     /// a device asked to replace the recovery key (a lost one): shown on
     /// every device, called off from any
     pub root_ask: Option<RootAskView>,
+    /// the recovery contact, as the log has it (docs/design/recovery-contacts.md):
+    /// shown on every device while it asks or is open, or was just named
+    #[serde(default)]
+    pub contact: Option<ContactView>,
     /// "Test my recovery": whether one runs, and what the last one found
     #[serde(default)]
     pub recovery_test: RecoveryTestView,
@@ -290,6 +295,23 @@ pub struct AccountView {
     /// declared in the fleet's config: "test" (accounts.md, Declared accounts)
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+/// Who it is the log doesn't say, nor does this
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactView {
+    /// "named", "ready" (they answered, and it counts), "asks" or "open"
+    pub state: String,
+    /// since when, seconds since 1970
+    pub since: u64,
+    /// named: when it counts; asks: when it opens
+    pub until: Option<u64>,
+    pub days: u16,
+    /// open by the person's own word, not by the wait
+    pub by_person: bool,
+    /// named from this very device
+    pub by_me: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]

@@ -4478,3 +4478,357 @@ fn lists_are_ordered_and_read_fresh() {
     assert_eq!(order(&mut w, [6; 32], 1, 1, false, 50, [6; 32]), Err(429));
     order(&mut w, id, 3, 12, false, 50, id).unwrap();
 }
+
+// Recovery contacts (recovery_contacts.rs; docs/design/recovery-contacts.md).
+// ann is account 2 with the recovery key 3 and the device 4; bob is account
+// 10 with the recovery key 11 and the device 12; 20 is the one-off key bob
+// accepts with, 21 his own
+mod contacts {
+    use super::*;
+    use commonty_accounts_worker::recovery_contacts::{proof_bytes, who, Change as C, Entry as E, Phase, Proof, DAY, WEEK};
+    use commonty_accounts_worker::wire::accept_contact_bytes;
+
+    const SALT: Key = [7; 32];
+    const SEAL: Key = [8; 32];
+
+    fn step(change: C, by: u8, seq: u64) -> Signed {
+        let act = Act::Contact(E { account: public(2), by: public(by), seq, change, at: 0 });
+        let mut s = signed(&act, by);
+        if let C::Accept { key, seal } = change {
+            let own = (0..=255u8).find(|i| public(*i) == key).unwrap();
+            let msg = accept_contact_bytes(&fleet(), &public(2), &public(by), &key, &seal, seq);
+            s.proof = Some(hex::encode(signing(own).sign(&msg).to_bytes()));
+        }
+        s
+    }
+
+    fn name_bob() -> C {
+        C::Name { key: public(20), who: who(&fleet(), &public(2), &public(10), &SALT), days: 30 }
+    }
+
+    // the proof of `account`'s device `by` for the step `s`
+    fn proof(s: &Signed, account: u8, by: u8, salt: Key) -> Proof {
+        let raw = serde_json::to_vec(s).unwrap();
+        let (_, p) = commonty_accounts_worker::wire::parse(&fleet(), &raw, 0).unwrap();
+        let msg = proof_bytes(&fleet(), &public(2), &public(account), &signed_bytes(&fleet(), &p.act, &p.by));
+        Proof { account: public(account), salt, by: public(by), signature: signing(by).sign(&msg).to_bytes() }
+    }
+
+    fn as_bob(w: &mut World, s: Signed) -> Result<Value, (u16, String)> {
+        let p = proof(&s, 10, 12, SALT);
+        w.batch(vec![s], json!({ "contact": p }))
+    }
+
+    fn world() -> World {
+        let mut w = World::new();
+        closer_in(&mut w);
+        w.one(signed(&names_act(OWNER, 3, Action::Invite(public(10))), 50)).unwrap();
+        w.batch(vec![signed(&names_act(10, 1, Action::Claim(name("bob"))), 10)], json!({ "email": "bob@example.org" })).unwrap();
+        w.one(register(10, 1, 11, 12)).unwrap();
+        w.s.set_contacts(true);
+        w
+    }
+
+    // ann named bob and he accepted; a week is over
+    fn named() -> World {
+        let mut w = world();
+        w.one(step(name_bob(), 4, 1)).unwrap();
+        as_bob(&mut w, step(C::Accept { key: public(21), seal: SEAL }, 20, 2)).unwrap();
+        w.now += WEEK;
+        w
+    }
+
+    fn phase(w: &World) -> Phase {
+        let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+        assert_eq!(st.contact(&public(2)), w.s.state().contact(&public(2)), "a reader of the log and the Worker agree");
+        st.contact(&public(2)).named.unwrap().phase
+    }
+
+    fn told(w: &World, event: &str) -> Vec<(String, u64, Option<String>)> {
+        w.s.outbox().into_iter().filter(|e| e.event == event).map(|e| (e.to, e.next_at, e.by)).collect()
+    }
+
+    #[test]
+    fn closed_until_the_switch_is_opened() {
+        let mut w = world();
+        w.s.set_contacts(false);
+        refused(w.one(step(name_bob(), 4, 1)), "NotOpen");
+        // a service started with no word of it is closed too
+        w.s = w.restarted();
+        refused(w.one(step(name_bob(), 4, 1)), "NotOpen");
+        // nor does a step that stops a contact who isn't there write one
+        for c in [C::No, C::Close, C::End] {
+            assert!(w.one(step(c, 4, 1)).is_err());
+        }
+        assert!(w.records().iter().all(|r| !r.signed.action.ends_with("-contact")));
+    }
+
+    #[test]
+    fn closed_again_it_still_takes_what_stops_a_contact() {
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        w.s.set_contacts(false);
+        w.one(step(C::No, 4, 4)).unwrap();
+        w.now += 30 * DAY;
+        refused(as_bob(&mut w, step(C::Ask, 21, 5)), "NotOpen");
+        refused(w.one(step(C::Open, 4, 5)), "NotOpen");
+        w.one(step(C::End, 4, 5)).unwrap();
+    }
+
+    #[test]
+    fn a_contact_opens_after_the_whole_wait_and_the_log_names_nobody() {
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        let asked = w.now;
+        w.now = asked + 30 * DAY - 1;
+        refused(as_bob(&mut w, step(C::Take, 21, 4)), "NotDue");
+        w.now = asked + 30 * DAY;
+        as_bob(&mut w, step(C::Take, 21, 4)).unwrap();
+        assert!(matches!(phase(&w), Phase::Opened { k: 3, by_person: false, .. }));
+        // survives a restart, and no record of ann's says bob
+        w.s = w.restarted();
+        assert!(matches!(phase(&w), Phase::Opened { .. }));
+        for r in w.records().iter().filter(|r| r.signed.action.ends_with("-contact")) {
+            let text = serde_json::to_string(r).unwrap();
+            for bob in [10, 11, 12] {
+                assert!(!text.contains(&hex::encode(public(bob))), "{text}");
+            }
+            assert!(!text.contains(&hex::encode(SALT)));
+        }
+    }
+
+    #[test]
+    fn any_way_and_the_recovery_key_say_no() {
+        for by in [4, 3] {
+            let mut w = named();
+            as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+            w.one(step(C::No, by, 4)).unwrap();
+            w.now += 30 * DAY - 1;
+            refused(as_bob(&mut w, step(C::Ask, 21, 5)), "TooSoon");
+            w.now += 1;
+            as_bob(&mut w, step(C::Ask, 21, 5)).unwrap();
+        }
+        // nobody else's key does
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        for by in [12, 21, 9] {
+            refused(w.one(step(C::No, by, 4)), "NotSpeaker");
+        }
+    }
+
+    #[test]
+    fn a_device_being_removed_names_and_opens_nothing_but_still_says_no() {
+        let mut w = world();
+        w.one(add_way(2, 4, 2, 5, DEVICE)).unwrap();
+        w.now += 8 * DAY;
+        let ask = Act::SignIn(Step { account: public(2), by: public(5), seq: 3, change: Change::Remove(public(4)), proven: true, at: 0 });
+        w.one(signed(&ask, 5)).unwrap();
+        refused(w.one(step(name_bob(), 4, 1)), "Waiting");
+        w.one(step(name_bob(), 5, 1)).unwrap();
+        as_bob(&mut w, step(C::Accept { key: public(21), seal: SEAL }, 20, 2)).unwrap();
+        // what it may always do: end it
+        w.one(step(C::End, 4, 3)).unwrap();
+        assert_eq!(w.s.state().contact(&public(2)).named, None);
+    }
+
+    #[test]
+    fn a_naming_goes_with_a_device_removed_in_its_week() {
+        let mut w = world();
+        w.one(step(name_bob(), 4, 1)).unwrap();
+        w.one(add_way(2, 3, 2, 5, DEVICE)).unwrap();
+        let gone = |seq| signed(&Act::SignIn(Step { account: public(2), by: public(3), seq, change: Change::Remove(public(4)), proven: true, at: 0 }), 3);
+        // the removal is only asked, and done a week later: the naming would
+        // count by then, so it goes now
+        w.now += DAY;
+        w.one(gone(3)).unwrap();
+        assert!(w.s.state().signin.accounts.iter().any(|a| a.ways.iter().any(|x| x.key == public(4))));
+        assert_eq!(w.s.state().contact(&public(2)).named, None);
+        assert_eq!(check_log(fleet(), &admins(), &w.records()).unwrap().contact(&public(2)).named, None);
+        // a naming that counts stays when its device goes
+        let mut w = named();
+        w.one(gone(2)).unwrap();
+        assert!(w.s.state().contact(&public(2)).named.is_some());
+    }
+
+    #[test]
+    fn a_new_recovery_key_stops_an_ask() {
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        let until = w.now + 60;
+        w.one(rotate_root(2, 3, until, 30, Some(30), 4)).unwrap();
+        assert!(matches!(phase(&w), Phase::Idle { not_before } if not_before == w.now + 30 * DAY));
+        w.now += 30 * DAY;
+        for seq in [4, 5] {
+            assert!(as_bob(&mut w, step(C::Take, 21, seq)).is_err());
+        }
+        // within the week of a naming, the naming goes
+        let mut w = world();
+        w.one(step(name_bob(), 4, 1)).unwrap();
+        let until = w.now + 60;
+        w.one(rotate_root(2, 3, until, 30, Some(30), 4)).unwrap();
+        assert_eq!(w.s.state().contact(&public(2)).named, None);
+    }
+
+    #[test]
+    fn who_left_is_no_contact() {
+        let mut w = named();
+        // not another member who learned of it, not with another salt, not a stranger's device
+        let ask = step(C::Ask, 21, 3);
+        let carol = proof(&ask, 2, 4, SALT);
+        refused(w.batch(vec![ask.clone()], json!({ "contact": carol })), "NotContact");
+        let salted = proof(&ask, 10, 12, [1; 32]);
+        refused(w.batch(vec![ask.clone()], json!({ "contact": salted })), "NotContact");
+        let stranger = proof(&ask, 10, 9, SALT);
+        refused(w.batch(vec![ask.clone()], json!({ "contact": stranger })), "NotSpeaker");
+        refused(w.one(ask.clone()), "NoProof");
+        // a proof made for another step
+        let other = proof(&step(C::Ask, 21, 4), 10, 12, SALT);
+        refused(w.batch(vec![ask.clone()], json!({ "contact": other })), "bad signature");
+        // he asks, then closes his account: nothing opens for him
+        as_bob(&mut w, ask).unwrap();
+        let close = Act::Closing(commonty_accounts_worker::closing::Entry { account: public(10), by: public(11), seq: 1, change: commonty_accounts_worker::closing::Change::Close, at: 0 });
+        w.one(signed(&close, 11)).unwrap();
+        w.now += 30 * DAY;
+        refused(as_bob(&mut w, step(C::Take, 21, 4)), "NotMember");
+    }
+
+    #[test]
+    fn closing_the_account_stops_an_ask() {
+        let mut w = named();
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        w.one(closing(commonty_accounts_worker::closing::Change::Close, 3, 1)).unwrap();
+        assert!(matches!(phase(&w), Phase::Idle { .. }));
+        refused(as_bob(&mut w, step(C::Ask, 21, 5)), "closed");
+    }
+
+    #[test]
+    fn the_first_key_and_the_account_s_own_keys_never_speak_for_the_contact() {
+        let mut w = named();
+        for by in [20, 4, 3, 2] {
+            refused(as_bob(&mut w, step(C::Ask, by, 3)), "NotContact");
+        }
+        // a key somebody uses is no contact's
+        let mut w = world();
+        let taken = C::Name { key: public(12), who: SALT, days: 30 };
+        refused(w.one(step(taken, 4, 1)), "KeyInUse");
+        // and an accept needs the new key's own signature
+        w.one(step(name_bob(), 4, 1)).unwrap();
+        let mut forged = step(C::Accept { key: public(21), seal: SEAL }, 20, 2);
+        forged.proof = step(C::Accept { key: public(22), seal: SEAL }, 20, 2).proof;
+        refused(as_bob(&mut w, forged), "bad signature");
+    }
+
+    #[test]
+    fn every_address_is_told_at_once_and_again_until_it_is_over() {
+        let mut w = named();
+        let all = |w: &World, e: &str| told(w, e);
+        assert_eq!(all(&w, "contact-named").len(), 1);
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        let at = w.now;
+        let asked = all(&w, "contact-asked");
+        assert_eq!(asked.iter().map(|x| x.1).collect::<Vec<_>>(), vec![at, at + 15 * DAY, at + 27 * DAY]);
+        assert!(asked.iter().all(|x| x.0 == "ann@example.org" && x.2.as_deref() == Some("bob")));
+        // a "no" takes the later ones back
+        w.one(step(C::No, 4, 4)).unwrap();
+        assert!(all(&w, "contact-asked").is_empty());
+    }
+
+    use commonty_accounts_worker::contact_parts::{put_bytes, take_bytes, Putting};
+
+    fn put_part(w: &mut World, by: u8, naming: u64, number: u64, part: Option<Key>, at: u64) -> Result<Value, (u16, String)> {
+        let sig = signing(by).sign(&put_bytes(&fleet(), &public(by), &Putting { account: public(2), app: "photos", naming, number, part, at }));
+        w.post("/v1/contacts/part", json!({ "account": hex::encode(public(2)), "by": hex::encode(public(by)), "app": "photos",
+            "naming": naming, "number": number, "part": part.map(hex::encode), "at": at, "signature": hex::encode(sig.to_bytes()) }))
+    }
+
+    fn take_part(w: &mut World, key: u8, account: u8, device: u8, at: u64) -> Result<Value, (u16, String)> {
+        let naming = w.s.state().contact(&public(2)).named.map_or(1, |d| d.m);
+        let msg = take_bytes(&fleet(), &public(2), "photos", naming, at);
+        let p = Proof { account: public(account), salt: SALT, by: public(device),
+            signature: signing(device).sign(&proof_bytes(&fleet(), &public(2), &public(account), &msg)).to_bytes() };
+        w.post("/v1/contacts/part/take", json!({ "account": hex::encode(public(2)), "app": "photos", "naming": naming, "at": at,
+            "signature": hex::encode(signing(key).sign(&msg).to_bytes()), "proof": p }))
+    }
+
+    #[test]
+    fn the_worker_s_part_is_given_to_the_contact_only_while_open() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        as_bob(&mut w, step(C::Ask, 21, 3)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        w.now += 30 * DAY;
+        // the wait is over, and still nothing before the log says so
+        let now = w.now;
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+        as_bob(&mut w, step(C::Take, 21, 4)).unwrap();
+        // not with the first key, another account, another's device, or an old request
+        refused(take_part(&mut w, 20, 10, 12, now), "bad signature");
+        refused(take_part(&mut w, 21, 2, 4, now), "NotContact");
+        refused(take_part(&mut w, 21, 10, 9, now), "NotSpeaker");
+        refused(take_part(&mut w, 21, 10, 12, now - 301), "Replayed");
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap()["part"], hex::encode([1u8; 32]));
+        // a new key while it is open: the old part is nowhere any more
+        put_part(&mut w, 4, m, 2, Some([2; 32]), now).unwrap();
+        assert!(!w.store.0.values().any(|v| v.contains(&hex::encode([1u8; 32]))));
+        w.s = w.restarted();
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap()["part"], hex::encode([2u8; 32]));
+        // closed again: nothing
+        w.one(step(C::Close, 4, 5)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotOpen");
+    }
+
+    #[test]
+    fn a_contact_who_left_takes_no_part_of_what_is_open() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        w.one(step(C::Open, 4, 3)).unwrap();
+        take_part(&mut w, 21, 10, 12, now).unwrap();
+        let close = Act::Closing(commonty_accounts_worker::closing::Entry { account: public(10), by: public(11), seq: 1, change: commonty_accounts_worker::closing::Change::Close, at: 0 });
+        w.one(signed(&close, 11)).unwrap();
+        refused(take_part(&mut w, 21, 10, 12, now), "NotMember");
+    }
+
+    #[test]
+    fn a_part_is_put_by_the_person_s_devices_and_never_an_older_one() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 2, Some([1; 32]), now).unwrap();
+        for number in [1, 2] {
+            refused(put_part(&mut w, 4, m, number, Some([3; 32]), now), "Revision");
+        }
+        refused(put_part(&mut w, 12, m, 3, Some([3; 32]), now), "NotSpeaker");
+        refused(put_part(&mut w, 4, m + 1, 3, Some([3; 32]), now), "NotNamed");
+        refused(put_part(&mut w, 4, m, 3, Some([3; 32]), now - 301), "Replayed");
+        // the same again, its answer lost
+        put_part(&mut w, 4, m, 2, Some([1; 32]), now).unwrap();
+        // the app is out: no part, and an older one doesn't come back
+        put_part(&mut w, 4, m, 3, None, now).unwrap();
+        refused(put_part(&mut w, 4, m, 2, Some([1; 32]), now), "Revision");
+        w.one(step(C::Open, 4, 3)).unwrap();
+        assert_eq!(take_part(&mut w, 21, 10, 12, now).unwrap_err().0, 404);
+        // the contact ended: the row goes
+        w.one(step(C::End, 4, 4)).unwrap();
+        assert!(!w.store.0.keys().any(|k| k.starts_with("cw:")));
+    }
+
+    #[test]
+    fn an_erased_account_leaves_no_contact_and_no_part() {
+        let mut w = named();
+        let m = w.s.state().contact(&public(2)).named.unwrap().m;
+        let now = w.now;
+        put_part(&mut w, 4, m, 1, Some([1; 32]), now).unwrap();
+        w.one(closing(commonty_accounts_worker::closing::Change::Close, 3, 1)).unwrap();
+        w.now += commonty_accounts_worker::closing::CLOSE_SECONDS;
+        let e = w.s.expire_due(w.now);
+        w.keep(&e);
+        assert_eq!(w.s.state().contact(&public(2)).named, None);
+        assert!(!w.store.0.keys().any(|k| k.starts_with("cw:")));
+        assert_eq!(check_log(fleet(), &admins(), &w.records()).unwrap().contact(&public(2)).named, None);
+    }
+}

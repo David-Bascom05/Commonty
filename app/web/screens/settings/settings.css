@@ -101,3 +101,17 @@
 .adding .two > * { flex: 1; }
 
 .settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
+
+/* Recovery contact: choosing one, what it means, and the page for the papers */
+.contact-asks { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .contact-asks c-notice { flex: 1 1 260px; }
+.contact-form { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
+.contact-form c-button { align-self: flex-start; }
+.means { margin: 0; padding: 18px 20px 18px 38px; display: flex; flex-direction: column; gap: 8px; font-size: var(--t-sm); line-height: 1.5; color: var(--ink-2); }
+.paper-shown, .their-thing { display: flex; flex-direction: column; gap: 16px; }
+.recovery-paper { font-size: var(--t); line-height: 1.55; }
+.recovery-paper h1 { margin: 0 0 8px; font-size: 22px; }
+.recovery-paper h2 { margin: 20px 0 6px; font-size: var(--t-md); }
+.recovery-paper p { margin: 0 0 8px; } .recovery-paper ol { margin: 0; padding-left: 22px; } .recovery-paper li { margin-bottom: 6px; }
+.recovery-paper .blank { display: block; height: 34px; border-bottom: 1px solid var(--ink-3); }
+.their-thing img { max-width: 100%; max-height: 60vh; object-fit: contain; }
+.their-thing dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; } .their-thing dt { color: var(--ink-3); } .their-thing dd { margin: 0; overflow-wrap: anywhere; }

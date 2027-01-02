@@ -153,6 +153,13 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub qr: Vec<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub state: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub tv: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub by_me: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub by_person: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub days: u16
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub since: u64
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub state: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct ContactView :: pub until: Option<u64>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Outside
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Outside :: pub known: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Outside :: pub mails: Vec<OutsideMail>
@@ -323,6 +330,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Accoun
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub admin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub checkpoint_due: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub closed: Option<ClosedView>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub contact: Option<ContactView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub device_changes_left: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub kind: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub old_boxes: Vec<String>

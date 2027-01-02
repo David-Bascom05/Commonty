@@ -61,6 +61,12 @@ LINK_ORIGIN = "https://commonty.org"
 # older readers refuse a log holding them (docs/design/accounts.md, Losing things)
 ROOT_ASK = "closed"
 
+# "open": people may name a recovery contact (name-contact and the steps after
+# it). Only once an app and a box OS that read those steps are out, and the
+# owner says so: older readers refuse a log holding them
+# (docs/design/recovery-contacts.md)
+CONTACTS = "closed"
+
 # The mail Worker (docs/internal/mail.md): the names table is published to it
 # and notices asked of it, after each request and at the object's alarm
 [[services]]
