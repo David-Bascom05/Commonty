@@ -5835,7 +5835,7 @@ const MANY_OPEN: &str = r#"(async () => {
     window.__open20 = out;
 })().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
-const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
+const HELD: &str = "=(window.__note = (window.__h ?? [...(window.__hands.wrong ?? []), 'not done yet']).join('; ')) === ''";
 #[cfg(target_os = "linux")]
 const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
 // `filled`: the share of the screen's places with something in them while it is
@@ -6065,7 +6065,7 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
     let size = format!("{w}x{h}");
     let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
     *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look}, {check})"));
+    let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {h}, {look}, {check})"));
     let start = std::time::Instant::now();
     let said = {
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());

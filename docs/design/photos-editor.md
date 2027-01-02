@@ -128,6 +128,15 @@ levels, and noise of 1 level to 1.4.
 - Preview against export has single pixels past 1, where a fine thing is smaller than a pixel.
 - No blind comparison with Lightroom, no real photos, no phone, no graphics card.
 
+## On a phone
+
+The whole photo is seen while a tool is used, above the tools. It keeps 200 px where the window
+is low, such as over the keyboard; the tools are then scrolled to. The walk looks at each of the
+editor's steps at 412 by 870, and at 412 by 570 for the keyboard (`walk_layout.js`).
+
+Android's web view did not always paint a canvas that the graphics card keeps. So each canvas
+a person looks at takes its pen from `pen.js`, which keeps it in memory there.
+
 ## Saving an edit
 
 Save makes a copy: an entry of its own with the recipe and the photo it was made of. A copy in

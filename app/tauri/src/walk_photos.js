@@ -221,7 +221,8 @@ window.__hands = (() => {
     // dial, the filters, the eyedropper, a colour saved and there again
     async list() {
       await place();
-      const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
+      // (what went wrong by then is said too, where the step's time runs out)
+      const wrong = (this.wrong = []), must = (ok, what) => { if (!ok) wrong.push(what); };
       // (one part that cannot be played says so, and what went wrong before it)
       try { await this.listed(wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
       return wrong;
