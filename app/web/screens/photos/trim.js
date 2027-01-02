@@ -13,6 +13,7 @@ import { playIn } from "./viewer.js";
 import { deskView } from "./editordesk.js";
 import { phoneView } from "./editorphone.js";
 import { phonePages } from "./phone.js";
+import { TABS } from "./tabs.js";
 
 // 83 400 ms: "1:23.4"
 export const clock = (ms) => { const t = Math.round(ms / 100); return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, "0")}.${t % 10}`; };
@@ -122,9 +123,11 @@ export const photoTrim = {
         runs();
       });
     }).catch((e) => { if (!over) { time.textContent = "This video can't be trimmed"; put(time); fail(e); } });
+    // what else takes a video is in the editor
+    const more = TABS.filter((t) => t.film).map((t) => iconButton(t.name, t.icon, () => go("photoEdit", { id: p.id, media: 1, view: p.view, month: p.month, from: p.from })));
     const page = el("div"), cancel = iconButton("Cancel", "x", back, { key: "Esc" });
     function arrange() {
-      view = (phonePages.matches ? phoneView : deskView)({ stage, cancel, save });
+      view = (phonePages.matches ? phoneView : deskView)({ stage, cancel, steps: more, save });
       page.className = `ph-edit ph-trims c-dark${view.phone ? " phone" : ""}`;
       page.replaceChildren(...view.nodes);
       put(...bar);

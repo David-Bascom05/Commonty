@@ -151,6 +151,13 @@ middle, as large as its room and uncovered, and that Cancel and Save can be reac
 Android's web view did not always paint a canvas that the graphics card keeps. So each canvas
 a person looks at takes its pen from `pen.js`, which keeps it in memory there.
 
+## A video in the editor
+
+A tab whose line in `tabs.js` says `film: true` takes a video too. The editor then opens one with
+such tabs alone, by their buttons in the trimmer. The device draws no look of a video: the tab
+gives the picture to show (`ed.shows`), and its `save` makes the new video, which is stored beside
+the one it is from. An edit not saved is kept as a photo's is. No tab says so on this branch.
+
 ## Saving an edit
 
 Save makes a copy: an entry of its own with the recipe and the photo it was made of. A copy in

@@ -58,7 +58,10 @@ export const photoEdit = {
     nowIn(hiddenView(p.view));
     let recipe = plain(), saved = plain(), history = steps(recipe);
     let src = null; // the original upright, its size
-    let part = "Crop", sharp = null, asked = false, over = false;
+    // a video has the tabs that take one; what they made is a new video
+    const film = p.media === 1, tabs = TABS.filter((t) => !film || t.film);
+    let shown = null; // a tab's picture in place of the one as taken
+    let part = tabs[0].name, sharp = null, asked = false, over = false;
 
     const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
     const pieces = el("div", { className: "ph-deep" });
@@ -85,6 +88,7 @@ export const photoEdit = {
       stage, id: p.id,
       get recipe() { return recipe; },
       get src() { return src; },
+      shows(img) { shown = img; draw(); },
       // its corner on a whole pixel of the screen, so marks are drawn sharp
       get box() { if (held) return held; const v = eye.view, px = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio; return { x: px(v.x), y: px(v.y), w: eye.pic.w * v.s, h: eye.pic.h * v.s }; },
       // a place on the page, in fractions of the edited picture
@@ -161,7 +165,7 @@ export const photoEdit = {
     frame.append(cut.cut);
     const marks = markup(ed);
     // the tabs that are files of their own, by name (tabs.js)
-    const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
+    const own = Object.fromEntries(tabs.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
     let taken = null;
     const drawn = looked((seen, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...laid } }).then((l) => lookUrl(p.id, l.n)),
@@ -190,7 +194,8 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(comparingNow ? null : seenEdit(recipe), comparingNow ? null : ed.over);
+      if (film) { const now = comparingNow || !shown ? taken : shown; if (picture.firstChild !== now) picture.replaceChildren(now, pieces); }
+      else drawn.want(comparingNow ? null : seenEdit(recipe), comparingNow ? null : ed.over);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
@@ -222,7 +227,7 @@ export const photoEdit = {
     function closer(b, k) {
       // (or cropped to less than the screen's picture has pixels for)
       // (its pieces are as it was taken: not under a tool)
-      pieces.hidden = drawn.on || eye.view.s === 1 && !(recipe.crop && src.w * k * devicePixelRatio > picture.firstChild.naturalWidth * 1.1);
+      pieces.hidden = film || drawn.on || eye.view.s === 1 && !(recipe.crop && src.w * k * devicePixelRatio > picture.firstChild.naturalWidth * 1.1);
       if (pieces.hidden) return;
       if (!asked) {
         asked = true;
@@ -365,7 +370,7 @@ export const photoEdit = {
     }
     // (a copy may not be where the photo it was made of was opened)
     const there = () => at === p.id || (p.from?.album && into.includes(p.from.album));
-    const back = () => p.handed ? p.handed.back() : go("photo", there() ? { id: at, view: p.view, month: p.month, from: p.from } : { id: at, view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
+    const back = () => p.handed ? p.handed.back() : go("photo", there() ? { id: at, ...(film ? { media: 1 } : {}), view: p.view, month: p.month, from: p.from } : { id: at, ...(film ? { media: 1 } : {}), view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
     // a phone's back arrow
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was
@@ -375,6 +380,22 @@ export const photoEdit = {
     async function newest(to, more) {
       while (saving) await saving;
       return over || !(unsaved() || more) || keep(to, more);
+    }
+    // a video with its edits is made anew, beside the one it is from
+    async function filmed() {
+      const sent = recipe;
+      save.label = "Saving";
+      try {
+        const made = await own[part].save(sendable(sent));
+        if (made) {
+          at = made.id;
+          saved = sent;
+          draft();
+          forgetMonths();
+          if (!over) toast("Saved as a new video");
+        }
+        return Boolean(made);
+      } catch (e) { fail(e); return false; } finally { save.label = "Save"; if (!over) buttons(); }
     }
     // `to`: the albums a copy goes into too; `more`: one more copy
     async function doKeep(to = [], more = false) {
@@ -387,6 +408,7 @@ export const photoEdit = {
         return true;
       }
       save.disabled = true;
+      if (film) return filmed();
       // (and lines on their way to the device)
       if (persp.rest()) { await persp.rest(); if (over) return false; }
       const sent = recipe;
@@ -470,7 +492,7 @@ export const photoEdit = {
     // still at it, so the editor stays
     const done = async (more = false) => {
       stepped();
-      const to = !p.handed && (more || !itself()) ? await where(more ? another : save) : [];
+      const to = !p.handed && !film && (more || !itself()) ? await where(more ? another : save) : [];
       if (to && await newest(to, more) && !over && !saving && !unsaved()) back();
     };
     // the albums a new copy goes into, asked where the photo is in one; none
@@ -490,7 +512,7 @@ export const photoEdit = {
       const box = popup({ title, className: "small", body: el("p", { className: "c-popup-text", text }), onclose: () => end("keep"),
         foot: choices.map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
     }));
-    const question = () => ask("Save this photo's edits?", "They are not saved yet.", [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]]);
+    const question = () => ask(`Save this ${film ? "video" : "photo"}'s edits?`, "They are not saved yet.", [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]]);
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
@@ -509,7 +531,7 @@ export const photoEdit = {
         return answer === "discard";
       },
     };
-    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: TABS.map(({ name, icon }) => ({ key: name, label: name, icon })), active: part, onchange: (e) => {
+    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: tabs.map(({ name, icon }) => ({ key: name, label: name, icon })), active: part, onchange: (e) => {
       stepped();
       persp.close();
       part = e.detail;

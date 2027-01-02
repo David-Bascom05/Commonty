@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-globalThis.page = { el() {}, icon() {}, invoke() {}, go() {}, fail() {}, toast() {}, iconButton() {}, ready() {}, videoUrl() {}, forgetMonths() {}, nowIn() {}, hiddenView() {}, leftHidden() {}, playIn() {}, deskView() {}, phoneView() {}, phonePages: {} };
+globalThis.page = { el() {}, icon() {}, invoke() {}, go() {}, fail() {}, toast() {}, iconButton() {}, ready() {}, videoUrl() {}, forgetMonths() {}, nowIn() {}, hiddenView() {}, leftHidden() {}, playIn() {}, deskView() {}, phoneView() {}, phonePages: {}, TABS: [] };
 const code = readFileSync(new URL("../../app/web/screens/photos/trim.js", import.meta.url), "utf8")
   .replace(/^import ".*$/gm, "").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
 const { begins, clock } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
