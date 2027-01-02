@@ -129,4 +129,9 @@ fn what_the_pictures_show_is_sealed_goes_with_the_lock_and_with_the_model() {
     crate::search::look(&d);
     until("nothing is left", || shelf::of::<Pictures>(&d).is_some_and(|s| (0..s.parts()).all(|p| s.ids_in(p).count() == 0)));
     assert!(names(&d, "red").is_empty());
+    // and nothing at all once this device is no longer the account's
+    d.lock(Why::Asked);
+    assert!(file.exists());
+    commonty_app_device::hooks::revoked(&d);
+    assert!(!file.exists());
 }
