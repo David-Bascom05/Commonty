@@ -1,6 +1,6 @@
 import { Kit, el, icon, prop } from "./dom.js";
 
-// a column of sections: [{ key, label, icon, note?, count?, monty? }] (`note`: small, after the label; `count`: how many are in it, said at the end; `monty`: the control id Monty may point at); `active` is a key; picking one
+// a column of sections: [{ key, label, icon, note?, count?, monty? }] (`note`: small, after the label; `count`: how many are in it, said at the end; `monty`: the control id Monty may point at, `apart`: after a line); `active` is a key; picking one
 // fires "change". Arrow keys, Home and End move along it, Enter or Space picks
 class SideNav extends Kit {
   build() {
@@ -9,6 +9,7 @@ class SideNav extends Kit {
     this.ariaLabel = this.opt("label", "Sections");
     const items = (this._tabs ?? []).map((t) => el("button", {
       type: "button", role: "tab", ariaSelected: String(t.key === this._active), ariaLabel: t.note ? `${t.label}, ${t.note}` : null,
+      className: t.apart ? "apart" : "",
       tabIndex: t.key === this._active ? 0 : -1, dataset: { key: t.key, ...(t.monty ? { monty: t.monty } : {}) },
       onclick: () => {
         this.active = t.key;

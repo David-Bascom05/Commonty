@@ -8,14 +8,15 @@ import { el } from "../../kit/dom.js";
 import { iconButton, arrows } from "./parts.js";
 import { look, deep, fitted, called, onPixel } from "./look.js";
 
-// how long the arrows stay once the pointer rests (the zoom buttons stay: viewer.css)
+// how long the bar and the buttons stay once nothing moves
 const REST = 2000;
 
-// `actions`: the bar's buttons, around its "Details" one ("details" in the
-// list). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
+// `title`: what stands beside Back, `actions`: the bar's buttons ("details" in
+// the list is its own). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
-export function viewer({ actions, step, close, again, original, letGo }) {
+// `keys`: the app's own, by their names, each once a press.
+export function viewer({ title = null, actions, step, close, again, original, letGo, keys: own = {} }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -25,7 +26,8 @@ export function viewer({ actions, step, close, again, original, letGo }) {
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
   // the details are under the photo: scrolled to, or by the button and "i"
   const toDetails = () => root.scrollTo({ top: root.scrollTop > 8 ? 0 : Math.min(info.offsetHeight, left.offsetHeight), behavior: "smooth" });
-  const bar = el("div", { className: "ph-bar" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a)));
+  const bar = el("div", { className: "ph-bar" }, iconButton("Back", "back", close, { key: "Esc" }), title, el("span", { className: "grow" }),
+    el("div", { className: "ph-acts" }, ...actions.map((a) => (a === "details" ? iconButton("Details", "info", toDetails, { key: "i" }) : a))));
   const left = el("div", { className: "ph-left" }, stage, bar, back, on, zoom);
   const root = el("div", { className: "ph-viewer" }, left, info);
   back.hidden = on.hidden = true;
@@ -107,11 +109,50 @@ export function viewer({ actions, step, close, again, original, letGo }) {
   });
   seen.observe(stage);
 
-  // the arrows: there while the pointer moves
-  let rest = 0;
-  const wake = () => { left.classList.add("awake"); clearTimeout(rest); rest = setTimeout(() => left.classList.remove("awake"), REST); };
-  left.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") wake(); });
-  left.addEventListener("pointerleave", () => left.classList.remove("awake"));
+  // The bar and the buttons: there while something moves, and for as long as
+  // one of them has the keyboard or the mouse on it, or its menu is open.
+  // Not seen they are still there for a screen reader, which brings them back
+  // (a button the mouse pressed has the focus too, and nobody's keyboard)
+  let rest = 0, byKeys = false;
+  const OURS = ".ph-bar button, .ph-step, .ph-zoom button";
+  const used = () => (byKeys && left.querySelector(OURS.replace(/[^,]+/g, "$&:focus"))) || left.querySelector(OURS.replace(/[^,]+/g, "$&[aria-expanded=true]"))
+    || (!left.classList.contains("touch") && left.querySelector(OURS.replace(/[^,]+/g, "$&:hover"))) || document.querySelector("[role=menu]:not([hidden]), .c-veil");
+  const sleep = () => { clearTimeout(rest); if (used()) rest = setTimeout(sleep, REST); else left.classList.remove("awake"); };
+  const wake = () => { left.classList.add("awake"); clearTimeout(rest); rest = setTimeout(sleep, REST); };
+  const byHand = (touch) => left.classList.toggle("touch", touch);
+  byHand(matchMedia("(pointer: coarse)").matches);
+  // over the page itself: a mouse that comes back from a menu is heard too
+  let tapped = null, woken = -Infinity;
+  // (a page that changes under a mouse at rest says it moved, to where it is)
+  let mouse = "";
+  left.addEventListener("pointermove", (e) => {
+    const at = `${e.clientX} ${e.clientY}`;
+    if (e.pointerType === "touch" || at === mouse) return;
+    mouse = at;
+    byHand(false);
+    wake();
+  });
+  let pressed = -Infinity;
+  left.addEventListener("pointerdown", (e) => {
+    pressed = e.timeStamp;
+    byKeys = false;
+    byHand(e.pointerType === "touch");
+    if (e.pointerType !== "touch" || e.target.closest("button")) { tapped = null; wake(); return; }
+    tapped = e.isPrimary ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+  });
+  // a tap on the photo brings them, and the next takes them away
+  left.addEventListener("pointerup", (e) => {
+    const t = tapped;
+    tapped = null;
+    if (!t || e.timeStamp - t.at > 400 || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return;
+    if (left.classList.contains("awake")) { clearTimeout(rest); left.classList.remove("awake"); } else { woken = e.timeStamp; wake(); }
+  });
+  // the tap that brought them presses none of them: its click comes after it,
+  // and finds the button that stands there by then
+  left.addEventListener("click", (e) => { if (e.timeStamp - woken < 400) { e.stopPropagation(); e.preventDefault(); } woken = -Infinity; }, true);
+  left.addEventListener("focusin", (e) => { byKeys = e.timeStamp - pressed > 50; wake(); });
+  left.addEventListener("wheel", wake, { passive: true });
+  wake();
   // Escape: out of the photo, whatever has the focus and however it is looked
   // at. Heard before the page's others, so an open menu or question, which it
   // closes, is still seen to be open; not for a key held down since the
@@ -128,7 +169,9 @@ export function viewer({ actions, step, close, again, original, letGo }) {
   const keys = (k) => {
     if (k.ctrlKey || k.metaKey || k.altKey || k.target.closest?.("input, textarea, select, [contenteditable], .c-veil")) return;
     const f = { ArrowRight: () => side(1), ArrowLeft: () => side(-1), i: toDetails, I: toDetails,
-      ...(shown ? { "+": () => eye.by(1.5), "=": () => eye.by(1.5), "-": () => eye.by(1 / 1.5), 0: () => eye.fit() } : {}) }[k.key];
+      ...(shown ? { "+": () => eye.by(1.5), "=": () => eye.by(1.5), "-": () => eye.by(1 / 1.5), 0: () => eye.fit() } : {}) }[k.key]
+      // held down it is one press: a held Delete is one photo
+      ?? (k.repeat ? undefined : own[k.key] ?? own[k.key.toLowerCase()]);
     if (!f || (k.target.closest?.("video") && k.key.startsWith("Arrow"))) return;
     k.preventDefault();
     wake();
