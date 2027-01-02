@@ -385,6 +385,7 @@ crate::portrait::skin: pub fn smooth(s: &mut Sheet, e: f32, skin: &Plane, k: f32
 crate::portrait::skin: pub fn tone(s: &mut Sheet, skin: &Skin, one: &One)
 crate::portrait::skin: pub fn under(s: &mut Sheet, p: &Places, skin: &Plane, one: &One)
 crate::portrait::skin: pub fn wrinkles(s: &mut Sheet, p: &Places, skin: &Skin, one: &One)
+crate::portrait::worn: pub fn worn(p: &Picture, who: &Person) -> Option<Value>
 crate::put: pub fn piece(p: &Put) -> Result<Piece, String>
 crate::remove: pub const WORKED_ON: u32
 crate::remove: pub fn gone(r: &Recipe) -> Result<Vec<Gone>, String>
@@ -396,7 +397,6 @@ crate::show: pub fn frame(now: &Slide, t: f32, next: Option<(&Slide, f32, f32)>,
 crate::show: pub fn slide(picture: &[u8], wide: u32, high: u32) -> Result<Slide, String>
 crate::show: pub struct Slide
 crate::stages: impl Begun
-crate::portrait::worn: pub fn worn(p: &Picture, who: &Person) -> Option<Value>
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn auto(&self, much: f32) -> [(&'static str, f32); 9]
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>

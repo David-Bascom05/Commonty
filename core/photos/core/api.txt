@@ -19,19 +19,19 @@ crate: pub mod guides
 crate: pub mod index
 crate: pub mod kept
 crate: pub mod library
+crate: pub mod live
+crate: pub mod live_out
 crate: pub mod looks
 crate: pub mod masks
 crate: pub mod memories
-crate: pub mod live
-crate: pub mod live_out
 crate: pub mod mp4
 crate: pub mod over
 crate: pub mod pack
 crate: pub mod portrait
 crate: pub mod portrait_looks
+crate: pub mod portrait_shapes
 crate: pub mod preset
 crate: pub mod put
-crate: pub mod portrait_shapes
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod similar
@@ -199,16 +199,11 @@ crate::dates: pub fn planned(i: &Item, change: &Change, now: i64) -> Result<Date
 crate::dates: pub fn rank(heading: u32) -> u32
 crate::dates: pub fn read(text: &str) -> Result<Said, String>
 crate::dates: pub fn settle(i: &mut Item)
+crate::dates: pub fn sourced(i: &mut Item, taken: Option<i64>, offset: Option<i16>, place: Option<Place>)
 crate::dates: pub fn span(d: &Date) -> (i64, i64)
 crate::dates: pub fn undo(i: &mut Item, was: &Dates, made: &Dates, now: i64) -> bool
 crate::dates: pub fn words(d: &Date) -> String
 crate::dates: pub fn zone(w: &str) -> Option<i16>
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
-crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
 crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By
 crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Beside
 crate::doubts: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Name
@@ -224,6 +219,12 @@ crate::doubts: #[derive(Clone, Debug, PartialEq)] pub struct Doubt :: pub why: W
 crate::doubts: pub fn doubts(all: &[&Item], now: i64) -> Vec<Doubt>
 crate::doubts: pub fn from_name(name: &str, offset: i16, now: i64) -> Option<Date>
 crate::doubts: pub fn why(i: &Item, now: i64) -> Option<Why>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -395,11 +396,10 @@ crate::facts: impl Item :: pub fn may_move(&self) -> bool
 crate::facts: impl Item :: pub fn people(&self) -> impl Iterator<Item = &str>
 crate::facts: impl Item :: pub fn set_dates(&mut self, d: &Dates)
 crate::facts: impl Item :: pub fn set_facts(&mut self, f: &Facts)
+crate::facts: impl Item :: pub fn set_moment(&mut self, m: &Moment)
 crate::facts: impl Item :: pub fn set_stands(&mut self, s: &Stands)
 crate::facts: impl Item :: pub fn stands(&self) -> Stands
 crate::facts: impl Item :: pub fn touch(&mut self)
-crate::facts: impl Item :: pub fn set_moment(&mut self, m: &Moment)
-crate::facts: impl Item :: pub fn still_untouched(&mut self)
 crate::facts: impl Item :: pub fn untouched(&self) -> bool
 crate::facts: impl Library
 crate::facts: impl Library :: pub fn archive(&mut self, id: &[u8; 32], on: bool) -> Result<(), String>
@@ -668,6 +668,30 @@ crate::library::hex32: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Resu
 crate::library::hex32: pub fn serialize<S: Serializer>(fp: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::library::hex32s: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Vec<[u8; 32]>, D::Error>
 crate::library::hex32s: pub fn serialize<S: Serializer>(fps: &[[u8; 32]], s: S) -> Result<S::Ok, S::Error>
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a>
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub edited: bool
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub id: [u8; 32]
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub name: &'a str
+crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub taken: i64
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub inside: Option<(u64, u64)>
+crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub mark: Option<String>
+crate::live: impl Library
+crate::live: impl Library :: pub fn join(&mut self, film: &[u8; 32], picture: &[u8; 32]) -> Result<(), String>
+crate::live: impl Library :: pub fn moments(&self, of: &[[u8; 32]]) -> Vec<([u8; 32], [u8; 32])>
+crate::live: impl Library :: pub fn moving(&self) -> BTreeSet<[u8; 32]>
+crate::live: impl Library :: pub fn unasked(&self) -> Vec<[u8; 32]>
+crate::live: pub fn belongs(film: &One, pictures: &[One]) -> Option<[u8; 32]>
+crate::live: pub fn film_in(file: &[u8]) -> Option<Range<usize>>
+crate::live: pub fn film_mark(file: &[u8]) -> Option<String>
+crate::live: pub fn moment(file: &[u8], film: bool) -> Moment
+crate::live: pub fn picture_mark(file: &[u8]) -> Option<String>
+crate::live: pub mod samples
+crate::live::samples: pub fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8>
+crate::live::samples: pub fn film(mark: &str, quicktime: bool) -> Vec<u8>
+crate::live::samples: pub fn picture(mark: &str) -> Vec<u8>
+crate::live_out: pub fn silent(film: &[u8]) -> Option<Vec<u8>>
+crate::live_out: pub fn still(file: &[u8]) -> Option<Vec<u8>>
 crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Look
 crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Look :: pub name: String
 crate::looks: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Look :: pub strength: f32
@@ -758,30 +782,6 @@ crate::memories: pub fn between(photos: Vec<Photo>, away: &[Away], from: i64, to
 crate::memories: pub fn km(a: (f64, f64), b: (f64, f64)) -> f64
 crate::memories: pub fn of(photos: Vec<Photo>, away: &[Away], wanted: impl Fn(Kind) -> bool, today: i64) -> Vec<Memory>
 crate::memories: pub fn without(mut photos: Vec<Photo>, away: &[Away]) -> Vec<Photo>
-crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a>
-crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub edited: bool
-crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub id: [u8; 32]
-crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub name: &'a str
-crate::live: #[derive(Clone, Copy, Debug)] pub struct One<'a> :: pub taken: i64
-crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment
-crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub inside: Option<(u64, u64)>
-crate::live: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Moment :: pub mark: Option<String>
-crate::live: impl Library
-crate::live: impl Library :: pub fn join(&mut self, film: &[u8; 32], picture: &[u8; 32]) -> Result<(), String>
-crate::live: impl Library :: pub fn moments(&self, of: &[[u8; 32]]) -> Vec<([u8; 32], [u8; 32])>
-crate::live: impl Library :: pub fn moving(&self) -> BTreeSet<[u8; 32]>
-crate::live: impl Library :: pub fn unasked(&self) -> Vec<[u8; 32]>
-crate::live: pub fn belongs(film: &One, pictures: &[One]) -> Option<[u8; 32]>
-crate::live: pub fn film_in(file: &[u8]) -> Option<Range<usize>>
-crate::live: pub fn film_mark(file: &[u8]) -> Option<String>
-crate::live: pub fn moment(file: &[u8], film: bool) -> Moment
-crate::live: pub fn picture_mark(file: &[u8]) -> Option<String>
-crate::live: pub mod samples
-crate::live::samples: pub fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8>
-crate::live::samples: pub fn film(mark: &str, quicktime: bool) -> Vec<u8>
-crate::live::samples: pub fn picture(mark: &str) -> Vec<u8>
-crate::live_out: pub fn silent(film: &[u8]) -> Option<Vec<u8>>
-crate::live_out: pub fn still(file: &[u8]) -> Option<Vec<u8>>
 crate::mp4: impl Codec for Faststart
 crate::mp4: pub const ID: u8
 crate::mp4: pub fn created(b: &[u8]) -> Option<i64>
@@ -890,6 +890,8 @@ crate::portrait: pub fn slider(group: &str, name: &str) -> Option<&'static Slide
 crate::portrait_looks: pub fn all() -> impl Iterator<Item = (&'static str, Value)>
 crate::portrait_looks: pub fn given(name: &str) -> Option<(&'static str, Value)>
 crate::portrait_looks: pub fn made_of(one: &Map<String, Value>) -> Result<Value, String>
+crate::portrait_shapes: pub fn all() -> impl Iterator<Item = (&'static str, &'static str, Map<String, Value>)>
+crate::portrait_shapes: pub fn asked(v: &Value) -> Result<Map<String, Value>, String>
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset :: pub look: Look
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset :: pub missing: Vec<String>
@@ -906,8 +908,6 @@ crate::put: impl Put :: pub fn cover(&self) -> Option<Cover>
 crate::put: impl Put :: pub fn hides(&self) -> bool
 crate::put: impl Put :: pub fn kind(&self) -> &str
 crate::put: pub const KINDS: [&str; 3]
-crate::portrait_shapes: pub fn all() -> impl Iterator<Item = (&'static str, &'static str, Map<String, Value>)>
-crate::portrait_shapes: pub fn asked(v: &Value) -> Result<Map<String, Value>, String>
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Cr3
 crate::raw: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Raf
