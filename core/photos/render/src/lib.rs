@@ -12,7 +12,7 @@ mod deep;
 mod edit;
 mod text;
 pub use deep::Deep;
-pub use edit::edited;
+pub use edit::{edited, source};
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)

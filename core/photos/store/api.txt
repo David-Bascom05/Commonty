@@ -7,6 +7,7 @@ crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub mod shared
 crate: pub mod tv
+crate: pub mod words
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
 crate: pub use shared::Shared
@@ -349,3 +350,25 @@ crate::tv: pub struct Making<'a> :: pub keys: &'a mut dyn FnMut(&str) -> Result<
 crate::tv: pub struct Making<'a> :: pub pictures: &'a mut dyn FnMut(&Item) -> Result<Pictures, String>
 crate::tv: pub struct Making<'a> :: pub put: &'a mut dyn FnMut(OnShelf) -> Result<(), String>
 crate::tv: pub type Pictures = (Vec<u8>, Option<Vec<u8>>)
+crate::words: #[derive(Clone, Debug, PartialEq)] pub struct Found<'a>
+crate::words: #[derive(Clone, Debug, PartialEq)] pub struct Found<'a> :: pub id: Id
+crate::words: #[derive(Clone, Debug, PartialEq)] pub struct Found<'a> :: pub line: usize
+crate::words: #[derive(Clone, Debug, PartialEq)] pub struct Found<'a> :: pub text: &'a str
+crate::words: #[derive(Default)] pub struct Plan(BTreeMap<String, BTreeMap<String, Option<Kept>>>)
+crate::words: #[derive(Default)] pub struct Words
+crate::words: impl Plan
+crate::words: impl Plan :: pub fn is_empty(&self) -> bool
+crate::words: impl Plan :: pub fn save(self, b: &dyn Blobs) -> Result<Saved, String>
+crate::words: impl Words
+crate::words: impl Words :: pub fn adding(&self, lib: &Library, by: &str, read: &[(Item, Text)]) -> Plan
+crate::words: impl Words :: pub fn forget(&mut self, b: &dyn Blobs) -> Result<(), String>
+crate::words: impl Words :: pub fn has(&self, i: &Item, by: &str) -> bool
+crate::words: impl Words :: pub fn leaving(&self, lib: &Library) -> Plan
+crate::words: impl Words :: pub fn line(&self, i: &Item, words: &[String]) -> Option<Found<'_>>
+crate::words: impl Words :: pub fn lines<'a>(&'a self, i: &Item, word: &'a str) -> impl Iterator<Item = usize> + 'a
+crate::words: impl Words :: pub fn open(b: &dyn Blobs) -> Result<Words, String>
+crate::words: impl Words :: pub fn say(&self, i: &Item, word: &str) -> bool
+crate::words: impl Words :: pub fn take(&mut self, saved: Saved)
+crate::words: impl Words :: pub fn text(&self, i: &Item) -> Option<Text>
+crate::words: impl Words :: pub fn wanting(&self, lib: &Library, by: &str) -> Vec<Id>
+crate::words: pub struct Saved(Vec<(String, Month)>)

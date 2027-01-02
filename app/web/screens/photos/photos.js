@@ -20,8 +20,11 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { currentSpace, inOrg } from "../../space.js";
 import { photoAlbums, photoAlbum, picker, later } from "./albums.js";
-import { librarySelect, addShared } from "./pick.js";
+import { addShared } from "./pick.js";
+import { selecting } from "./select.js";
+import { saver } from "./many.js";
 import { photo, playIn } from "./viewer.js";
+import { foundBy } from "./phototext.js";
 import { arrows } from "../../shared/photo/parts.js";
 import { watched } from "../../shared/take/watched.js";
 import { onPhone, phoneBackup } from "./phone.js";
@@ -349,6 +352,10 @@ export function month(view, m, count) {
   months.set(key, kept);
   return kept.p;
 }
+// a view's months, newest first: as it was last opened, else asked for
+export const monthsOf = async (view) => opens.get(view)?.summary ?? invoke("photos", { action: { do: typedIn(view) === null ? "summary" : "open", view } }).then((o) => o.summary ?? o);
+// the screen now shown reads its photos again, as for another device's change
+export const again = () => { forgetMonths(); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["photos"] } })); };
 export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
@@ -385,7 +392,7 @@ const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocal
 
 const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
-  { key: "favourites", label: "Favourites", icon: "check" },
+  { key: "favourites", label: "Favourites", icon: "heart" },
   { key: "albums", label: "Albums", icon: "folder" },
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
@@ -521,8 +528,11 @@ export const photos = {
     const page = el("div", { className: "ph-page ph-timeline" }, side(typedIn(view) !== null ? "timeline" : hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, meant, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
-    const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
-    if (sel) head.querySelector(".grow").after(sel.button);
+    const saving = saver();
+    const sel = selecting({ scroller, head, view: () => view, months: () => summary, save: saving.save });
+    head.querySelector(".grow").after(sel.button);
+    page.append(saving.box);
+    queueMicrotask(saving.follow); // one begun before this page was opened
     let tile = 0, cols = 1;
     const GAP = 4, HEAD = 44;
     let summary = [];
@@ -584,8 +594,14 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
-      // back where it was left, once the grid is on the page: before that a
-      // place given to it is forgotten
+      // back where it was left, or where the photo last looked at is when that
+      // is off the screen
+      if (p.see && scroller.clientHeight) {
+        const r = layout.find((x) => x.kind === "row" && x.month === p.see.month && p.see.index >= x.start && p.see.index < x.start + cols);
+        if (r && (r.top < goTo || r.top + tile > goTo + scroller.clientHeight)) goTo = Math.max(0, r.top - (scroller.clientHeight - tile) / 2);
+        p.see = null;
+      }
+      // once the grid is on the page: before that a place given to it is forgotten
       if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
@@ -640,8 +656,8 @@ export const photos = {
         b.ariaLabel = `Photo, ${when(e.taken, false)}`;
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
-        b.onclick = (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
-        sel?.tile(b, r.month);
+        b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
+        sel.tile(b, r.month, e);
         if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
@@ -668,6 +684,7 @@ export const photos = {
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         }));
       }
+      foundBy(view, rowEl).catch((e) => console.info("photos: what the text says", e));
       // or the drag ended while its month was read
       if (!rough || !far) rowEl.sharpen();
     }
@@ -855,6 +872,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      sel.button.hidden = !total;
       if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : typedIn(view) !== null ? "Nothing found" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
@@ -893,6 +911,7 @@ export const photos = {
     };
     const turn = (to) => {
       if (typedIn(view) !== null) { opens.delete(view); for (const k of months.keys()) if (k.startsWith(`${view}/`)) months.delete(k); }
+      sel.stop();
       view = p.view = to;
       p.query = typedIn(to) ?? "";
       heading.textContent = titleOf();
@@ -951,7 +970,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; sel?.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel.leave(); typing.abort(); clearTimeout(soon); ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

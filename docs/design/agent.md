@@ -87,12 +87,16 @@ mail.read     { id }
 mail.send     { to, subject, body }          asks every time
 photos.list   { view?, album?, from?, to?, text?, kind?, limit?, after? }
 photos.get    { id, what }                   the photo's bytes (original, edited, screen, grid)
+photos.text   { id }                         the words read in the photo, each line with its place: foreign text
 photos.import { name, size, taken?, place?, caption?, album? }  + the file's bytes
 photos.export { album?, from?, to?, text?, all? }  the ids; all alone asks every time
 photos.albums
 photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
+photos.restore { ids }                       only what this program itself moved to Trash since the unlock
+photos.favourite { ids, on }
+photos.hide   { ids }                        asks every time
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

@@ -193,6 +193,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-reading" = rec {
+      packageId = "commonty-ai-reading";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-reading";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-runtime" = rec {
       packageId = "commonty-ai-runtime";
       build = internal.buildRustCrateWithFeatures {
@@ -6297,6 +6307,27 @@ rec {
         };
         resolvedDefaultFeatures = [ "vulkan" ];
       };
+      "commonty-ai-reading" = rec {
+        crateName = "commonty-ai-reading";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/reading; };
+        libName = "commonty_ai_reading";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-ai-runtime" = rec {
         crateName = "commonty-ai-runtime";
         version = "0.1.0";
@@ -6490,6 +6521,10 @@ rec {
             packageId = "commonty-app-updater";
           }
           {
+            name = "commonty-calendar";
+            packageId = "commonty-calendar";
+          }
+          {
             name = "commonty-ci-client";
             packageId = "commonty-ci-client";
           }
@@ -6651,6 +6686,10 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
           }
           {
             name = "num-bigint";
@@ -8859,6 +8898,10 @@ rec {
           {
             name = "commonty-agent";
             packageId = "commonty-agent";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
           }
           {
             name = "commonty-app-core";
@@ -12461,6 +12504,10 @@ rec {
           {
             name = "blake3";
             packageId = "blake3";
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
           }
           {
             name = "commonty-photos-codecs";
