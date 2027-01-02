@@ -151,7 +151,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (d, ids) = crate::photos_undo::tests::device(tmp.path(), 4);
         let hex: Vec<String> = ids.iter().map(|i| i.as_str().unwrap().to_string()).collect();
-        let grant = |edit: bool, albums: Option<Vec<String>>| Grant { write: false, edit, albums };
+        let grant = |edit: bool, albums: Option<Vec<String>>| Grant { write: false, edit, people: false, albums };
         let whole = grant(true, None);
         let mut asked = 0;
         let mut ask = |who: &str, g: &Grant, v: Value| {

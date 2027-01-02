@@ -21,15 +21,19 @@ function film(place, id, { over = null, quiet = true, ended = () => {} } = {}) {
   const source = new MediaSource(), src = URL.createObjectURL(source);
   const v = el("video", { className: "ph-moment", playsInline: true, autoplay: true, src, ariaHidden: "true" });
   v.muted = quiet || !sound;
-  if (over) {
+  const lay = () => {
     const a = place.getBoundingClientRect(), b = over.getBoundingClientRect();
     Object.assign(v.style, { inset: "auto", left: `${b.left - a.left}px`, top: `${b.top - a.top}px`, width: `${b.width}px`, height: `${b.height}px` });
-  }
+  };
+  // the picture moves while it plays: the strip under it comes, the window changes
+  const room = over && new ResizeObserver(lay);
+  if (over) { lay(); room.observe(place); room.observe(over); }
   let end = null;
   const one = { id, v, quiet, stop() {
     if (now !== one) return;
     now = null;
     end?.();
+    room?.disconnect();
     release(v);
     v.remove();
     ended();

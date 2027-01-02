@@ -104,7 +104,7 @@ fn people_are_found_when_asked_and_kept_only_with_an_edit() {
     let album = "a".repeat(32);
     ask(json!({ "do": "albumNew", "album": album, "name": "Mine" })).unwrap();
     ask(json!({ "do": "albumAdd", "album": album, "ids": [id] })).unwrap();
-    let some = Grant { write: true, edit: true, albums: Some(vec![album]) };
+    let some = Grant { write: true, edit: true, people: false, albums: Some(vec![album]) };
     let by = |from: &str| d.photos_agent(parse(&serde_json::to_vec(&copy(from)).unwrap()).unwrap(), "test", &some, None, &mut |_| Ok(true)).map(|_| ()).unwrap_err();
     assert!(by(&third).contains("no such photo"));
     assert_eq!(asked(), was);
