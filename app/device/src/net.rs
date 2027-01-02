@@ -67,6 +67,7 @@ impl Reach {
             Ok(_) => *s = (None, 0),
             Err(e) if !answered_only || unanswered(e) => {
                 let wait = next_wait(s.1);
+                eprintln!("a box is left alone for {wait} s: {e}");
                 *s = (Some(Instant::now() + Duration::from_secs(wait)), wait);
             }
             Err(_) => *s = (None, 0),
@@ -613,6 +614,12 @@ impl Net {
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
         self.tell(c);
+        self.attach(c)
+    }
+
+    /// The boxes of the catalog attached to `c`, nothing asked of the
+    /// network: a read from here on has somewhere to go
+    pub fn attach(&self, c: &mut Client) -> usize {
         let access = c.access();
         self.show_chain(access.account.as_deref());
         let me = access.signer.public();

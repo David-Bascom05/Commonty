@@ -563,13 +563,14 @@ impl Photos {
     }
 
     // what INDEX holds as it stands in storage now, where this device is behind
-    fn take_index(&mut self, b: &dyn Blobs) {
+    // false when there is one and it did not come
+    fn take_index(&mut self, b: &dyn Blobs) -> bool {
         let i: Index = match b.list(INDEX).map(|l| !l.is_empty()) {
             Ok(true) => match read_json(b, INDEX) {
                 Ok(i) => i,
-                Err(e) => { eprintln!("photos: the library's index not read: {e}"); return; }
+                Err(e) => { eprintln!("photos: the library's index not read: {e}"); return false; }
             },
-            _ => return,
+            _ => return true,
         };
         for (name, stamp) in b.list("photos/e/").unwrap_or_default() {
             if self.stamps.get(&name) == Some(&stamp) || i.stamps.get(&name) != Some(&stamp) { continue; }
@@ -583,6 +584,7 @@ impl Photos {
             if !self.packs.stamps.contains_key(&name) { self.packs.at.insert(at, name); }
         }
         for (name, stamp) in i.packs.stamps { self.packs.stamps.entry(name).or_insert(stamp); }
+        true
     }
 
     /// Keep INDEX near the library: written by a device that has read it whole,
@@ -628,7 +630,8 @@ impl Photos {
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
         // much of it not here: from one file, then only what changed since
         // (each entry is a file of its own, asked of a box one by one)
-        if self.lacks(b)? >= INDEX_FROM { self.take_index(b); }
+        let index = self.lacks(b)? < INDEX_FROM || self.take_index(b);
+        let mut read = 0;
         let mut unread = 0;
         let listed = Self::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
@@ -645,8 +648,16 @@ impl Photos {
             for (name, stamp) in &copies {
                 let item: Item = match read_json(b, name) {
                     Ok(item) => item,
-                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread += 1; continue; }
+                    Err(e) => {
+                        // neither the index nor the first few: the boxes are
+                        // out of reach, and so are the thousand after them
+                        if !index && read == 0 && unread >= 2 { return Err(format!("not read yet: {e}")); }
+                        eprintln!("photos: {name} not read: {e}");
+                        unread += 1;
+                        continue;
+                    }
                 };
+                read += 1;
                 if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
