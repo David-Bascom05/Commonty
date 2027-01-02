@@ -413,6 +413,25 @@ parts.time = async () => {
 // The photo has the whole window: its day, time and town at the top, and
 // what lies over it goes at rest and comes back
 parts.whole = async () => {
+  // a wide photo and a tall one on a phone: in the middle of the screen, out to
+  // two of its edges, and Edit a pencil
+  {
+    const SCREEN = { width: 412, height: 867, coarse: true };
+    const p = await photos(SCREEN, { photos: 60, years: 1 });
+    for (const [what, is] of [["wide", "e.w > e.h"], ["tall", "e.h > e.w"]]) {
+      const e = JSON.parse(await p.run(`(() => { const e = window.__dev.all.find((e) => ${is} && !e.trashed && !e.hidden && !e.video); return JSON.stringify(e ? { id: e.id, month: e.month, shape: e.w / e.h } : null); })()`));
+      if (!e) { hold(false, `a ${what} photo to open`); continue; }
+      await go(p, "photo", { id: e.id, view: "timeline", month: e.month });
+      await p.settles("document.querySelector('.ph-pic img')?.complete && document.querySelector('.ph-pic img').naturalWidth", `a ${what} photo is open`);
+      await p.rest();
+      const r = JSON.parse(await p.run("(() => { const r = document.querySelector('.ph-pic').getBoundingClientRect(); return JSON.stringify([r.left, r.top, r.width, r.height]); })()"));
+      const w = Math.min(412, 867 * e.shape), h = w / e.shape, want = [(412 - w) / 2, (867 - h) / 2, w, h];
+      hold(r.every((n, i) => Math.abs(n - want[i]) <= 1), `a ${what} photo is in the middle, as large as the screen: ${r.map(Math.round)} for ${want.map(Math.round)}`);
+      hold(await p.run("document.querySelector('.ph-acts .ph-act[aria-label=Edit] .icon').classList.contains('i-pen')"), "Edit is a pencil");
+      await p.picture(`whole-${what}`);
+    }
+    await p.close();
+  }
   for (const size of [WIDE, PHONE]) {
     const p = await photos(size, { photos: 60, years: 1, org: true }), touch = size === PHONE;
     const over = "['.ph-bar', '.ph-zoom', '.ph-next'].map((q) => getComputedStyle(document.querySelector(q)).opacity === '1').join()", all = touch ? "true,true,false" : "true,true,true";
