@@ -225,6 +225,11 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await settles(`${LEFT} === 1 && ${ROWS} === 1`, "kept as they are");
   await inCheck("It is right");
   await settles("/Every date looks right/.test(document.querySelector('.ph-doubt').textContent)", "and none is left");
+  // a photo opened with nothing but its id, as Check dates opens one: More is there
+  await p.run("window.__went = import('./app.js').then((m) => m.go('photo', { id: window.__dev.all[0].id }))");
+  await settles("document.querySelector('.ph-view [aria-label=More], .lb [aria-label=More], [aria-label=More]')", "a photo opens by its id alone");
+  await p.run("[...document.querySelectorAll('[aria-label=More]')].find((x) => x.offsetWidth).click()");
+  await settles("document.querySelector('.c-menu')", "and its More opens before its day is known");
   await p.run("window.__went = import('./app.js').then((m) => m.go('photoAlbums', {}))");
   await settles(`document.querySelector('.ph-albums') && !${MENU}`, "gone from the menu");
   await p.close();
