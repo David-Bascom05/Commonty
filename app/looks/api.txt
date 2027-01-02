@@ -21,6 +21,7 @@ crate: pub fn ready(device: &Device)
 crate: pub fn remove(device: &Device) -> Result<(), String>
 crate: pub fn why(device: &Device) -> Why
 crate: pub fn words(s: &Sitting, line: &str) -> Result<Option<Arc<Small>>, String>
+crate: pub mod kept
 crate: pub static BY_ITSELF: AtomicBool
 crate: pub use by::Eyes
 crate::by: impl Default for Processes
@@ -32,3 +33,11 @@ crate::by: impl Processes
 crate::by: impl Processes :: pub fn end(&self)
 crate::by: pub enum Eyes
 crate::by: pub struct Eyes
+crate::kept: impl<A: Shelved> OfSitting for Read<A>
+crate::kept: impl<A> Default for Read<A>
+crate::kept: pub const ALIKE: f32
+crate::kept: pub fn id_of(content: &str) -> Arc<str>
+crate::kept: pub fn like<A: Shelved>(s: &Sitting, line: &str) -> Vec<Arc<str>>
+crate::kept: pub fn look(eyes: &Eyes, id: Arc<str>, file: &[u8]) -> Result<Kept, String>
+crate::kept: pub fn rests(worked: Duration) -> Option<Duration>
+crate::kept: pub fn tidy<A: Shelved>(d: &Device, gone: &dyn Fn(&str) -> bool)

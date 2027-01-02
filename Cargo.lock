@@ -1840,14 +1840,19 @@ name = "commonty-app-files"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-ai-device",
+ "commonty-ai-runtime",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-looks",
+ "commonty-looks",
  "commonty-power",
  "commonty-sheets",
  "commonty-storage",
  "commonty-words",
  "fuser",
  "hex",
+ "image",
  "libc",
  "serde_json",
  "tempfile",
@@ -1942,10 +1947,12 @@ dependencies = [
 name = "commonty-app-looks"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-ai-device",
  "commonty-ai-runtime",
  "commonty-app-device",
  "commonty-looks",
+ "commonty-power",
  "commonty-storage",
 ]
 

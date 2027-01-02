@@ -23,6 +23,7 @@ mod by;
 #[path = "nothing.rs"]
 mod by;
 pub use by::Eyes;
+pub mod kept;
 
 const APP: &str = "looks";
 /// Left free on the disk beside the model
@@ -232,7 +233,7 @@ pub fn ready(device: &Device) {
     });
 }
 
-/// What looks at pictures, ready; its process ends when this is dropped. None: not on this device, or not yet
+/// What looks at pictures, ready; its process ends when the last of these is dropped. None: not on this device, or not yet
 pub fn eyes(s: &Sitting) -> Result<Option<Eyes>, String> {
     if !here(s.device()) {
         return Ok(None);

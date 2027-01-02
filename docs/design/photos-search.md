@@ -7,7 +7,7 @@ Built: the model on our own engine, in a crate of its own (`core/looks`), which
 knows of no app and no account; the index of what it saw (`index.rs`); the model on a
 device (`app/looks`); the look at the library behind the window and what is found by it
 (`app/photos/src/photos_look.rs`, `photos_find.rs`). Not built: a phone's own look,
-Windows and Mac, Files and Mail.
+Windows and Mac, Mail.
 
 ## How it works
 
@@ -102,6 +102,22 @@ app that runs, and is not shown there meanwhile, as the library says what may sh
 These run with a model of a few kilobytes made by hand (`core/looks/src/made_up.rs`), which knows
 three colours, in the real process.
 
+## Files
+
+Pictures among the person's files (JPEG, PNG, WebP, GIF, up to 32 MB) are found by what they show too, after those
+found by name and by what they say, in the one search and on Files' own page (`app/files/src/pictures.rs`).
+
+- They are looked at behind the window, after the texts are read, the newest first, by the same model in the same process.
+- What they show is kept on this device alone, as the texts are: `files-pictures-<account>/texts`, sealed to this device's key
+  (`app/looks/src/kept.rs`). Each computer looks for itself. A phone will look only at what is on it.
+- A picture is known by what is in it: renamed or copied it is not looked at again, and deleted its numbers go at the next look.
+- There is a model only while Photos' switch is on; without it the numbers go at the next look.
+- Not looked at: a shared space's files, and videos.
+
+| Threat | Test (`app/files/src/pictures/tests.rs`) |
+|---|---|
+| Someone reads the disk, or comes to a locked device; numbers left once switched off | `what_the_pictures_show_is_sealed_goes_with_the_lock_and_with_the_model` |
+
 ## The model
 
 | | SigLIP 2 B/32, 256 px | SigLIP 2 B/16, 224 px |
@@ -192,7 +208,7 @@ In the app, on the same machine, a release build (`e2e_look.rs`, the two tests r
 
 ## Open
 
-- Files' and Mail's pictures, a phone's own look, Windows and Mac.
+- Mail's pictures, a phone's own look, Windows and Mac.
 - Where the converted files lie. Commonty's own release files, as Translate's
   do; they are not there yet.
 - Speed on a real laptop, a phone, a graphics card, Windows and Mac.

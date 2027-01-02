@@ -10,6 +10,7 @@ mod mount;
 #[cfg(all(test, unix))]
 mod here_test;
 mod find;
+mod pictures;
 mod search;
 mod sheets;
 #[cfg(all(test, target_os = "linux"))]
@@ -34,6 +35,10 @@ impl Service for Files {
     fn forget(&self, _: &Device, _: u64) {
         #[cfg(target_os = "linux")]
         mount::forget();
+    }
+    // this device is no longer the account's
+    fn revoked(&self, device: &Device) {
+        commonty_app_device::shelf::remove::<pictures::Pictures>(device);
     }
 
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
