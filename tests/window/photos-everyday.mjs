@@ -582,7 +582,8 @@ parts.hands = async () => {
   await p.settles("document.querySelector('.ph-viewer').scrollTop > 100 && document.querySelector('.ph-fact').getBoundingClientRect().top < innerHeight", "up brings the details");
   await wait(500);
   await p.picture("hands-details");
-  await p.finger([W / 2, 200], [W / 2, 420], { ms: 200 });
+  // (from the photo: what is seen of it ends above the details)
+  await p.finger([W / 2, 80], [W / 2, 300], { ms: 200 });
   await p.settles("document.querySelector('.ph-viewer')?.scrollTop === 0", "down brings the photo back");
   await p.key("i");
   await p.settles("document.querySelector('.ph-viewer').scrollTop > 100", "and a key does the same");

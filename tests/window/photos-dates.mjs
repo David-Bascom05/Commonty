@@ -127,7 +127,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844, coa
   await inRow("Place");
   await settles(`${PLACE}?.querySelector('.ph-map')?.dataset.drawn`, "the map is drawn");
   await town("nowhere");
-  await settles(`/No town/.test(${PLACE}.querySelector('c-field .wrong').textContent)`, "a town that is not known is said");
+  await settles(`/Nothing found/.test(${PLACE}.querySelector('c-field .wrong').textContent)`, "a town that is not known is said");
   await town("hal");
   await settles(`${PLACE}.querySelectorAll('.ph-places-towns button').length === 2`, "the towns that begin so");
   await picture("places-towns");

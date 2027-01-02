@@ -27,7 +27,7 @@ import { without } from "./leaves.js";
 import "./archive.js";
 import { lines, dayName, today } from "./days.js";
 import { rail } from "./rail.js";
-import { countOn } from "./series.js";
+import { andSimilar, countOn } from "./series.js";
 import { saver } from "./many.js";
 import "./corrections.js";
 import { photo } from "./viewer.js";
@@ -722,7 +722,7 @@ export const photos = {
       invoke("photos", { action: { do: "dayTowns", view } }).then((all) => {
         if (left || of !== view) return;
         towns = new Map(all.map(([m, d, town]) => [`${m}/${d}`, town]));
-        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i])); else for (const t of rowEl.children) if (t.entry) t.ariaLabel = inWords(t.entry, townOf(layout[i].month, t.entry));
+        for (const [i, rowEl] of rows) if (layout[i].kind === "days") rowEl.replaceChildren(...dates(layout[i])); else for (const t of rowEl.children) if (t.entry) t.ariaLabel = inWords(t.entry, townOf(layout[i].month, t.entry)) + andSimilar(t.entry);
       }, (e) => console.info("photos: towns", e));
     };
     // the month at the top of the grid, in the head; the other views keep
@@ -784,7 +784,7 @@ export const photos = {
       for (const b of early.splice(part.length)) b.remove();
       for (const [i, e] of part.entries()) {
         const b = early[i] ?? place();
-        b.ariaLabel = inWords(e, townOf(r.month, e));
+        b.ariaLabel = inWords(e, townOf(r.month, e)) + andSimilar(e);
         b.dataset.id = e.id;
         b.onpointerdown = () => picture(e.id);
         b.onclick = (ev) => { if (!sel.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, w: e.w, h: e.h, tapped: performance.now() }); };
