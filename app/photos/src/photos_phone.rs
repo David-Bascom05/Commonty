@@ -231,10 +231,17 @@ impl PhotosPhoneExt for Device {
             let name = f.file_name().map_or_else(|| "Phone storage".into(), |n| n.to_string_lossy().into_owned());
             Some(json!({ "at": at, "name": name, "camera": camera(f), "count": count, "on": !s.off.contains(f) }))
         }).collect();
+        // what a locked phone could not send, while it is on its way from here
+        let gave_up = sitting.memory(|p: &mut crate::photos_locked::Pending| p.gave_up.clone()).ok_or("locked")?;
+        let gave_up: Vec<Value> = gave_up.iter().filter_map(|g| {
+            let (path, size, modified) = g.named();
+            let still = listed.iter().any(|l| l.size == Some(size) && l.modified == modified && l.folder.join(&l.name) == path && !s.off.contains(&l.folder));
+            (still && !sent.has(&path, size, modified)).then(|| json!({ "name": path.file_name().map(|n| n.to_string_lossy()), "why": g.why }))
+        }).collect();
         // the camera first, then those with the most in them
         folders.sort_by_key(|f| (!f["camera"].as_bool().unwrap_or(false), std::cmp::Reverse(f["count"].as_u64())));
         Ok(json!({ "phone": true, "allowed": now.allowed, "on": s.on, "wifi": s.wifi, "charging": s.charging, "folders": folders,
-            "running": running, "anew": anew && s.on, "total": total, "there": there, "waits": waits(s.wifi, s.charging, &now) }))
+            "running": running, "anew": anew && s.on, "total": total, "there": there, "gaveUp": gave_up, "waits": waits(s.wifi, s.charging, &now) }))
     }
 
     /// `on`, `wifi`, `charging`, or the folder `at` with `chosen`.
@@ -368,6 +375,18 @@ pub fn send(device: &Device) {
     device.behind("photos", |s| s.device().phone_backup_pass(&ThisPhone::unlocked(&s.device().dir), commonty_app_device::device::now() as i64));
 }
 
+/// `f` with the phone this is, the app unlocked; nothing on a computer
+pub(crate) fn on_a_phone(dir: &Path, f: impl FnOnce(&dyn Phone)) {
+    #[cfg(target_os = "android")]
+    f(&ThisPhone::unlocked(dir));
+    #[cfg(target_os = "ios")]
+    f(&crate::photos_iphone::ThisPhone::unlocked(dir));
+    #[cfg(all(test, unix, not(any(target_os = "android", target_os = "ios"))))]
+    if let Some(phone) = tests::HERE.lock().unwrap().get(dir).cloned() { f(&*phone); }
+    #[cfg(not(any(target_os = "android", target_os = "ios", all(test, unix))))]
+    let _ = (dir, f);
+}
+
 /// The phone itself (app/android, Phone.kt)
 #[cfg(target_os = "android")]
 pub struct ThisPhone {
@@ -431,8 +450,12 @@ fn listed(v: &Value) -> Result<Vec<Listed>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    // the phone that a device is in a test, by the device's folder
+    #[cfg(unix)]
+    pub(crate) static HERE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Arc<crate::e2e::APhone>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
     #[test]
     fn the_cameras_folder_is_known_by_where_phones_keep_it() {

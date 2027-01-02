@@ -1,9 +1,10 @@
 //! An unlocked phone grants its add key (docs/design/add-key.md, "The parts"):
 //! what a locked one may then put down, where, and until when.
 use super::Client;
-use crate::adder::{Grant, ADDERS, GOOD_FOR, MOST_BYTES, MOST_PARTS};
+use crate::adder::{below_nine_tenths, Grant, ADDERS, GOOD_FOR, MOST_BYTES, MOST_PARTS};
 use crate::boxes::PieceStore;
 use crate::keys::{DeviceKey, Key};
+use crate::sending::Upload;
 use crate::Error;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -78,6 +79,16 @@ impl Granting {
         };
         let signed = grant.sign(self.device.as_ref())?;
         Ok(Granted { grant, signed, inbox: self.inbox, places: chosen.iter().map(|(_, p)| p.place).collect() })
+    }
+
+    /// Whether the rest of an upload fits at two of `places`, the boxes of the
+    /// last grant, or at the one there is: all of it in `most`, as that grant
+    /// has it, and the rest on the disk. A box that does not answer says
+    /// nothing against it.
+    pub fn fits(&self, u: &Upload, places: &[u64], most: u64) -> bool {
+        let to: Vec<&Place> = self.places.iter().filter(|p| places.contains(&p.place)).collect();
+        let full = |p: &Place| p.store.space().is_ok_and(|(free, total)| !below_nine_tenths(total.saturating_sub(free), total, u.lacks(p.place)));
+        u.size() <= most && to.iter().filter(|p| !full(p)).count() >= to.len().min(2)
     }
 
     /// Put at every box of the account, so that a filing device knows the key

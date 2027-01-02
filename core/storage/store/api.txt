@@ -211,6 +211,7 @@ crate::adder: pub const HEADER: &str
 crate::adder: pub const MOST_BYTES: u64
 crate::adder: pub const MOST_PARTS: u64
 crate::adder: pub const PART_MOST: u64
+crate::adder: pub fn below_nine_tenths(used: u64, total: u64, len: u64) -> bool
 crate::adder: pub fn drop_name(adder: &Key, item: &[u8; 16], part: Option<u64>) -> String
 crate::adder: pub fn drop_parts(inner: &str) -> Option<(Key, &str, &str)>
 crate::adder: pub fn fits(g: &Grant, r: &Room, len: u64) -> bool
@@ -1028,6 +1029,7 @@ crate::client::granting: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant
 crate::client::granting: impl Client
 crate::client::granting: impl Client :: pub fn granting(&self) -> Granting
 crate::client::granting: impl Granting
+crate::client::granting: impl Granting :: pub fn fits(&self, u: &Upload, places: &[u64], most: u64) -> bool
 crate::client::granting: impl Granting :: pub fn next(&self, adder: &Key, last: u64, now: u64) -> Result<Granted, Error>
 crate::client::granting: impl Granting :: pub fn put(&self, g: &Granted) -> Vec<u64>
 crate::client::granting: pub struct Granting
@@ -2670,6 +2672,7 @@ crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent
 crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: All
 crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: Changed
 crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: Going
+crate::sending: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sent :: NoRoom
 crate::sending: #[derive(Clone, PartialEq, Eq)] pub struct Upload
 crate::sending: impl Upload
 crate::sending: impl Upload :: pub fn begin(about: About, file: impl Read) -> Result<Upload, Error>
@@ -2679,8 +2682,10 @@ crate::sending: impl Upload :: pub fn furthest(&self) -> u64
 crate::sending: impl Upload :: pub fn go(&mut self, adder: &dyn KeySigner, inbox: (u64, &Key), file: &mut(impl Read + Seek), boxes: &[(u64, &dyn DropBox)], now: u64, kept: &mut dyn FnMut(&Upload) -> Result<bool, Error>) -> Result<Sent, Error>
 crate::sending: impl Upload :: pub fn held(&self) -> u64
 crate::sending: impl Upload :: pub fn id(&self) -> [u8; 16]
+crate::sending: impl Upload :: pub fn lacks(&self, place: u64) -> u64
 crate::sending: impl Upload :: pub fn opens(&self) -> bool
 crate::sending: impl Upload :: pub fn sha256(&self) -> [u8; 32]
+crate::sending: impl Upload :: pub fn size(&self) -> u64
 crate::sending: pub trait DropBox
 crate::sending: pub trait DropBox :: fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()>
 crate::sending: pub trait DropBox :: fn whole(&self, name: &str, len: u64, hash: &[u8; 32]) -> std::io::Result<bool>

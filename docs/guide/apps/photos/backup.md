@@ -14,6 +14,7 @@ The camera's folder is chosen at first. Turn on the others you want under it, su
 - Photos go up by themselves, also while Commonty is locked or closed and after the phone restarts. One just taken may wait up to an hour or so.
 - An iPhone decides itself when Commonty may send them while it is locked, mostly at night while it charges. Open Commonty to send them at once. If you swipe Commonty away in the list of open apps, nothing goes up until you open it.
 - They show in Photos once Commonty is unlocked on any of your devices.
+- A video too large for the room your boxes have for a locked phone goes up while Commonty is open. The page names it until it is in Photos.
 - While battery saver or Low Power Mode is on they wait until the phone charges. After a month without opening Commonty on the phone they wait until you open it.
 - When you turn backup off, nothing more goes up, except photos that were already in Photos and still had to be sent.
 - Nothing on the phone is changed or deleted. A photo you delete on the phone stays in Photos.

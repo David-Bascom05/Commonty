@@ -354,6 +354,13 @@ impl Two {
         (v["name"].as_str().unwrap().to_string(), ids)
     }
 
+    /// Whether the album has a change here that the boxes do not have. A
+    /// month's grid pictures may wait too: kept here if a sync was out as
+    /// they were made.
+    fn waits(&self, d: &Device) -> bool {
+        d.saves("photos").waiting().iter().any(|w| w.name.as_deref() == Some(&*format!("photos/a/{}", self.album)))
+    }
+
     fn want(&self, name: &str, photos: &[usize]) -> (String, Vec<String>) {
         let mut ids: Vec<String> = photos.iter().map(|i| self.ids[*i].clone()).collect();
         ids.sort();
@@ -375,7 +382,7 @@ fn a_rename_not_yet_sent_stays_when_the_other_device_adds_a_photo() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(two.waits(a), "the change here is not sent yet");
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
     send(&two.phone);
     take(a);
@@ -396,7 +403,7 @@ fn a_photo_the_other_device_adds_is_shown_while_a_change_here_waits() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumEdit", "album": album, "name": "Mine" }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(two.waits(a), "the change here is not sent yet");
     crate::photos::read_again(a);
     assert_eq!(two.shows(a), two.want("Mine", &[0, 1]));
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
@@ -410,7 +417,7 @@ fn a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one() {
     let two = Two::new();
     let (a, album, ids) = (&two.laptop, &two.album, &two.ids);
     with_a_sync_out(a, || drop(Two::ask(a, json!({ "do": "albumRemove", "album": album, "ids": [ids[0]] }))));
-    assert_eq!(a.saves("photos").waiting().len(), 1, "the change here is not sent yet");
+    assert!(two.waits(a), "the change here is not sent yet");
     Two::ask(&two.phone, json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
     send(&two.phone);
     take(a);

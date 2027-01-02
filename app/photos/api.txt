@@ -242,6 +242,7 @@ crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran 
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Stopped
 crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Waits
 crate::photos_locked: impl Drop for Held
+crate::photos_locked: impl GaveUp
 crate::photos_locked: impl Held
 crate::photos_locked: impl Its
 crate::photos_locked: impl Keys for Sealing
@@ -250,6 +251,7 @@ crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
 crate::photos_locked: impl Place<'_>
 crate::photos_locked: impl Sealing
+crate::photos_locked: impl<R: std::io::Read> std::io::Read for Asking<'_, R>
 crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, how: &Run) -> Result<Ran, String>
 crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, how: &Run) -> Result<Ran, String>
 crate::photos_locked: pub struct Run<'a>

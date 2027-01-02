@@ -63,13 +63,10 @@ sign_in() {
   $adb shell "run-as $pkg sh -c 'cat > files/test-fleet.json'" < "$at/test-fleet.json"
   $adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
   open_app
-  button 'I have a username and password'
-  button 'Use your recovery key'
-  expect '"Recovery key"' "asked for the recovery key"
-  field 1
-  $adb shell input text ann
-  field 2
-  $adb shell input text "$(cat "$at/recovery-key")"
+  onto '"Use your recovery key"' button 'I have a username and password'
+  onto '"Recovery key"' button 'Use your recovery key'
+  fill 1 ann || failed "no username typed"
+  fill 2 "$(cat "$at/recovery-key")" || failed "no recovery key typed"
   button 'Continue'
   most=120 until_ok "Home, signed in" at_home || failed "not signed in"
 }
@@ -134,6 +131,17 @@ sends() {
   most=${3:-120} until_ok "the job ending: $2" job_said $SEND "($2|later)" || failed "$1: the job did not end so: $2"
   ! job_said $SEND later || { plans "$1, a later photo"; run_send; most=120 until_ok "the next one ending: $2" job_said $SEND "$2" || failed "$1: the next job did not end so: $2"; }
 }
+# no sending is planned from before now: the gallery's last change is told of by
+# then, and what it planned has run
+none_planned() {
+  local n
+  for n in 1 2 3 4 5; do
+    sleep 15
+    planned $SEND || return 0
+    sends "what was planned before, $n" all
+  done
+  failed "a sending is planned again and again"
+}
 # everything on the phone is in the computer's library, byte for byte, and nothing twice
 all_there() {
   local want have
@@ -153,8 +161,7 @@ still_there() {
   say "photos: $1: every file of the phone's is in the library, none twice"
 }
 lock_phone() {
-  $adb shell input keyevent KEYCODE_SLEEP
-  most=30 until_ok "the phone asleep" not_dumped "mWakefulness=Awake" power
+  sleep_now
   most=30 until_ok "the app locked" not_dumped UnlockedService activity services $pkg
 }
 app_gone() { ! $adb shell pidof $pkg; }
@@ -236,13 +243,44 @@ $adb shell cmd battery reset
 sends "battery saver off" all
 still_there "battery saver"
 
+step "a photo after the plan"
+# a run takes none from after it was planned: that one gets a while of its own
+none_planned
+before=$(parts)
+photo 8
+plans "before a later photo"
+sleep 2
+photo 9
+run_send
+most=120 until_ok "the job leaving the later photo" job_said $SEND later || failed "the later photo was not left"
+[ "$(parts)" = $((before + 4)) ] || failed "a photo after the plan: $(parts) parts, not $((before + 4))"
+plans "the later photo"
+sends "the later photo" all
+still_there "a photo after the plan"
+
+step "a setting being changed"
+# a job that starts while a setting is written finds no choice: the jobs stay
+photo 10
+plans "a setting being changed"
+choice=$($adb shell run-as $pkg find . -name choice -path '*photos/locked*' | tr -d '\r')
+[ -n "$choice" ] || failed "the phone keeps no choice"
+$adb shell run-as $pkg mv "$choice" "$choice.away"
+run_send
+most=120 until_ok "the job finding no choice" job_said $SEND off || failed "the job did not end so: off"
+$adb shell run-as $pkg mv "$choice.away" "$choice"
+planned $LOOK || failed "no look is planned after a setting was changed"
+planned $CHANGED || failed "nothing watches the gallery after a setting was changed"
+plans "the setting changed"
+sends "the setting changed" all
+still_there "a setting being changed"
+
 step "a full phone"
 # no room left on the phone: what can't be noted is not sent, and goes later
 photo 6
 plans "a full phone"
 $adb shell "su 0 sh -c 'dd if=/dev/zero of=/data/local/tmp/full bs=1M; dd if=/dev/zero of=/data/local/tmp/full2 bs=4k'" >&2 || true
-run_send
-most=120 until_ok "the job ending on a full phone" job_said $SEND "(error|all|later)" || failed "a full phone: the job does not end"
+# tried for real: one that left the photo for later runs again
+sends "a full phone" "(error|all)"
 $adb shell su 0 rm /data/local/tmp/full /data/local/tmp/full2
 $adb shell su 0 sync
 plans "room again"
