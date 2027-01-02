@@ -880,6 +880,16 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             app.opener().open_url(commonty_app_photos::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        // the page of what Windows needs to read HEIC, fixed here as well: in
+        // its Store, or in the browser where that does not open
+        Some("hevcStore") => {
+            use tauri_plugin_opener::OpenerExt;
+            device.photos_unlocked()?;
+            if !cfg!(windows) { return Err("only Windows needs it".into()); }
+            let [store, web] = commonty_app_photos::HEVC_STORE;
+            app.opener().open_url(store, None::<&str>).or_else(|_| app.opener().open_url(web, None::<&str>)).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // the person picks files in the system's dialog, here: the window
         // never names a file to read
         #[cfg(not(target_os = "android"))]

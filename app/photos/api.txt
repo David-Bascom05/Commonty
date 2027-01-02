@@ -23,6 +23,7 @@ crate: pub mod photos_phone
 crate: pub mod photos_search
 crate: pub mod photos_zoom
 crate: pub mod prelude
+crate: pub use photos_types::HEVC_STORE
 crate::map: impl OfSitting for Opened
 crate::map: impl Opened
 crate::map: impl Source for Src
@@ -299,6 +300,7 @@ crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
 crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_types: impl Asked
+crate::photos_types: pub const HEVC_STORE: [&str; 2]
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)

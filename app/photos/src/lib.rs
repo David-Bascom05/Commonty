@@ -44,6 +44,7 @@ mod photos_tv;
 pub mod photos_named;
 pub mod photos_search;
 mod photos_types;
+pub use photos_types::HEVC_STORE;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;

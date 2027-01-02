@@ -67,6 +67,13 @@ pub(crate) fn raw_shows(i: &Item, original: &[u8]) -> Option<&'static str> {
     (i.media == 2).then(|| if i.developed().is_some() { "developed" } else if commonty_photos_render::can_develop(original).is_ok() { "camera" } else { "unread" })
 }
 
+/// Microsoft's page for the extension a Windows needs to read HEIC
+/// (photos-types.md), in its Store and, where that is not there, in the browser
+pub const HEVC_STORE: [&str; 2] = ["ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7", "https://apps.microsoft.com/detail/9NMZLZ57R3T7"];
+
+/// What this system lacks to show a photo, in one word for the page
+pub(crate) fn needs(i: &Item) -> Option<&'static str> { (i.kind == "heic" && commonty_photos_render::needs_hevc()).then_some("hevc") }
+
 /// A copy of a photo a program asked for: another type, size, or developed
 pub(crate) struct Asked { copy: Copy, ending: &'static str }
 
