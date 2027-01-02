@@ -1033,6 +1033,8 @@ export function editing({ of, ask, body, root, tools, over, tabs, view }) {
   return {
     looks, bar, said, finder, cell, guide, adds, place,
     /// what of the choice is drawn: [class, r, c, r2, c2]
+    /// a change is on its way: to the app, or from there to what is drawn
+    moving,
     picks, grabs, picked: () => picked?.id, box: (id) => (picked?.id === id ? picked.box : null),
     /// the charts are there, or there anew
     charted() {

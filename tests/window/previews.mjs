@@ -610,7 +610,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const items = () => p.run("[...document.querySelectorAll('[role=menuitem]')].map((e) => e.innerText.trim()).join()");
   const menu = async (name) => { await p.run("[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === 'Chart').querySelector('button').click()"); await p.until("document.querySelector('[role=menuitem]')", `the menu ${at}`); const all = await items(); if (name) await p.run(`[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === '${name}').click()`); return all; };
   const asked = () => p.run("JSON.stringify(window.asked.filter((a) => a.do.startsWith('chart')).at(-1) ?? null)").then(JSON.parse), many = () => p.run("window.asked.filter((a) => a.do.startsWith('chart')).length");
-  const still = () => p.until("p.view.still && p.holds() !== null && !p.holds(true)", "drawn"), box = () => p.run("(() => { const b = p.querySelector('.chart').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()");
+  const still = () => p.until("p.view.still && p.holds() !== null", "drawn"), box = () => p.run("(() => { const b = p.querySelector('.chart').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()");
   const within = () => p.run("p.querySelector('.chart').getBoundingClientRect().top - p.querySelector('.over').getBoundingClientRect().top").then(Math.round); // (a line of words above the sheet pushes both down)
   const on = () => p.run("Boolean(p.querySelector('.chart.on'))"), over = "p.querySelector('.over')";
   hold(await p.run("[...p.querySelectorAll('.pv-looks c-button')].find((b) => b.label === 'Chart').disabled"), `no chart of nothing ${at}`);

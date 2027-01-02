@@ -200,7 +200,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     if (sheet.charts) drawings();
     // the row a search found, a third down
     if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
-    root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
+    root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon && !edit?.moving(); } };
     edit?.laid(sheet.files);
     draw();
   }
