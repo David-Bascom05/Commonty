@@ -1054,7 +1054,8 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
         held(&ai().writing).retain(|x| !Arc::ptr_eq(x, &w));
         tell(&json!({ "chat": w.chat, "id": id, "done": *held(&w.record), "kept": kept.err() }));
         note_writing(d);
-        if deleted {
+        // asked again now that it is off the list: deleted since, clearing left it to this answer
+        if gone(d).is_ok_and(|g| g.contains(&w.chat)) {
             clear(d);
         }
     });
