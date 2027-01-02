@@ -496,9 +496,10 @@ export const photos = {
   frame: "app",
   service: "Photos",
   ...searched,
+  asTyped: inOrg, // the timeline hears its own
   render(p) {
     if (inOrg()) {
-      const page = photoShared.render({ space: currentSpace() });
+      const page = photoShared.render({ space: currentSpace(), shared: p.shared });
       photos.leave = photoShared.leave;
       return page;
     }

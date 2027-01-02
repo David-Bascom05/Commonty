@@ -27,7 +27,7 @@ export const typedIn = (view) => (view.startsWith(VIEW) ? view.slice(VIEW.length
 
 /** The header's search, on every screen of Photos; a space's own library is
  * looked through in the one search, whose chip leads on to the rest of the space */
-export const searched = { placeholder: "Search photos", onSearch(q) { if (inOrg()) go("search", { query: q, only: currentSpace().id, chips: [{ app: "photos" }] }); else go("photos", { view: viewOf(q), query: q }); } };
+export const searched = { placeholder: "Search photos", asTyped: () => true, onSearch(q) { if (inOrg()) go("search", { query: q, only: currentSpace().id, chips: [{ app: "photos" }] }); else go("photos", { view: viewOf(q), query: q }); } };
 
 const ICONS = { person: "person", place: "globe", album: "photos", camera: "photos", month: "clock", kind: "search" };
 /** The suggestions as buttons; `take(search)` for the one chosen */

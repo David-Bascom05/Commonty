@@ -3161,7 +3161,7 @@ fn desktop() -> Vec<Step> {
         s("FamilyAlbums", "__w.click('.ph-nav button', 'Albums')", "=[...document.querySelectorAll('.ph-album .name')].map((n) => n.textContent).join() === 'Lake house 2025' && !document.querySelector('.ph-main c-tabs')?.getClientRects().length"),
         // the library is looked through in the one search, and what is found opens in it
         s("FamilySearch", "__w.type('c-header .search input', 'lingyun')", "=document.querySelectorAll('.sect[data-app=photos] .shots img').length >= 10 && document.querySelector('c-header .chip')?.textContent.includes('Photos') && [...document.querySelectorAll('.shots button')].every((b) => b.title.includes('Added by lingyun'))"),
-        s("FamilyFound", "__w.click('.shots button')", "=document.querySelector('.ph-shared-stage :is(img, video)') && document.querySelector('.ph-tools-row .ph-count')?.textContent.includes('added by lingyun')"),
+        s("FamilyFound", "__w.click('.shots button:nth-child(2)')", "=document.querySelector('.ph-shared-stage :is(img, video)') && document.querySelector('.ph-tools-row .ph-count')?.textContent.includes('added by lingyun')"),
         s("FamilyBack", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-tile :is(canvas, img)') && [...document.querySelectorAll('.ph-nav button')].length === 8"),
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
