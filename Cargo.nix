@@ -8474,6 +8474,38 @@ rec {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "process" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-looks";
+            packageId = "commonty-app-looks";
+            features = [ "testing" ];
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
         ];
         features = {
           "testing" = [ "commonty-ai-device/testing" "commonty-looks/testing" ];
