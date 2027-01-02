@@ -47,6 +47,8 @@ mod e2e_large;
 #[cfg(all(test, unix))]
 mod e2e_copies;
 #[cfg(all(test, unix))]
+mod e2e_letting;
+#[cfg(all(test, unix))]
 mod e2e_talk;
 #[cfg(all(test, unix))]
 mod e2e_words;

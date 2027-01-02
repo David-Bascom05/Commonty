@@ -51,6 +51,9 @@ pub(crate) struct Family {
     pub ravis: String,
 }
 
+// the first boxes of the world are hers
+const ANNS: usize = 2;
+
 pub(crate) fn jpeg(n: u8) -> Vec<u8> {
     let mut photo = Vec::new();
     image::codecs::jpeg::JpegEncoder::new(&mut photo).encode_image(&image::RgbImage::from_pixel(64, 48, image::Rgb([n, 99, 3]))).unwrap();
@@ -103,8 +106,8 @@ impl Family {
         w.recovery = recovery;
         // a box takes nothing signed in the second it started
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        w.meet(&ann);
-        w.meet(&ravi);
+        w.meet(&ann, ANNS);
+        w.meet(&ravi, 3);
         w.photo = ann.photos_add(vec![("lake.jpg".into(), jpeg(9), 1_700_000_000)]).unwrap()[0]["id"].as_str().unwrap().to_string();
         let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
         w.family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
@@ -129,9 +132,10 @@ impl Family {
         }, None, None)
     }
 
-    fn meet(&self, d: &Device) {
+    // its account's boxes: one it may not ask would never be heard
+    fn meet(&self, d: &Device, boxes: usize) {
         d.with_client_mut(|c| {
-            for b in &self.boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            for b in &self.boxes[..boxes] { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
             d.net.connect(c);
             Ok(())
         }).unwrap();
@@ -141,7 +145,7 @@ impl Family {
     pub fn tablet(&self) -> Device {
         let tablet = self.device("tablet");
         tablet.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(self.recovery.clone()), pin: pin() }).unwrap();
-        self.meet(&tablet);
+        self.meet(&tablet, ANNS);
         tablet
     }
 
