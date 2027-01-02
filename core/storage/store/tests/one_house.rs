@@ -382,3 +382,65 @@ fn a_closed_accounts_space_is_freed_and_the_others_keep_theirs() {
     }
     assert_eq!(stays.get("f3").unwrap(), vec![3 ^ (3 << 4); 30_000]);
 }
+
+// every chunk a commit or a certificate names
+fn lists(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+    match v {
+        serde_json::Value::Object(o) => {
+            if let (Some(serde_json::Value::String(d)), true) = (o.get("digest"), o.contains_key("len")) { out.insert(format!("recovery/metadata/{d}")); }
+            o.values().for_each(|v| lists(v, out));
+        },
+        serde_json::Value::Array(a) => a.iter().for_each(|v| lists(v, out)),
+        _ => (),
+    }
+}
+
+// What a commit alone had a use for goes with it: after years a box keeps of
+// the protection's own only what the last commit names
+#[test]
+fn a_commits_chunks_and_certificates_go_with_it() {
+    let t = TempDir::new().unwrap();
+    let all = boxes(t.path(), &["one", "two", "three"]);
+    let (mut c, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut c, &all);
+    let start = 1_900_000_000;
+    for round in 0..3u64 {
+        for i in 0..12 {
+            c.put(&format!("f{i}"), format!("{round} {i}").as_bytes()).unwrap();
+            assert_eq!(wrong(&c.sync().unwrap()), None);
+        }
+        assert!(c.commit_recovery().unwrap().current_protected);
+        for quarter in 0..3 {
+            for b in &all {
+                b.tend(start + (round * 3 + quarter) * 91 * DAY);
+            }
+        }
+        for b in &all {
+            let kept = |kind: &str| -> Vec<String> { b.authority.retained_versions().unwrap().into_iter().map(|v| v.name).filter(|n| n.starts_with(kind)).collect() };
+            let (commits, certificates) = (kept("recovery/commits/"), kept("recovery/certificates/"));
+            assert!(commits.len() == 1 && (1..=2).contains(&certificates.len()), "round {round}: {commits:?} {certificates:?}");
+            assert_eq!(std::fs::read_dir(b.root.join(".retained-v1/certificates")).unwrap().count(), certificates.len());
+            let mut named = std::collections::BTreeSet::new();
+            for n in commits.iter().chain(&certificates) {
+                lists(&serde_json::from_slice(&b.authority.get(n).unwrap()).unwrap(), &mut named);
+            }
+            let chunks: std::collections::BTreeSet<String> = kept("recovery/metadata/").into_iter().collect();
+            assert!(!chunks.is_empty());
+            assert_eq!(chunks, named, "round {round}");
+        }
+    }
+    // and all of it comes back with the key and any two disks
+    for lost in 0..3 {
+        let disks: Vec<_> = all.iter().enumerate().filter(|(i, _)| *i != lost).map(|(_, b)| b.root.clone()).collect();
+        assert_eq!(recovery::export(&disks, &Keys::from_recovery(&key).unwrap(), &t.path().join(format!("out{lost}"))).unwrap(), 36, "every version of each");
+    }
+    // nor does the device miss them: a save after it, and one after a restart
+    c.put("after", b"after").unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    drop(c);
+    let mut c = Client::open(&t.path().join("laptop")).unwrap();
+    attach(&mut c, &all);
+    c.put("again", b"again").unwrap();
+    assert_eq!(wrong(&c.sync().unwrap()), None);
+    assert!(c.commit_recovery().unwrap().current_protected);
+}

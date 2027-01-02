@@ -117,15 +117,11 @@ fn find(store: &DirStore, owner: &[u8; 32]) -> io::Result<Found> {
             },
             _ => {},
         }
-        let whose = if kind == "successors" {
-            gone_is_none(crate::boxes::read_blob(&checked(root, &name)?, 4096))?.map(|b| crate::retention_rpc::namespace(&String::from_utf8_lossy(&b)))
-        } else {
-            match crate::usage_index::metadata_owner(root, &root.join(&name), meta, false) {
-                Ok((whose, ..)) => Some(whose),
-                // not readable as anybody's: left as it is
-                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => None,
-                Err(e) => return Err(e),
-            }
+        let whose = match crate::usage_index::metadata_owner(root, &root.join(&name), meta, false) {
+            Ok((whose, ..)) => Some(whose),
+            // not readable as anybody's: left as it is
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => None,
+            Err(e) => return Err(e),
         };
         if whose.as_deref() != Some(space.as_str()) { return Ok(()); }
         if kind == "pins" {
@@ -222,8 +218,13 @@ pub fn erase(store: &DirStore, owner: &[u8; 32], pause: &mut dyn FnMut()) -> io:
             store.with_authority_lock(|s| pins(s.root(), commit))?;
             pause();
         }
+        let certificates = format!("{KEPT}/certificates/");
         for turn in found.records.chunks(TURN) {
-            gone += store.with_authority_lock(|s| take(s.root(), turn))?;
+            gone += store.with_authority_lock(|s| {
+                let named: Vec<String> = turn.iter().filter_map(|n| n.strip_prefix(&certificates)).map(str::to_string).collect();
+                crate::retention_lifecycle::uncite(s.root(), &named)?;
+                take(s.root(), turn)
+            })?;
             pause();
         }
         let mut live: BTreeMap<&str, ()> = found.live.iter().map(|n| (n.as_str(), ())).collect();

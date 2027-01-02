@@ -3,7 +3,8 @@
 //! (`time_evidence::fake`). Homes are what the test says they are.
 #![allow(dead_code)]
 use commonty_storage::boxes::{DirStore, PieceStore};
-use commonty_storage::retention_lifecycle::{poll_with, Status};
+use commonty_storage::retention_lifecycle::{poll_with, Cleaner, Status};
+use commonty_storage::retention_queue::{Budget, Round};
 use commonty_storage::retention_rpc::{serve_listener, Disk};
 use commonty_storage::time_evidence::fake;
 use commonty_storage::Client;
@@ -263,6 +264,15 @@ impl House {
             }
         }
         unreachable!()
+    }
+    /// The same as the daemon does it: what is due alone, a few in hand at once
+    pub fn tend(&self, t: u64) {
+        let mut cleaner = Cleaner::default();
+        let budget = Budget { time: std::time::Duration::from_secs(20), bytes: u64::MAX };
+        // what one turn starts is due at once: looked for again until nothing is
+        for _ in 0..3 {
+            while cleaner.round(&self.authority, budget, &mut |_, nonce| Ok(fake::evidence(SEED, nonce, t)), &|| t, &mut || ()).unwrap().0 != Round::Idle {}
+        }
     }
     /// every file under the box's folder by its first two levels: how many
     pub fn census(&self) -> BTreeMap<String, usize> {

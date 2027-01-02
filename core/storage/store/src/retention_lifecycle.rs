@@ -283,7 +283,7 @@ fn finish(store:&DirStore,task:&Task,r:&time::Retirement,evidence:&time::Evidenc
         let after=time::verify(&r.policy,nonce,evidence)?;
         // what saves have pinned since the audit
         *read+=pins.catch_up(root,&mut |_|{})?;
-        let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,pins)?;
+        let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,pins,&store.retention_policy)?;
         // the task first: a crash between leaves an index entry
         // naming no pending task, which lookups ignore
         if done {remove(root,&slot(&task.record))?;unindex_successor(root,&task.record)?;}
@@ -613,8 +613,105 @@ fn waiting_on(root:&Path,name:&str)->io::Result<Vec<(String,Task)>> {
     Ok(out)
 }
 
+// The certificates of a commit, by its name: what goes with it. One entry for
+// each, holding the certificate's name.
+const CERTIFIED: &str = ".retained-v1/certified";
+// which certificates name a chunk of a list, so that one still read stays
+pub(crate) fn cited(root:&Path)->std::path::PathBuf {root.join(".retained-v1/cited-reference-index")}
+fn open_cited(root:&Path)->io::Result<crate::reference_index::ReferenceIndex> {
+    use crate::reference_index::ReferenceIndex;
+    let path=cited(root);
+    if path.join("root").exists() {if let Ok(index)=ReferenceIndex::open(&path,true) {return Ok(index);}crate::nofollow::remove_file(path.join("root"))?;}
+    // made again from the certificates themselves
+    let mut index=ReferenceIndex::open(&path,true)?;index.begin_batch()?;
+    match crate::nofollow::read_dir(retention::checked(root,".retained-v1/certificates")?) {
+        Ok(entries)=>for entry in entries {
+            let entry=entry?;
+            // a shared space's is another kind, and its chunks stay
+            if let Ok(cert)=serde_json::from_slice::<crate::recovery_certificate::Certificate>(&read_bounded(entry.path())?) {
+                cite(&mut index,&entry.file_name().to_string_lossy(),&format!("o/{}",hex::encode(cert.owner)),&cert)?;
+            }
+        },
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
+        Err(e)=>return Err(e),
+    }
+    index.commit_batch()?;Ok(index)
+}
+fn chunks_of(cert:&crate::recovery_certificate::Certificate)->Vec<String> {
+    cert.requirement_list.iter().chain(&cert.group_list).chain(cert.receipts.iter().filter_map(|r|r.dependency_list.as_ref())).flat_map(|l|&l.chunks).map(|c|c.name()).collect()
+}
+// by the chunk's name without its account's prefix: chunks are named by their
+// content, so another account's only keeps one longer
+fn cite(index:&mut crate::reference_index::ReferenceIndex,id:&str,owner:&str,cert:&crate::recovery_certificate::Certificate)->io::Result<()> {
+    index.replace(id,owner,&chunks_of(cert))
+}
+/// Certificates that are gone name nothing any more.
+pub(crate) fn uncite(root:&Path,ids:&[String])->io::Result<()> {
+    if ids.is_empty() || !cited(root).join("root").exists() {return Ok(());}
+    let mut index=open_cited(root)?;
+    for id in ids {index.remove(id)?;}
+    Ok(())
+}
+pub(crate) fn note_certified(root:&Path,certificate:&str,bytes:&[u8])->io::Result<()> {
+    if certificate.starts_with("s/") {return Ok(());}
+    let cert:crate::recovery_certificate::Certificate=serde_json::from_slice(bytes).map_err(bad)?;
+    let prefix=retention::certificate_namespace(certificate).filter(|n|!n.is_empty()).map_or(String::new(),|n|format!("{n}/"));
+    let path=format!("{CERTIFIED}/{}/{}",key(&format!("{prefix}{}{}",crate::recovery::PREFIX,hex::encode(cert.commit))),key(certificate));
+    if read_optional(root,&path)?.is_some() {return Ok(());}
+    // the chunks first: an entry with no note keeps one longer, never less long
+    cite(&mut open_cited(root)?,&key(certificate),&format!("o/{}",hex::encode(cert.owner)),&cert)?;
+    atomic_write(root,&path,certificate.as_bytes(),None)?;
+    retention::sync_parents(root,root.join(&path).parent().unwrap())
+}
+/// What only `commit`, about to go, had a use for: its certificates, which
+/// prove nothing without it, and the chunks of its catalog and its lists that
+/// no other commit or certificate names. No device deletes them, so they are
+/// deleted here, with ninety days of their own. A shared space's stay: its
+/// certificates read them.
+fn let_go(root:&Path,commit:&str,pins:&crate::pin_ledger::Stored,policy:&time::Policy)->io::Result<()> {
+    if commit.starts_with("s/") {return Ok(());}
+    let account=commit.split_once(crate::recovery::PREFIX).map_or("",|(p,_)|p);
+    let folder=format!("{CERTIFIED}/{}",key(commit));
+    let mut certificates=Vec::new();
+    match crate::nofollow::read_dir(retention::checked(root,&folder)?) {
+        Ok(entries)=>for entry in entries {certificates.push(read_string(entry?.path())?);},
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
+        Err(e)=>return Err(e),
+    }
+    let mut chunks=std::collections::BTreeSet::new();
+    for name in &certificates {
+        if let Some(bytes)=read_optional(root,&format!(".retained-v1/certificates/{}",key(name)))? {
+            chunks.extend(chunks_of(&serde_json::from_slice(&bytes).map_err(bad)?));
+        }
+    }
+    let prefix=format!("{account}{}",crate::recovery::METADATA_PREFIX);
+    pins.each(&mut |d|{if d.0.starts_with(&prefix){chunks.insert(d.0[account.len()..].to_string());}Ok(())})?;
+    let own=key(commit);let ids:Vec<String>=certificates.iter().map(|c|key(c)).collect();
+    if !chunks.is_empty() {
+        let pinned=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),false)?;
+        if !pinned.current(&root.join(".retained-v1/pins"))? {return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index reconciliation pending"));}
+        let named=open_cited(root)?;
+        for chunk in chunks {
+            let mut other=false;
+            pinned.each_reference(&format!("{account}{chunk}"),&mut |ledger|{other|=ledger!=own;Ok(!other)})?;
+            if !other {named.each_reference(&chunk,&mut |id|{other|=!ids.iter().any(|i|i==id);Ok(!other)})?;}
+            if !other {observe_delete(root,&format!("{account}{chunk}"),policy)?;}
+        }
+    }
+    for name in &certificates {observe_delete(root,name,policy)?;}
+    uncite(root,&ids)?;
+    for id in &ids {remove(root,&format!("{folder}/{id}"))?;}
+    if !ids.is_empty() {crate::nofollow::remove_dir(root.join(&folder))?;}
+    Ok(())
+}
+// Whether a certificate still names this chunk of a list: one saved again after
+// it was let go stays
+fn still_cited(root:&Path,name:&str)->io::Result<bool> {
+    let Some(at)=name.find(crate::recovery::METADATA_PREFIX).filter(|_|!name.starts_with("s/")) else {return Ok(false)};
+    open_cited(root)?.referenced(&name[at..])
+}
 /// Called only after signed time authorization, under the authority lock.
-fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,current_lower:u64,pins:&retention::PinEvidence)->io::Result<bool> {
+fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,current_lower:u64,pins:&retention::PinEvidence,policy:&time::Policy)->io::Result<bool> {
     match record {
         Record::Version{name,digest}=>{
             let bytes=validate_digest(digest)?;
@@ -622,7 +719,7 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
             // stays: that retirement verifies its certificate against it
             // (its own retirement, below, waits the same way)
             if retention::commit_namespace(name).is_some() && successor_pending(root,name)? {return Ok(false);}
-            let pinned=pins.pinned(root,name,&bytes)?;
+            let pinned=pins.pinned(root,name,&bytes)? || still_cited(root,name)?;
             let live=read_optional(root,name)?.is_some_and(|v|key_bytes(&v)==*digest);
             let deleted=read_optional(root,&intent(name,digest))?.is_some_and(|v|v==name.as_bytes());
             if !commonty_storage_core::retention::reclaim(live&&!deleted,pinned,true,true,retirement_upper,current_lower) {return Ok(false);}
@@ -636,6 +733,7 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
             let path=format!(".retained-v1/names/{}/{digest}",key(name));
             remove(root,&path)?;
             remove(root,&intent(name,digest))?;
+            if retention::certificate_namespace(name).is_some() {remove(root,&format!(".retained-v1/certificates/{}",key(name)))?;}
             retention::collect_object(root,digest)?;
             Ok(true)
         },
@@ -650,6 +748,8 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
             let path=pins_path(predecessor);
             if let Some(pins)=retention::open_ledger(root,predecessor)? {
                 if !pins.named_by(pins_digest) {return Err(bad("predecessor pin ledger changed; retention must restart"));}
+                // before its pins go: cut short, the next try says the same again
+                let_go(root,predecessor,&pins,policy)?;
                 // Durable tombstone precedes pin release; replay cannot revive
                 // an old commit and make its already-expired interval reusable.
                 atomic_write(root,&retired_path(predecessor),&encoded(&Task{record:record.clone(),retirement:retirement_id.into()})?,None)?;
