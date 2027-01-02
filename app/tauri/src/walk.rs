@@ -2872,7 +2872,7 @@ fn desktop() -> Vec<Step> {
             // made and handed on (a message sent from a frame's callback comes after the frame)
             const draw = CanvasRenderingContext2D.prototype.drawImage; let look = null;
             CanvasRenderingContext2D.prototype.drawImage = function (...a) { const r = draw.apply(this, a); if (this.canvas.className === 'mv-before') look?.(true); return r; };
-            const jump = (act, target) => new Promise((done) => {
+            const jump = (act, target, plain) => new Promise((done) => {
               const t0 = performance.now(), near = (t) => Math.abs(t - target) < 2.5; let told = false;
               const end = () => { if (!look) return; look = null; clearTimeout(late); const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); done(performance.now() - t0); }; requestAnimationFrame(() => port2.postMessage(0)); };
               const late = setTimeout(() => { look = null; done(6000); }, 6000);
@@ -2880,7 +2880,7 @@ fn desktop() -> Vec<Step> {
               const frame = (_, f) => { if (near(f.mediaTime)) { told = true; look?.(false); } else if (look) v.requestVideoFrameCallback(frame); };
               act(); v.requestVideoFrameCallback(frame);
               // (and the clock says the place at once)
-              const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__seenClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); });
+              const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (!plain && Math.abs(m * 60 + s - target) > 1.5) (window.__seenClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); });
             const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
             const out = {};
             const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -2888,13 +2888,15 @@ fn desktop() -> Vec<Step> {
             // three rounds, each from a place of its own that nothing has loaded: on to it
             // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
             // far on (past it), and the bar back to the place it was (what was played)
-            const times = window.__seenTimes ??= { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            const times = window.__seenTimes ??= { 'near forward': [], 'the window alone': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
             // (the film is three minutes: a third round has no place of its own left to go far to)
             for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
               await jump(bars(origin), origin); await pause(1800);
               const o = v.currentTime;
               let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
               await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              // the near jump on once more, set on the film itself: what the window takes for it without the player's part
+              await pause(700); to = o + 10; ms = Math.round(await jump(() => { v.currentTime = to; }, to, true)); times['the window alone'].push(ms); log('the window alone', ms, to);
               if (away === null) continue;
               // the pointer rests on the bar where it will click: the stream is begun ahead
               const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
@@ -2909,9 +2911,11 @@ fn desktop() -> Vec<Step> {
         // the middle one of a single pass's two or three goes over by chance. Every pass goes
         // the same way, so its jumps are the first pass's again (the same key pressed again at once is
         // not the same: that is quicker)
+        // A machine slow at decoding is slow at the near jump too: there the player may take 40 ms
+        // more than the window takes alone for the same seek, elsewhere the limit holds as it is
         s("PlayerJumpSeenTwice", "window.__seenPass()", "=(window.__note = window.__seenErr ?? '') === '' && window.__seenPasses === 2"),
         s("PlayerJumpSeenThrice", "window.__seenPass()",
-            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j || window.__seenPasses !== 3) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': 170, 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j || window.__seenPasses !== 3) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': Math.max(170, j['the window alone'].median + 40), 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; document.documentElement.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
