@@ -980,14 +980,12 @@ impl PieceStore for DirStore {
             // A damaged live alias must not make a retained commitment unreadable.
             // Verify every pinned archive before restoring; never erase the only
             // remaining evidence when a captured object is itself corrupt.
-            let mut original=None;
-            for digest in &pins {
-                let bytes=self.read_retained(name,&hex::encode(digest))?;
-                if original.is_none(){original=Some(bytes);}
-            }
-            let current=crate::nofollow::read(self.root.join(name))?;
-            if !pins.contains(blake3::hash(&current).as_bytes()) {
-                let bytes=original.expect("nonempty pins");
+            // Read through a small buffer: a piece may be tens of MB, and none
+            // is held here unless it has to be put back.
+            for digest in &pins {crate::retention::check(&self.root,name,&hex::encode(digest))?;}
+            let current=crate::retention::digest_file(&self.root.join(name))?;
+            if !pins.iter().any(|digest|hex::encode(digest)==current) {
+                let bytes=self.read_retained(name,&hex::encode(pins[0]))?;
                 let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
                 crate::retention::publish(&self.root,name,&object,self.faults.as_deref())?;
                 crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(&bytes).to_hex().as_str())?;

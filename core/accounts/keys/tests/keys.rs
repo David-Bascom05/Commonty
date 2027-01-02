@@ -2210,6 +2210,41 @@ impl commonty_storage::boxes::PieceStore for Side {
     commonty_storage::no_retention!();
 }
 
+// All boxes in one house, as the fleet is today: a shared folder refuses
+// nothing, with home-loss protection or without, and with any one box off
+#[test]
+fn a_shared_folder_in_one_house_saves_and_reads_with_any_box_off() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    let w = world();
+    let way = key(2);
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9; 32]) };
+    let boxes: Vec<BoxStore> = (1..4).map(|i| BoxStore { home: Some(1), region: Some(1), disk: [i; 32], store: retaining_store(&w, 32 << 20) }).collect();
+    let mut with = |boxes: &[BoxStore], change: &mut dyn FnMut(&mut Content) -> Result<(), String>| -> Result<(), String> {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), boxes)?;
+        // as the app opens it
+        c.set_store_first();
+        change(&mut c)
+    };
+    with(&boxes, &mut |c| { c.put("a", b"first", 1)?; c.put("b", b"stays", 1)?; c.commit().map(|_| ()) }).unwrap();
+    with(&boxes, &mut |c| { c.put("a", b"second", 2)?; c.commit().map(|_| ()) }).unwrap();
+    for off in 0..3u8 {
+        let up: Vec<BoxStore> = boxes.iter().filter(|b| b.disk != [off + 1; 32]).cloned().collect();
+        let name = format!("with box {off} off");
+        with(&up, &mut |c| { c.put(&name, name.as_bytes(), 3)?; c.commit().map(|_| ()) }).unwrap_or_else(|e| panic!("{name}: {e}"));
+        with(&up, &mut |c| {
+            assert_eq!(c.get("a")?.as_slice(), b"second");
+            assert_eq!(c.get("b")?.as_slice(), b"stays");
+            assert_eq!(c.get(&name)?.as_slice(), name.as_bytes());
+            Ok(())
+        }).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    with(&boxes, &mut |c| { c.remove("b")?; c.commit().map(|_| ()) }).unwrap();
+    with(&boxes, &mut |c| { assert!(c.get("b").is_err()); Ok(()) }).unwrap();
+}
+
 #[test]
 fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
     use commonty_accounts_keys::content::{BoxStore, Content};
@@ -2229,6 +2264,9 @@ fn a_shared_files_pieces_go_to_the_boxes_side_by_side() {
     };
     let mut put = |boxes: &[BoxStore], name: &str, commit: bool| -> Result<(), String> {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), boxes)?;
+        // as the app opens it: with home-loss protection on, stored first and
+        // protected after
+        c.set_store_first();
         c.put(name, name.as_bytes(), 1)?;
         if commit { c.commit()?; }
         Ok(())

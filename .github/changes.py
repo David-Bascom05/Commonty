@@ -58,6 +58,8 @@ RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/actions/rust
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
            "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
+# what keeps files there, tested a second time with home-loss protection on
+PROTECTED = ["commonty-accounts-keys", "commonty-app-device", "commonty-app-git", "commonty-app-mail", "commonty-app-photos"]
 # what Windows and the Macs test
 DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs
@@ -76,7 +78,8 @@ JOBS = {
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
     "storage": {"tests": RUST + closure(STORAGE + ["commonty-git", "commonty-git-testing"]) + SETUP
-                + [".github/test-run.py", ".github/workflows/storage.yml"]},
+                + [".github/test-run.py", ".github/workflows/storage.yml"],
+                "protected": RUST + closure(PROTECTED) + SETUP + [".github/test-run.py", ".github/workflows/storage.yml", ".github/storage/going_back.sh"]},
     "proofs": {
         "current": EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
         "models": ["proofs/model", ".github/workflows/proofs.yml"],
@@ -89,7 +92,8 @@ STEPS = {"flake": ["*.nix", "flake.lock", "*.json", "*.toml", "Cargo.lock", "*SO
          "disks": ["os/base/disks", "tests/disks", ".github"]}
 # a storage change starts storage.yml; one to Git alone does not, though its
 # test over that storage is there
-ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
+ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"],
+            ("storage", "protected"): RUST + closure(STORAGE) + [DIRS[n] for n in PROTECTED] + [".github/test-run.py", ".github/workflows/storage.yml", ".github/storage/going_back.sh"]}
 
 # what runs a VM test
 VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]

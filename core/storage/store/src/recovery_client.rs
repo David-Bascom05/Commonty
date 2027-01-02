@@ -562,11 +562,15 @@ impl Client {
             let bytes=recovery::rebuild(st,&|name|self.recovery_piece(st,name,None))?;
             for (chunk,len) in chunks.iter().flatten() {snapshot.open_from(&bytes,chunk,*len)?;}
             if let Some(known)=known {required.push(known);continue;}
-            let (_,files)=pipeline::pieces(id,&bytes,st.k as usize,st.m as usize)?;
-            if files.iter().map(|f|f.fingerprint).collect::<Vec<_>>()!=st.fingerprints {
+            let (mut fingerprints,mut digests)=(Vec::new(),Vec::new());
+            crate::erasure::each_piece(bytes,st.k as usize,st.m as usize,&mut |i,data|{
+                let (fingerprint,digest)=piece::digests(id,i as u32,st.k,st.m,data);
+                fingerprints.push(fingerprint);digests.push(digest);
+            })?;
+            if fingerprints!=st.fingerprints {
                 return Err(Error::Tampered("reconstructed immutable piece manifest"));
             }
-            let group=RequiredGroup{bundle:*id,k:st.k,m:st.m,digests:files.iter().map(|f|*blake3::hash(&f.file).as_bytes()).collect()};
+            let group=RequiredGroup{bundle:*id,k:st.k,m:st.m,digests};
             self.recovery_facts.lock().unwrap().note_group(key,group.clone());
             required.push(group);
         }

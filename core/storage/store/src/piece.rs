@@ -85,6 +85,16 @@ pub fn make_owned(bundle:&Hash,index:u32,k:u32,m:u32,mut data:Vec<u8>)->(Vec<u8>
     (data,fingerprint)
 }
 
+/// The fingerprint of the piece `data` makes and the digest of its whole file,
+/// the file itself never put together.
+pub fn digests(bundle: &Hash, index: u32, k: u32, m: u32, data: &[u8]) -> (Hash, Hash) {
+    let blocks = data.chunks(BLOCK).map(|b| *blake3::hash(b).as_bytes()).collect();
+    let header = Header { bundle: *bundle, index, k, m, len: data.len() as u64, blocks }.encode();
+    let mut file = blake3::Hasher::new();
+    file.update(&header).update(data);
+    (*blake3::hash(&header).as_bytes(), *file.finalize().as_bytes())
+}
+
 // the data length a header's fixed part announces, to know how many block
 // hashes follow
 pub fn announced_len(fixed: &[u8]) -> Result<u64, Error> {
@@ -245,6 +255,15 @@ pub fn merkle_check(root: &Hash, leaf: &Hash, at: usize, path: &[Option<Hash>]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pieces_digests_are_those_of_its_file() {
+        for len in [0, 1, BLOCK, 3 * BLOCK + 7] {
+            let data: Vec<u8> = (0..len).map(|i| i as u8).collect();
+            let (file, fingerprint) = make(&[7; 32], 2, 3, 4, &data);
+            assert_eq!(digests(&[7; 32], 2, 3, 4, &data), (fingerprint, *blake3::hash(&file).as_bytes()), "{len}");
+        }
+    }
 
     #[test]
     fn merkle_paths_check_out_and_wrong_ones_do_not() {
