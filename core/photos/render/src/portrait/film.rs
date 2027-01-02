@@ -66,6 +66,9 @@ impl Film {
     }
 }
 
+/// One of its pictures alone, as a JPEG.
+pub fn still(img: &RgbImage) -> Result<Vec<u8>, String> { crate::jpeg(img, 90) }
+
 // where a place beside some of a face's points is once the face has moved, and
 // how much larger all is there
 fn along(was: &Face, now: &Face, p: At, aspect: f32) -> (At, f32) {

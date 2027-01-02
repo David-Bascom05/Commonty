@@ -369,7 +369,7 @@ fn lips(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     let on = if h.style == 3 {
         let inner = Plane::near(p.w, p.h, &curve(&p.line(&[78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]), 33), 0.19 * e);
         p.filled(&LIPS).blur(0.03 * e).with(&mouth, |a, b| a * (1.0 - b)).with(&skin.over, |a, b| a * b).with(&inner, |a, b| a * (0.25 + 0.75 * b)).with(&whole, |a, b| a * (0.45 + 0.55 * b))
-    } else { whole.blur(0.008 * e).with(&whole, |a, b| (a * b).sqrt()) };
+    } else { whole.blur(0.008 * e).with(&whole, |a, b| (a * b).max(0.0).sqrt()) };
     // (past the lips' edge its colour is measured on the lips beside it)
     lay(s, &soft, &on, k * 0.92, &Pigment { to: chosen("makeup", "lips", &h), mid, body: 0.8 });
     match h.style {

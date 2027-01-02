@@ -99,6 +99,7 @@ crate::portrait::film: impl Film
 crate::portrait::film: impl Film :: pub fn draw(&mut self, img: &RgbImage, here: &[(u32, Person, f32)]) -> RgbImage
 crate::portrait::film: impl Film :: pub fn of(asked: &Value, first: &RgbImage, people: &[Person], others: &dyn Seen) -> Result<(Film, Value), String>
 crate::portrait::film: impl Seen for First<'_>
+crate::portrait::film: pub fn still(img: &RgbImage) -> Result<Vec<u8>, String>
 crate::portrait::film: pub struct Film
 crate::portrait::hair: impl Hair
 crate::portrait::hair: impl Hair :: pub fn of(s: &Sheet, p: &Places, face: &Face, size: (u32, u32)) -> Option<Hair>
@@ -216,6 +217,7 @@ crate::portrait::sheet: impl Plane :: pub fn each(&self, f: impl Fn(f32) -> f32)
 crate::portrait::sheet: impl Plane :: pub fn filled(w: usize, h: usize, line: &[(f32, f32)]) -> Plane
 crate::portrait::sheet: impl Plane :: pub fn near(w: usize, h: usize, line: &[(f32, f32)], r: f32) -> Plane
 crate::portrait::sheet: impl Plane :: pub fn new(w: usize, h: usize) -> Self
+crate::portrait::sheet: impl Plane :: pub fn root(&self) -> Plane
 crate::portrait::sheet: impl Plane :: pub fn with(&self, other: &Plane, f: impl Fn(f32, f32) -> f32) -> Plane
 crate::portrait::sheet: impl Sheet
 crate::portrait::sheet: impl Sheet :: pub fn brightness(&self) -> Plane
