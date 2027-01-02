@@ -24,7 +24,7 @@ OTHER = f"/nix/store/{'z' * 32}-other.drv"
 
 
 class Build(unittest.TestCase):
-    def build(self, record, found=DRVS, red=False):
+    def build(self, record, found=DRVS, red=False, part=""):
         """What was built, how it ended, and the list it left"""
         asked = []
 
@@ -39,7 +39,7 @@ class Build(unittest.TestCase):
             at, to = pathlib.Path(d, "record"), pathlib.Path(d, "list/passed")
             if record is not None:
                 at.write_bytes(record if isinstance(record, bytes) else "\n".join(record).encode())
-            ended = nixchecks.build(str(at), str(to))
+            ended = nixchecks.build(str(at), str(to), part)
             return asked, ended, to.read_text().split() if to.exists() else None
 
     def test_what_passed_is_left_out_and_nothing_else(self):
@@ -54,6 +54,27 @@ class Build(unittest.TestCase):
         # nothing evaluated: each by its name, so that Nix says what is wrong
         asked, _, wrote = self.build(list(DRVS.values()), found=None)
         self.assertEqual(([a.rsplit(".", 1)[1] for a in asked], wrote), (nixchecks.CHECKS, []))
+
+    def test_every_check_is_in_one_part_and_every_part_has_a_machine(self):
+        self.assertEqual(sorted(sum(nixchecks.PARTS.values(), [])), sorted(nixchecks.CHECKS))
+        os_yml = (nixchecks.ROOT / ".github/workflows/os.yml").read_text()
+        self.assertIn(f"        part: [{', '.join(nixchecks.PARTS)}]\n", os_yml)
+        for part, checks in nixchecks.PARTS.items():
+            self.assertTrue(checks, part)
+            self.assertEqual(self.build(None, part=part), ([f"{DRVS[n]}^*" for n in checks], 0, [DRVS[n] for n in checks]))
+
+    def test_a_script_s_red_test_ends_the_step_red(self):
+        os_yml = (nixchecks.ROOT / ".github/workflows/os.yml").read_text()
+        step = os_yml.split("- name: Checks, and the scripts' own tests")[1].split("        run: |\n")[1].split("      # main takes it")[0]
+        with tempfile.TemporaryDirectory() as d:
+            fake = pathlib.Path(d, "python3")
+            for part, red, wants in (("rest", ".github/tests", 1), ("rest", ".github/storage", 1), ("rest", "nixchecks", 1), ("rest", "none", 0),
+                                     ("workers", ".github/tests", 0), ("workers", "nixchecks", 1)):
+                fake.write_text(f"#!/bin/sh\ncase \"$*\" in *{red}*) exit 1;; esac\n")
+                fake.chmod(0o755)
+                ended = subprocess.run(["bash", "-e", "-c", step], capture_output=True, cwd=d,
+                                       env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "RUNNER_TEMP": d, "PART": part, "RECORD": ""})
+                self.assertEqual(ended.returncode, wants, (part, red, ended.stdout))
 
     def test_a_complete_run_takes_no_record(self):
         self.assertEqual(nixchecks.names(""), [])
@@ -71,13 +92,17 @@ def green(**more):
 
 
 class Record(unittest.TestCase):
-    def record(self, run, listed, merged=True, before=(OTHER,)):
+    def record(self, run, listed, merged=True, before=(OTHER,), folders=("nix-passed",)):
         def ran(args, **_):
             if args[1] == "api":
                 return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": [run]}))
             if listed is None:
                 return subprocess.CompletedProcess(args, 1)
-            pathlib.Path(args[-1], "passed").write_bytes(listed if isinstance(listed, bytes) else "\n".join(listed).encode())
+            # as gh does with a pattern: each artifact in a folder of its name
+            for i, name in enumerate(folders):
+                pathlib.Path(args[-1], name).mkdir()
+                some = listed if isinstance(listed, bytes) else "\n".join(listed[i::len(folders)]).encode()
+                pathlib.Path(args[-1], name, "passed").write_bytes(some)
             return subprocess.CompletedProcess(args, 0)
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(nixchecks.subprocess, "run", ran), \
@@ -91,6 +116,9 @@ class Record(unittest.TestCase):
     def test_a_merged_green_run_of_ours_counts_and_no_other(self):
         new = DRVS["worker"]
         self.assertEqual(self.record(green(), [new, OTHER]), [OTHER, new])
+        # and what every one of its parts built
+        parts = [f"nix-passed-{p}" for p in nixchecks.PARTS]
+        self.assertEqual(sorted(self.record(green(), list(DRVS.values()), before=(), folders=parts)), sorted(DRVS.values()))
         for why, run, merged in (("red", green(conclusion="failure"), True), ("cancelled", green(conclusion="cancelled"), True),
                                  ("still going", green(conclusion=None), True), ("not merged", green(), False),
                                  ("a fork's", green(head_repository={"id": 2}), True), ("a deleted fork's", green(head_repository=None), True),
