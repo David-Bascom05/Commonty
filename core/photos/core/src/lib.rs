@@ -35,3 +35,4 @@ pub mod recipe;
 pub mod similar;
 pub mod takeout;
 pub mod tools;
+pub mod trim;

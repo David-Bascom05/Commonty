@@ -71,10 +71,12 @@ pub struct Mem {
     pub world: Arc<World>,
     /// what `Originals` answers
     pub deaf: AtomicBool,
+    /// not everybody was heard, though nothing went away since
+    pub half: AtomicBool,
     pub shared: Mutex<Result<BTreeSet<[u8; 32]>, String>>,
 }
 
-impl Default for Mem { fn default() -> Mem { Mem { files: Mutex::default(), n: AtomicU64::new(1), now: AtomicI64::new(0), world: Arc::default(), deaf: AtomicBool::new(false), shared: Mutex::new(Ok(BTreeSet::new())) } } }
+impl Default for Mem { fn default() -> Mem { Mem { files: Mutex::default(), n: AtomicU64::new(1), now: AtomicI64::new(0), world: Arc::default(), deaf: AtomicBool::new(false), half: AtomicBool::new(false), shared: Mutex::new(Ok(BTreeSet::new())) } } }
 
 impl Mem {
     pub fn of(&self) -> MutexGuard<'_, BTreeMap<String, File>> { self.files.lock().unwrap() }
@@ -100,7 +102,7 @@ impl Blobs for Mem {
 }
 
 impl Originals for Mem {
-    fn heard_all(&self) -> bool { self.world.sync_all(); !self.deaf.load(SeqCst) }
+    fn heard_all(&self) -> bool { self.world.sync_all(); !self.deaf.load(SeqCst) && !self.half.load(SeqCst) }
     fn heard(&self) -> bool { !self.deaf.load(SeqCst) }
     fn needs(&self) -> Result<Needs, String> { self.shared.lock().unwrap().clone().map(|photos| Needs { photos, ..Needs::default() }) }
     fn versions(&self, name: &str) -> Result<Vec<There>, String> {

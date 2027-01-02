@@ -425,7 +425,7 @@ pub const COMMANDS: &[Command] = &[
             opt("size", "<size>", "A size from `collages --sizes`, such as `a4`, or your own, such as `1200x800` or `210x100mm`."),
             opt("title", "<text>", "Its title."),
             opt("set", "<file>", "All of it, as `collages <collage>` printed it and you changed it, or `-` for standard input."),
-            opt("save", "<file>", "Saves it too: a `.pdf` of every page to print, or its first page as `.png` or `.jpg`."),
+            opt("save", "<file>", "Saves it too: a `.pdf` of every page to print, its first page as `.png` or `.jpg`, or a `.mp4` in which its videos play."),
             flag("force", "Replace a file already there."),
         ],
         does: Does::Changes, prints: "The collage's id.",
@@ -440,7 +440,7 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "album-add", usage: "<album> <id>...", note: "", about: "Puts photos in an album, at most 1,000 at a time.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command { group: "photos", verb: "album-remove", usage: "<album> <id>...", note: "", about: "Takes photos out of an album. They stay in your library.", opts: &[], does: Does::Changes, prints: NOTHING },
     Command {
-        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--contrast <n>] [--highlights <n>] [--shadows <n>] [--whites <n>] [--blacks <n>] [--temperature <n>] [--tint <n>] [--vibrance <n>] [--saturation <n>] [--clarity <n>] [--dehaze <n>] [--sharpen <n>] [--noise <n>] [--curves <json>] [--mixer <json>] [--masks <json>] [--auto <n>] [--like <id>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--background-blur <amount> | --background <colour> | --background-photo <id> | --keep-background] [--subject <selection>] [--sharper <amount>] [--cover <x,y,w,h>] [--text <words>] [--sticker <name>] [--at <x,y>] [--marks <file>] [--person <number>|all] [--retouch <strength>] [--face-look <name/strength>] [--smooth <strength>] [--skin <name=value,...>] [--plump <name=value,...>] [--eyes <name=value,...>] [--teeth <name=value,...>] [--brows <name=value,...>] [--hair <name=value,...>] [--makeup <name=value,...>] [--face <name=value,...>] [--nose <name=value,...>] [--mouth <name=value,...>] [--spots <x,y,r,...>] [--conceal <r,x,y,...>] [--hold <r,x,y,...>] [--to <album>] [--another] [--was <edit>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. Each of several photos becomes a new copy. The app asks whether a program may edit photos.",
+        group: "photos", verb: "edit", usage: "<id>... [--exposure <stops>] [--contrast <n>] [--highlights <n>] [--shadows <n>] [--whites <n>] [--blacks <n>] [--temperature <n>] [--tint <n>] [--vibrance <n>] [--saturation <n>] [--clarity <n>] [--dehaze <n>] [--sharpen <n>] [--noise <n>] [--curves <json>] [--mixer <json>] [--masks <json>] [--auto <n>] [--like <id>] [--straighten <degrees|auto>] [--perspective] [--vertical <n>] [--horizontal <n>] [--guide <line>...] [--shape <shape>] [--frame <x,y,w,h>] [--turns <0-3>] [--flip <on|off>] [--look <name>] [--match <id>] [--strength <0-200>] [--vignette <n>] [--vignette-size <n>] [--vignette-soft <n>] [--grain <n>] [--grain-size <n>] [--remove <selection> [--result 1|2|3] [--keep-shadow]] [--spot <x,y>] [--put-back] [--background-blur <amount> | --background <colour> | --background-photo <id> | --keep-background] [--subject <selection>] [--sharper <amount>] [--cover <x,y,w,h>] [--text <words>] [--sticker <name>] [--at <x,y>] [--marks <file>] [--person <number>|all] [--retouch <strength>] [--face-look <name/strength>] [--smooth <strength>] [--skin <name=value,...>] [--plump <name=value,...>] [--eyes <name=value,...>] [--teeth <name=value,...>] [--brows <name=value,...>] [--hair <name=value,...>] [--makeup <name=value,...>] [--face <name=value,...>] [--nose <name=value,...>] [--mouth <name=value,...>] [--spots <x,y,r,...>] [--conceal <r,x,y,...>] [--hold <r,x,y,...>] [--to <album>] [--another] [--was <edit>] [--trim <from-to>] [--preview <file>] [--force]", note: "", about: "Saves an edited copy of a photo, or of each of several, as the editor does, and prints the copy's id. The photo stays as it is. Given a copy, it changes that copy, and what you do not name stays as it was. Each of several photos becomes a new copy. The app asks whether a program may edit photos.",
         opts: &[
             opt("exposure", "<stops>", "How much lighter or darker, from -5 to 5 stops. 0 takes it off."),
             opt("contrast", "<n>", "How far light and dark are apart. From -100 to 100."),
@@ -488,6 +488,7 @@ pub const COMMANDS: &[Command] = &[
             opt("background-photo", "<id>", "Another photo behind the subject."),
             flag("keep-background", "The photo's own background again."),
             opt("subject", "<selection>", "What stays in front, as `select` printed it. The one before, unless you say."),
+            opt("trim", "<from-to>", "The part of a video to keep, in seconds, such as `2.5-10`, `5-` or `-30`. Saved as a new video without any loss. It can begin a little earlier than asked, and the answer says where."),
             opt("to", "<album>", "The album the copy goes into too. Without it, it is in your library alone."),
             flag("another", "Given a copy, save one more instead of changing it."),
             opt("cover", "<x,y,w,h>", "Covers a part so that nothing of it is left in the picture. Each number is a part of the picture, from 0 to 1."),
@@ -552,6 +553,17 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "photos", verb: "favourite", usage: "[--off] <id>...", note: "", about: "Makes photos favourites, at most 1,000 at a time.", opts: &[flag("off", "Takes them out of Favourites.")], does: Does::Changes, prints: "How many were changed." },
     Command { group: "photos", verb: "archive", usage: "[--off] <id>...", note: "", about: "Takes photos out of the timeline, at most 1,000 at a time. They stay in search and in their albums.", opts: &[flag("off", "Puts them back in the timeline.")], does: Does::Changes, prints: "How many were changed." },
     Command { group: "photos", verb: "hide", usage: "<id>...", note: "(asked in the app first)", about: "Moves photos to Hidden, at most 1,000 at a time. No program can see them there.", opts: &[], does: Does::Asks, prints: "How many were hidden." },
+    Command {
+        group: "photos", verb: "similar", usage: "[--kind <kind>] [--limit <n>] [--skip <n>]", note: "", about: "Lists what Clean up found, group by group: copies, series of one moment, edited copies with their originals, blurred photos, clutter and large videos.",
+        opts: &[
+            opt("kind", "<kind>", "Only this kind: copies, series, edited, blurred, clutter or videos."),
+            opt("limit", "<n>", "At most this many groups. 100, unless you say."),
+            opt("skip", "<n>", "Not the first so many."),
+        ],
+        does: Does::Reads, prints: "A line for each group: its kind, how many photos, and why they are together, with `(less sure)` where Photos is. Then one a line, two spaces in: a photo's id, and `best` or `may go` where Clean up marks it so.",
+    },
+    Command { group: "photos", verb: "compare", usage: "<id> <id>...", note: "", about: "Says what is known of photos beside each other, at most 100.", opts: &[], does: Does::Reads, prints: "One a line: its id, when it was taken, its width and height, its size, how sharp it is, and `favourite` or `edited` where it is." },
+    Command { group: "photos", verb: "propose", usage: "--keep <id>[,<id>...] <id>...", note: "(you approve it in Photos)", about: "Proposes which photos of a group to keep. The others may go. It is shown in Clean up and moves nothing.", opts: &[opt("keep", "<id>[,<id>...]", "Those to keep. Needed.")], does: Does::Changes, prints: "How many may go." },
     // computers
     Command { group: "computer", verb: "list", usage: "", note: "", about: "Lists your computers.", opts: &[], does: Does::Reads, prints: "One computer a line: its name, its state, and the login and address, as `user@address`." },
     Command {

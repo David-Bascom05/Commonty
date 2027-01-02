@@ -42,6 +42,7 @@ globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 const said = [], went = [], failed = [];
 let question = null, refuse = false, slow = null, there = null, kept = null, told = [];
 globalThis.page = {
+  penOf: (canvas) => canvas.getContext("2d"),
   ...frame, ...crop, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
@@ -75,8 +76,7 @@ globalThis.page = {
   markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
-  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;")
-  .replace(/import\("\.\.\/\.\.\/kit\/menu\.js"\)/g, "Promise.resolve(globalThis.page)");
+  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replaceAll('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
 assert.ok(!/^import /m.test(code));
 const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 page.photoEdit = photoEdit;

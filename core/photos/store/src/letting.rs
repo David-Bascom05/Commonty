@@ -124,7 +124,7 @@ impl Letting {
         for (content, o) in &all {
             if o.gone.iter().any(|g| g.0 > now) { return Err("a photo was deleted by a device whose clock is ahead, so no original goes".into()); }
             if o.needed { continue; }
-            let (Some(last), true) = (o.gone.last(), files.contains(&original(content))) else { continue };
+            let (Some(last), true) = (o.gone.iter().chain(&o.made).max(), files.contains(&original(content))) else { continue };
             // what was deleted: one saved since is another device's, whose
             // photo may not have come yet
             let mut versions: Vec<String> = b.versions(&original(content))?.into_iter().filter(|v| v.saved <= last.0).map(|v| v.version).collect();
@@ -133,7 +133,7 @@ impl Letting {
             // the deletion, not the original: put back and deleted again it is
             // another, and the same one on two devices is the later. With
             // another file come it waits anew: what goes was there all along
-            let gone = o.gone.iter().map(|g| format!("{} {}", g.0, g.1)).collect::<Vec<_>>();
+            let gone = o.gone.iter().chain(&o.made).map(|g| format!("{} {}", g.0, g.1)).collect::<Vec<_>>();
             let key = format!("{content} {} {}", gone.join(","), versions.join(","));
             dates.insert(key.clone(), u64::try_from(last.0).unwrap_or(0));
             of.insert(key, (content.clone(), versions));
@@ -149,7 +149,7 @@ impl Letting {
             // a change since, of this device or another: judged again
             if self.facts.turn()? != at {
                 let (turn, again) = self.judged()?;
-                all.retain(|c, o| again.get(c).is_some_and(|n| !n.needed && n.gone == o.gone && n.of == o.of));
+                all.retain(|c, o| again.get(c).is_some_and(|n| !n.needed && n.gone == o.gone && n.made == o.made && n.of == o.of));
                 at = turn;
             }
             if !all.contains_key(content) { continue; }
@@ -167,15 +167,19 @@ impl Letting {
         for (content, o) in all {
             let (Some((fp, bytes)), name) = (o.there, original(content)) else { continue };
             if there.contains(&name) { continue; }
-            let mut found = false;
+            let (mut found, mut unread) = (false, false);
             for old in b.history(&name)? {
                 match self.is(b, &name, &old, &fp, bytes) {
                     Ok(true) => { b.put_back(&name, &old.version)?; found = true; break; }
                     Ok(false) => {}
-                    Err(e) => eprintln!("photos: an old original not read: {e}"),
+                    Err(e) => { unread = true; eprintln!("photos: an old original not read: {e}"); }
                 }
             }
-            if found { done.back += 1 } else { done.lost += 1 }
+            if found { done.back += 1; continue; }
+            // needed only for an edit made while away, over a picture that is there
+            let mut edit = false;
+            if !unread { for id in &o.of { edit |= self.facts.undrawn(id, content)?; } }
+            if !edit { done.lost += 1; }
         }
         Ok(())
     }

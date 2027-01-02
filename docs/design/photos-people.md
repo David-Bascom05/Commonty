@@ -112,7 +112,9 @@ surely hard pictures of the right person, so the shares are a little too good fo
 needs an account and an agreement, so it was not used.
 
 **Speed**, 4 cores, a picture of 1,600 pixels with its faces, one thread each: SFace 0.2 s, AuraFace 0.8 to 0.9 s with
-four pictures at a time.
+four pictures at a time. As the app does it, one picture after another with four threads: 0.06 s without a face, with one
+0.27 s (AuraFace) or 0.09 s (SFace), and 0.2 s or 0.03 s for each face more. So 20,000 photos with one face each take an hour and a half, or half an
+hour, on a rented 4-core computer without a graphics card.
 
 ## Groups, and what the person says
 
@@ -153,6 +155,15 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
   of Photos is, and read by no album, link or export.
 - **Shown** (`photos_people.rs`): worked out when the page is first opened, kept in memory until the lock, and again
   behind the window when something changed. A word said is shown at once.
+- **The model on the device** (`photos_people_model.rs`; Linux, and phones of 64 bits): its three files are fetched by hash behind the
+  window (`core/ai/runtime/src/bring.rs`), go on where they stopped, and wait while the network costs money. `eyes` gives
+  the runner what looks, and ends the process when the runner lets it go. Only the files of the model in use and the next
+  stay on the disk.
+- **A file of one's own** is copied in by its hash and opened in the model's process; only one that compares faces is
+  chosen. It stays on the device where it was given: the others show its groups, and do not look themselves.
+- **On a phone** the networks run within the app, as there is no second process of it to be had. So only Commonty's own
+  files are opened there, each checked by its hash, and a lock ends a look midway. AuraFace takes half a gigabyte of
+  memory while it looks (SFace a third of that), so a phone with less than 4 GB, and a TV, only shows what others found.
 - **The look** (`photos_people_look.rs`) is a step for Photos' one background runner, not a runner. It says which photos
   it still wants, the newest first, takes each one's screen picture, and keeps what it made 64 photos at a time.
 - **Another model**: its numbers are kept beside those in use. When it has seen every photo it takes over and the old
@@ -173,3 +184,10 @@ in 200 wrong, is not proven yet**: that takes a set of photos whose people were 
 | A program reads names without leave | `photos_a_program_has_names_only_with_leave_and_never_numbers` |
 | A hidden person is named somewhere | `photos_a_hidden_person_is_named_nowhere_and_their_photos_stay` |
 | A face that was blurred or drawn over is seen in a circle | `photos_a_face_that_was_covered_is_in_no_circle` |
+| A file of one's own that is broken or no model | `a_file_that_is_no_model_is_said_and_changes_nothing` |
+| A lock leaves a picture with the model | `a_file_of_ones_own_looks_and_a_lock_ends_it_with_the_picture` |
+| Another file comes from the address of a listed one | `photos_peoples_model_waits_for_wifi_and_is_only_the_file_the_list_names` |
+| A phone's look goes on after a lock, or opens a file nobody vouches for | `what_looks_within_the_app_ends_with_the_lock_and_opens_no_file_of_ones_own` |
+
+**Not built**: looking on macOS, Windows and the iPhone, which show what another device found. The runner that calls the
+step is the search's.

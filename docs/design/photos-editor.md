@@ -136,10 +136,62 @@ Code: `core/photos/core/src/copies.rs` (which photo it is a copy of),
 `core/photos/store/src/copies.rs` (the copy, what is shared of it, the write-out),
 `app/photos/src/photos_saved.rs`.
 
+A copy whose original is deleted for good becomes a file of its own (`write_out`), without what
+its edit cut away or covered:
+- The library is read again from storage first, and the original's entry looked for there by name.
+  Where anything could not be read, nothing is written out until the next time.
+- What was edited meanwhile on another device is what is drawn. Where it changes while the file is
+  made, the file is let go of and the copy stays as it was, its pictures too.
+- The new file is marked to be freed until an entry names it, so one cut off half way goes with
+  the next freeing passes.
+- An edit belongs to the file it was drawn on. Two devices that left an entry with different files
+  are joined with the file, its size and its edit from the later one. The other file is named in
+  the entry (`fileInstead`) until it is seen that the first is stored: then it is freed. If the
+  first is not stored any more, the photo is shown from the other.
+- A file brought in again while only its edited copy is left gets an entry of its own.
+
 `photos.edit` takes two more: `to` ("library", or "album:<id>", which needs the right to add to
 it) and `another`, one more copy of a copy. It answers the copy's `id` and its `edit`.
 
 Built: the copy, its write-out, the picture to share, the save menu for the library and its own
-albums, `photos.edit` and the CLI. Not yet: shared albums in that menu, both as one in the
-timeline, many photos at once.
+albums, `photos.edit` and the CLI, and one photo's edit on many. Not yet: shared albums in that
+menu, both as one in the timeline.
 
+## Trimming a video
+
+A video's Edit opens one bar with two ends. What is between them is saved as a new video: a file
+and an entry of its own, with the date, place, caption and camera of the one it is cut from, and
+hidden where that is. It needs nothing of the other, so either can be deleted.
+
+Nothing is made again. The pictures and sounds go over byte for byte, with a new index:
+- It begins at a keyframe, a picture that stands by itself, so the left end goes from one to the
+  next. A phone makes one about each second. Pictures that come after the keyframe and are shown
+  before it lean on what is cut off, so they stay behind.
+- It ends where everything shown by then is in and nothing later. This can be some pictures after
+  the place asked for, where pictures are stored in another order than they are shown.
+- Nothing of what was cut off is in the file, but for the rest of a sound (about 20 ms) at
+  either end. A phone's own tracks of places and movements stay behind.
+- Refused in words: a video in pieces (fragmented), a locked one, one whose edit list has more
+  than one part or another speed, and one that is no MP4 or MOV.
+
+The file is read in parts of 4 MB at most, never whole where it is over 48 MB, and never written
+to the disk unsealed. Where no box answers, the new video is stored on this device and the next
+sync sends it.
+
+Code: `core/photos/core/src/trim.rs` (the index read and made anew), `core/photos/store/src/trimmed.rs`
+(the file and its entry), `app/photos/src/photos_trim.rs`, `app/web/screens/photos/trim.js`.
+
+`photos.edit { id, trim: { from, to } }` does the same for programs, in seconds, either left out.
+It answers the new video's `id` and where it begins and ends, in milliseconds. In the CLI:
+`commonty photos edit <id> --trim 2.5-10`.
+
+Checked with videos ffmpeg made, 8 s at 1280 x 720 (H.264 with no pictures out of order, HEVC
+with three in a row, both with AAC): every decoded picture of the cut is the very one of the
+source, in a row, by its hash. Making the new index took 1 ms. Not checked: a video off a real
+phone, one of several GB, slow motion, HDR.
+
+## What an edited photo's file carries
+
+A download, an export and what a program is given keep the date, the place, the camera and the
+caption (`exif::with_details`). What others are given keeps the date alone, so that a shared
+photo never tells where it was taken.

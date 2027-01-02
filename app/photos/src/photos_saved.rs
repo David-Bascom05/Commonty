@@ -47,6 +47,6 @@ pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
 /// the window: after Trash was emptied.
 pub(crate) fn alone(device: &Device) {
     let Ok(p) = library_of(device) else { return };
-    if p.read().orphans().is_empty() { return; }
+    if !commonty_photos_store::copies::waiting(&p.read()) { return; }
     device.behind("photos", move |s| { commonty_photos_store::copies::write_out_all(&p, &Store(s.device()), s.device(), commonty_app_device::device::now() as i64); });
 }

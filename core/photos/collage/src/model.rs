@@ -235,14 +235,14 @@ impl Node {
 }
 
 impl Frame {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if colour(&self.color).is_none() || !(0.0..=0.3).contains(&self.width) || !(0.0..=0.6).contains(&self.foot) { return Err("a bad frame".into()); }
         Ok(())
     }
 }
 
 impl Ground {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         let ok = match self {
             Ground::Color { color } => colour(color).is_some(),
             Ground::Fade { from, to, turn } => colour(from).is_some() && colour(to).is_some() && turn.is_finite(),
@@ -256,7 +256,7 @@ impl Ground {
 impl Tile {
     /// Its shape as edited: its width for a height of 1.
     pub fn aspect(&self) -> f32 { self.w as f32 / self.h as f32 }
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         let bad = |w: &str| Err(format!("a photo with a bad {w}"));
         if !an_id(&self.id) || !a_photo(&self.photo) || self.kept.as_ref().is_some_and(|k| !a_photo(k)) { return bad("name"); }
         if self.w == 0 || self.h == 0 || self.w > 200_000 || self.h > 200_000 { return bad("size"); }
@@ -277,7 +277,7 @@ impl Page {
     /// Which way it is shown: its template's name, "" for a plain grid.
     pub fn way(&self) -> &str { self.template.as_deref().unwrap_or("") }
 
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if !an_id(&self.id) || self.template.as_ref().is_some_and(|t| !an_id(t)) { return Err("a page with a bad name".into()); }
         if self.tiles.len() > crate::MOST_TILES || self.pieces.len() > 500 || self.areas.len() > 100 || self.was.len() > 60 { return Err("too much on one page".into()); }
         let mut ids = BTreeSet::new();

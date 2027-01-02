@@ -5,8 +5,8 @@
 
 import { el } from "../../kit/dom.js";
 import { moved, pieces, plainCurve, put, straight, taken } from "./sums.js";
+import { penOf } from "./phone.js";
 
-const SIDE = 190;
 const EACH = [["light", "Light"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]];
 
 export function curves(ed) {
@@ -51,14 +51,15 @@ export function curves(ed) {
 
       function show() {
         picks.forEach((b, i) => { b.ariaPressed = String(EACH[i][0] === which); b.classList.toggle("set", Boolean(ed.tool("curves")?.[EACH[i][0]])); });
-        const d = devicePixelRatio, g = canvas.getContext("2d"), p = points();
-        canvas.width = canvas.height = SIDE * d;
-        const look = getComputedStyle(board), to = ([x, y]) => [x * SIDE, (1 - y) * SIDE];
+        const d = devicePixelRatio, g = penOf(canvas), p = points(), [W, H] = [board.clientWidth, board.clientHeight];
+        canvas.width = W * d;
+        canvas.height = H * d;
+        const look = getComputedStyle(board), to = ([x, y]) => [x * W, (1 - y) * H];
         g.scale(d, d);
         g.lineWidth = 1;
         g.strokeStyle = look.borderColor;
         g.beginPath();
-        for (const n of [1, 2, 3]) { const v = Math.round((SIDE * n) / 4) + 0.5; g.moveTo(v, 0); g.lineTo(v, SIDE); g.moveTo(0, v); g.lineTo(SIDE, v); }
+        for (const n of [1, 2, 3]) { const x = Math.round((W * n) / 4) + 0.5, y = Math.round((H * n) / 4) + 0.5; g.moveTo(x, 0); g.lineTo(x, H); g.moveTo(0, y); g.lineTo(W, y); }
         g.stroke();
         g.strokeStyle = look.color;
         g.lineWidth = 2;
@@ -66,7 +67,7 @@ export function curves(ed) {
         g.moveTo(0, to(p[0])[1]);
         g.lineTo(...to(p[0]));
         for (const [, a, b, q] of pieces(p)) g.bezierCurveTo(...to(a), ...to(b), ...to(q));
-        g.lineTo(SIDE, to(p.at(-1))[1]);
+        g.lineTo(W, to(p.at(-1))[1]);
         g.stroke();
         board.dataset.of = which;
         // the same buttons stay while one is in hand

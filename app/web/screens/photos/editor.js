@@ -21,6 +21,7 @@ import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 import { TABS } from "./tabs.js";
 import { looked } from "./looked.js";
+import { penOf } from "./phone.js";
 
 // the room left around the photo, on the page
 const EDGE = 16;
@@ -34,6 +35,8 @@ export const photoEdit = {
   service: "Photos",
   // a phone's header has its back arrow here
   sub: true,
+  // it takes `p.handed` (below): whoever hands one asks first
+  handed: true,
   // whether something done here is not saved, for a lock, a close or a quit
   holds: () => Boolean(open?.unsaved()),
   // before a lock, a close or a quit: what is not saved is with the app
@@ -207,7 +210,7 @@ export const photoEdit = {
       const [w, h] = [stage.clientWidth, stage.clientHeight];
       const [pw, ph] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
-      const g = canvas.getContext("2d");
+      const g = penOf(canvas);
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, pw, ph);
       const on = { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio };
@@ -472,9 +475,10 @@ export const photoEdit = {
     const where = (button) => new Promise((answered, failed) => {
       if (!albums.length || !sendable(recipe)) { answered([]); return; }
       const to = (label, list) => ({ label, onpick: () => answered(list.map((a) => a.id)) });
-      import("../../kit/menu.js").then(({ menu }) => menu(button, [{ heading: "Save the copy" },
+      import("../../kit/menu.js").then(({ menu }) => over ? answered(null) : menu(button, [{ heading: "Save the copy" },
         ...(albums.length > 1 ? [to("In all its albums", albums)] : []), ...albums.map((a) => to(`In ${a.name}`, [a])),
-        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) })).catch(failed);
+        to("Only in my library", [])], { label: "Save the copy", align: "end", onclose: () => setTimeout(() => answered(null)) }))
+        .catch((e) => { fail(e); answered(null); });
     });
     // asked once at a time; closing the question is Keep editing
     let asking = null;
@@ -536,6 +540,7 @@ export const photoEdit = {
     document.addEventListener("keyup", keys);
     const seen = new ResizeObserver(fit);
     seen.observe(stage);
+    seen.observe(strip); // tools that come later take their room too
     photoEdit.leave = () => {
       stepped();
       if (due) draft();

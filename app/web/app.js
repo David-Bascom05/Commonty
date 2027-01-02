@@ -46,6 +46,7 @@ import * as backupScreens from "./screens/backups/backups.js";
 import * as mailSettingsScreens from "./screens/mail/settings.js";
 import * as dictationSettingsScreens from "./screens/dictation/settings.js";
 import * as translateScreens from "./screens/translate/translate.js";
+import * as photosSettingsScreens from "./screens/photos/settings.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
@@ -195,6 +196,7 @@ const screens = {
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...mailSettingsScreens.screens,
   ...dictationSettingsScreens.screens,
+  ...photosSettingsScreens.screens,
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
   ...pagesSettingsScreens.screens,

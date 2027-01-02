@@ -8,11 +8,13 @@
 //!   releases, taken only when it extends what was taken before
 //! - `store`: model files, hashed as they arrive, read only once checked
 //! - `fetch`: where a file's bytes come from (never trusted: the store checks)
+//! - `bring`: several files of one job, until somebody says stop
 //! - `backend`: what a loaded model looks like to everything above it
 //! - `sched`: one queue per device or box, by class, and the resident set
 
 pub mod asr_lang;
 pub mod backend;
+pub mod bring;
 pub mod fetch;
 pub mod list;
 pub mod sched;
@@ -22,6 +24,14 @@ pub mod store;
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(bytes))
+}
+
+/// The same of a file, read through
+pub fn sha256_of(from: &mut dyn std::io::Read) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    std::io::copy(from, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
 }
 
 pub(crate) fn is_hex(s: &str, len: usize) -> bool {

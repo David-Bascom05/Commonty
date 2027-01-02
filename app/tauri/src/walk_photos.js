@@ -248,7 +248,17 @@ window.__hands = (() => {
         const facts = $(".ph-facts").textContent;
         for (const [k, v] of [["Camera", "NIKON Z 50, "], ["", "f/6.3, 1/125, ISO 400"], ["Lens", "NIKKOR"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", ""], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
         must(!/program|from:/i.test(facts), "the details say where it came from");
-        must(await until(() => $(".ph-little[data-drawn] canvas")?.clientHeight > 100, 8000), "no small map");
+        // its land is seen, and not only a canvas there
+      const landed = () => {
+        const c = $(".ph-little[data-drawn] canvas");
+        if (!(c?.clientHeight > 100)) return false;
+        const small = Object.assign(document.createElement("canvas"), { width: 16, height: 8 }), g = small.getContext("2d");
+        g.drawImage(c, 0, 0, 16, 8);
+        const d = g.getImageData(0, 0, 16, 8).data, of = new Set();
+        for (let i = 0; i < d.length; i += 4) of.add(d[i + 3] ? `${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}` : "none");
+        return of.size > 1;
+      };
+      must(await until(landed, 8000), "no small map");
       } else wrong.push(`no details: ${$(".ph-facts")?.textContent}`);
       await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
       await key("0"); await until(() => !zoomed());

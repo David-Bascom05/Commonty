@@ -74,6 +74,15 @@ fn when(secs: u64) -> String {
 
 type Named = std::collections::BTreeMap<String, String>;
 
+// "2.5-10": from there to there in seconds, either left out
+fn trim_asked(v: &str) -> Result<Value, String> {
+    let n = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or("--trim takes seconds, such as 2.5-10");
+    let (from, to) = v.split_once('-').filter(|t| *t != ("", "")).ok_or("--trim takes seconds, such as 2.5-10")?;
+    let mut out = json!({});
+    for (k, s) in [("from", from), ("to", to)] { if !s.is_empty() { out[k] = n(s)?.into(); } }
+    Ok(out)
+}
+
 // The words and options that follow a command. An option its row in the
 // table does not name is refused, before the command does anything; `--`
 // ends the options, for a name that starts with a dash
@@ -1202,8 +1211,8 @@ fn photos(args: &[String]) -> Result<(), String> {
         "collage" => {
             let save = named.get("save").map(std::path::Path::new);
             let kind = save.map(|f| match f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"),
-                _ => Err("a collage is saved as .jpg, .png or .pdf"),
+                "jpg" | "jpeg" => Ok("jpeg"), "png" => Ok("png"), "pdf" => Ok("pdf"), "mp4" => Ok("mp4"),
+                _ => Err("a collage is saved as .jpg, .png, .pdf or .mp4"),
             }).transpose()?;
             // (said before one is made, not after)
             if let Some(f) = save.filter(|f| f.exists() && !named.contains_key("force")) { return Err(format!("{} is already there: add --force to replace it", f.display())); }
@@ -1289,6 +1298,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let v: serde_json::Value = serde_json::from_str(v).map_err(|_| format!("--{option} takes JSON"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v;
             }
+            if let Some(t) = named.get("trim") { tools.insert("trim".into(), trim_asked(t)?); }
             if let Some(like) = named.get("like") { tools.insert("like".into(), like.clone().into()); }
             if let Some(m) = marks(&named)? { tools.insert("marks".into(), m); }
             if let Some(p) = portrait(&named)? { tools.insert("portrait".into(), p); }
@@ -1381,6 +1391,41 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "similar" => {
+            let number = |k: &str| named.get(k).map(|l| l.parse().map_err(|_| format!("--{k} is a number"))).transpose();
+            let req = Request::PhotosSimilar { kind: named.get("kind").cloned(), limit: number("limit")?, skip: number("skip")? };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            for g in v["groups"].as_array().into_iter().flatten() {
+                let ids: Vec<&str> = g["photos"].as_array().into_iter().flatten().filter_map(|i| i.as_str()).collect();
+                say!("{}  {}  {}{}", g["kind"].as_str().unwrap_or(""), ids.len(), safe(g["why"].as_str().unwrap_or("")), if g["sure"] == false { "  (less sure)" } else { "" });
+                for id in ids {
+                    let said = if g["best"] == id { "  best" } else if g["go"].as_array().is_some_and(|l| l.iter().any(|x| x == id)) { "  may go" } else { "" };
+                    say!("  {id}{said}");
+                }
+            }
+            if v["more"] == true { eprintln!("(more: narrow it, raise --limit, or --skip these)"); }
+            if v["left"].as_u64().unwrap_or(0) > 0 { eprintln!("({} photos not looked at yet)", v["left"]); }
+            Ok(())
+        }
+        "compare" => {
+            let req = Request::PhotosCompare { ids: plain.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            for p in v["photos"].as_array().into_iter().flatten() {
+                say!("{}  {}  {}x{}  {} bytes  {}{}{}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64), p["width"], p["height"], p["bytes"],
+                    p["sharp"].as_f64().map_or("not measured".into(), |s| format!("sharp {s:.1}")), if p["favourite"] == true { "  favourite" } else { "" }, if p["edited"] == true { "  edited" } else { "" });
+            }
+            Ok(())
+        }
+        "propose" => {
+            let keep = named.get("keep").ok_or("say which to keep: --keep <id>")?.split(',').map(str::to_string).collect();
+            let req = Request::PhotosPropose { keep, go: plain.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} may go, once you approve it in Photos, Clean up", v["proposed"].as_u64().unwrap_or(0));
             Ok(())
         }
         "restore" | "favourite" | "archive" | "hide" => {
@@ -1786,6 +1831,12 @@ mod tests {
             { "kind": "upright", "from": [0.21, 0.9], "to": [0.24, 0.1] }, { "from": [0.1, 0.2], "to": [0.9, 0.2] }] }));
         assert_eq!(asked("x --guide off --frame off --straighten -2.5").unwrap(), json!({ "guides": [], "frame": null, "straighten": -2.5 }));
         for bad in ["--straighten left", "--guide 1,2,3", "--guide upright:a,b,c,d", "--frame 0,0,NaN,1", "--flip maybe"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_video_is_trimmed_from_and_to_seconds() {
+        assert_eq!(["2.5-10", "5-", "-30"].map(|s| trim_asked(s).unwrap()), [json!({ "from": 2.5, "to": 10.0 }), json!({ "from": 5.0 }), json!({ "to": 30.0 })]);
+        for bad in ["", "-", "5", "a-b", "1-2-3", "--3", "1-inf"] { assert!(trim_asked(bad).is_err(), "{bad}"); }
     }
 
     #[test]

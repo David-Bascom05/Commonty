@@ -329,6 +329,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosArchive { ids: Vec<String>, on: bool }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCollage(PhotosCollage)
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCollages { of: Option<String>, kind: Option<String>, page: Option<u64>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCompare { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosCutout(PhotosCutout)
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosEdit(PhotosEdit)
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosExport { album: Option<String>, from: Option<i64>, to: Option<i64>, text: Option<String>, all: bool}
@@ -343,8 +344,10 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosLooks { change: Option<LookChange>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosMemories { day: Option<String>, from: Option<String>, to: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosPeople
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosPropose { keep: Vec<String>, go: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosRestore { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosSelect(PhotosSelect)
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosSimilar { kind: Option<String>, limit: Option<u32>, skip: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosStickers
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosText { id: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosTrash { ids: Vec<String> }
@@ -449,6 +452,7 @@ crate::proto: pub const COPY_IN_FRONT: &str
 crate::proto: pub const FOUND_IN: [Service; 3]
 crate::proto: pub const IN_THE_APP: &str
 crate::proto: pub const MOST_BODY: usize
+crate::proto: pub const MOST_COMPARED: usize
 crate::proto: pub const MOST_DATA_FRAME: usize
 crate::proto: pub const MOST_FILE: u64
 crate::proto: pub const MOST_IDS: usize
@@ -459,6 +463,7 @@ crate::proto: pub const MOST_PHOTO: u64
 crate::proto: pub const MOST_SIGN: usize
 crate::proto: pub const MOST_WAIT: u32
 crate::proto: pub const PASSWORDS_CLOSED: &str
+crate::proto: pub const SIMILAR: [&str; 6]
 crate::proto: pub const VERSION: u32
 crate::proto: pub fn file_name(n: &str) -> Result<(), String>
 crate::proto: pub fn hidden(c: char) -> bool

@@ -1,6 +1,6 @@
 /* Photos: the timeline, viewer, editor, albums and settings */
 .ph-page { display: flex; flex: none; min-height: calc(100vh - var(--header)); }
-.ph-nav { flex: 0 0 240px; padding: 20px 12px; background: var(--paper); border-right: 1px solid var(--line); }
+.ph-nav { flex: 0 0 200px; padding: 20px 8px; background: var(--paper); border-right: 1px solid var(--line); }
 .ph-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
@@ -12,7 +12,7 @@
 .ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
 .ph-btn.primary { border: 0; background: var(--green); color: #fff; }
 /* its bar is always there: the rows are laid out for the width beside it */
-.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; }
+.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; touch-action: pan-y; } /* (a pinch is the size of its tiles, sizes.js, not the window's zoom) */
 .ph-sizer { position: relative; width: 100%; }
 /* the timeline fills the window: its scroll bar is the window's right edge,
    the photos keep their margin inside it */
@@ -50,7 +50,7 @@
 .ph-away h3 { margin: 18px 0 0; font-size: var(--t); }
 .ph-trouble { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: var(--t-sm); }
 .ph-add[hidden] { display: none; }
-@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 12px; right: 12px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
+@media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 8px; right: 8px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
 .ph-far { display: flex; flex-direction: column; gap: 8px; }
 .ph-far:empty { display: none; }
 .ph-far b { font-size: var(--t-lg); }
@@ -64,6 +64,9 @@
 .ph-date > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ph-date small { margin-left: 6px; color: var(--ink-4); font-size: var(--t-sm); font-weight: 400; }
 .ph-row { position: absolute; left: 0; right: 0; display: flex; gap: 4px; contain: strict; content-visibility: auto; }
+/* a finger is on the tile, not on its picture: that is taken out when a sharper
+   one comes, and the finger's moves would go with it */
+.ph-tile > :is(canvas, img) { pointer-events: none; }
 .ph-tile { position: relative; flex: none; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: transparent; cursor: pointer; }
 /* the keyboard's place, drawn inside the tile: seen on any photo, cut by no edge */
 .ph-tile:focus-visible { outline: 0; border-radius: 4px; }
@@ -87,6 +90,9 @@
 /* who added it, in the bar, and whether the person likes it */
 .ph-bar .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy-deep); }
 .ph-by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--head-ink); font-size: var(--t-sm); }
+.ph-share-box { display: flex; flex-direction: column; gap: 16px; }
+.ph-share-box p { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
+.ph-share-do { display: flex; justify-content: flex-end; }
 /* the details: three columns over the whole width, one on a phone */
 .ph-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding: 24px 32px 32px; }
 .ph-facts-part { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -198,6 +204,17 @@
 .ph-ed-strip { width: max-content; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: calc(100% - 176px); padding: 6px 8px; border-radius: var(--r-lg); background: var(--paper); box-shadow: var(--shadow-pop); }
 /* its width leaves Monty's corner free, the same on both sides */
 .ph-ed-strip:empty { display: none; }
+/* a video's trimmer: both ends on one bar, each a slider of its own */
+.ph-trims .ph-ed-stage { display: flex; align-items: center; justify-content: center; margin: 8px 16px 92px; } .ph-trims .ph-controls { display: none; } .ph-trims .ph-ed-top { grid-template-columns: 1fr auto; }
+.ph-trim { position: relative; width: min(560px, 60vw); height: 44px; margin: 0 8px; }
+.ph-trim::before { content: ""; position: absolute; left: 9px; right: 9px; top: 20px; height: 4px; border-radius: 2px; background: var(--edge); }
+.ph-trim i { position: absolute; top: 20px; height: 4px; background: var(--accent); }
+.ph-trim b { position: absolute; top: 12px; width: 2px; height: 20px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+.ph-ed-strip .ph-trim c-slider { position: absolute; inset: 10px 0 auto; width: auto; padding: 0; pointer-events: none; }
+.ph-trim c-slider input { pointer-events: none; }
+.ph-trim c-slider input::-webkit-slider-runnable-track { background: none; }
+.ph-trim c-slider input::-webkit-slider-thumb { pointer-events: auto; }
+.ph-trim-time { min-width: 108px; padding-right: 10px; text-align: right; font-size: var(--t-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Adjust: its groups, the group's tools, and what the picked one needs */
 .ph-adjust { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
 .ph-adjust .ph-groups { width: auto; gap: 20px; border: 0; }
@@ -207,7 +224,7 @@
 .ph-edit .ph-dot[aria-pressed="true"] { background: transparent; } .ph-dot[aria-pressed="true"] i { outline: 2px solid var(--ink); outline-offset: 3px; }
 .ph-dot.light { --c: #fff; } .ph-dot.red { --c: #e5484d; } .ph-dot.orange { --c: #f08c3a; } .ph-dot.yellow { --c: #e8c93a; } .ph-dot.green { --c: #43b05c; } .ph-dot.aqua { --c: #3bb8c0; } .ph-dot.blue { --c: #4a7df0; } .ph-dot.purple { --c: #9260e0; } .ph-dot.magenta { --c: #d84fb0; } /* the photo's own colours, by their names */
 .ph-curve { position: relative; flex: none; width: 192px; height: 192px; margin: 8px; border: 1px solid var(--line); color: var(--ink); cursor: crosshair; touch-action: none; }
-.ph-curve canvas { display: block; width: 190px; height: 190px; }
+.ph-curve canvas { display: block; width: 100%; height: 100%; }
 .ph-curve[data-of="red"] { color: #e5484d; } .ph-curve[data-of="green"] { color: #43b05c; } .ph-curve[data-of="blue"] { color: #4a7df0; } /* and their lines */
 .ph-curve button { position: absolute; width: 14px; height: 14px; margin: -7px; padding: 0; border: 2px solid currentColor; border-radius: 50%; background: var(--paper); color: inherit; cursor: grab; }
 .ph-curve button::after { content: ""; position: absolute; inset: -10px; }
@@ -244,8 +261,8 @@
 .ph-words-row { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .ph-words-row.ph-heads { flex: 1 0 100%; justify-content: safe center; }
 .ph-act.ph-word { width: auto; flex: none; padding: 0 12px; font: 600 var(--t-sm) var(--sans); white-space: nowrap; }
-.ph-act.ph-face { flex: none; padding: 2px; border-radius: 50%; }
-.ph-face canvas { width: 40px; height: 40px; border-radius: 50%; }
+.ph-act.ph-whom { flex: none; padding: 2px; border-radius: 50%; }
+.ph-whom canvas { width: 40px; height: 40px; border-radius: 50%; }
 .ph-words-row.ph-inks { gap: 8px; padding: 4px; }
 .ph-inks .c-swatch { width: 32px; height: 32px; }
 .ph-inks .c-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
@@ -259,7 +276,7 @@
 .ph-album .name { font-weight: 600; }
 .ph-album .meta { font-size: 13px; color: var(--ink-4); }
 .ph-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
-/* Import and Settings: the window's whole width and height, cards in
+/* Import and Backup: the window's whole width and height, cards in
    columns, the wide one taking what height is left */
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
@@ -269,7 +286,7 @@
 .ph-cards.import .ph-picked { min-width: 90px; }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
-/* Settings is higher than a low window: one page that scrolls */
+/* Backup is higher than a low window: one page that scrolls */
 .ph-page.ph-full.ph-grows { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
 .ph-grows .ph-main { height: auto; }
 .ph-cards.backup { grid-template-rows: 1fr auto; }
@@ -278,8 +295,7 @@
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
-.ph-switches { display: flex; flex-direction: column; gap: 14px; }
-.ph-switches .part { padding-left: 24px; }
+.ph-switches .part { padding-left: 52px; }
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
@@ -320,11 +336,16 @@
   .ph-timeline .ph-sizer { margin-right: 0; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
+  .ph-trims .ph-ed-stage { margin-bottom: 196px; }
+  .ph-trim { order: 9; flex: 1 0 100%; width: auto; } .ph-trim-time { margin-left: auto; }
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }
   .ph-dial { width: 140px; }
+  /* lower than wide, so the photo keeps half the height */
+  .ph-curve { width: 220px; height: 122px; margin: 6px 8px; } .ph-curves { padding: 0 0 2px; } .ph-curves .ph-dots { display: grid; grid-template-columns: 1fr 1fr; }
   .ph-mixer .ph-act { width: 32px; }
   .ph-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; } .ph-ed-strip .ph-three c-slider { width: auto; padding: 0 6px; }
   .ph-portrait .ph-words-row { justify-content: flex-start; }
+  .ph-portrait { row-gap: 2px; } .ph-words-row.ph-inks { padding-block: 2px; }
   .ph-portrait .ph-words-row, .ph-sided { flex: 1 0 100%; }
   .ph-sided c-slider, .ph-portrait > c-slider { flex: 1; min-width: 0; }
   .ph-angle { gap: 8px; padding: 0 4px; }
@@ -545,3 +566,4 @@
   .ph-mk-more .pc-text { width: 150px; }
   .ph-mk-more .pc-stickers { overflow: visible; max-width: none; }
 }
+@media (pointer: coarse) { .ph-ed-strip .ph-trim c-slider { top: 0; } .ph-trim::before { left: 12px; right: 12px; } }

@@ -636,6 +636,45 @@ parts.hands = async () => {
 
 // the one the strip is at, its details not read yet
 const HERE = "window.__dev.all.findIndex((e) => e.id === document.querySelector('.ph-when b')?.dataset.id)";
+// Two sizes of tile, and the photo under the hand stays under it
+parts.sizes = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 4000, years: 2 }), x = Math.round(size.width * 0.6), y = 420;
+    const across = "(() => { const r = [...document.querySelectorAll('.ph-row')].map((r) => r.children.length); return Math.max(...r); })()";
+    const under = `document.elementFromPoint(${x}, ${y})?.closest('.ph-tile')?.dataset.id ?? null`;
+    const [large, small] = size.coarse ? [2, 3] : [Math.floor((await p.run("document.querySelector('.ph-sizer').clientWidth")) / 180), Math.floor((await p.run("document.querySelector('.ph-sizer').clientWidth")) / 110)];
+    await p.settles(`${across} === ${size.coarse ? small : large}`, `first as it suits the window (${size.width})`);
+    // somewhere in the middle, with a photo under the hand
+    await p.run(`(async () => { const s = document.querySelector('.ph-scroll'); s.scrollTop = 9000; for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 30)); if (${under}) break; s.scrollTop += 25; } })()`);
+    const id = await p.run(under);
+    hold(id, "a photo is under the hand");
+    const turn = (by) => (size.coarse ? p.pinch([x, y], by > 0 ? 200 : 80, by > 0 ? 80 : 200)
+      : p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by, modifiers: 2 }));
+    if (size.coarse) { await turn(-120); await p.settles(`${across} === ${large}`, "fingers apart: larger"); }
+    else { await turn(120); await p.settles(`${across} === ${small}`, "Ctrl and the wheel: smaller"); }
+    await p.settles(`(() => { const t = document.querySelector('.ph-tile[data-id="${id}"]')?.getBoundingClientRect(); return Boolean(t) && t.top <= ${y} + 1 && t.bottom >= ${y} - 1; })()`, "the photo under the hand is still at its height");
+    await p.settles("[...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).every((t) => t.querySelector('canvas, img'))", "its pictures are there");
+    await p.picture("sizes");
+    hold(!await p.run("document.querySelector('.ph-viewer') || document.querySelector('.ph-tile.picked')"), "nothing opened, nothing taken");
+    if (!size.coarse) {
+      await new Promise((r) => setTimeout(r, 300));
+      const at = await p.run("document.querySelector('.ph-scroll').scrollTop");
+      await turn(120);
+      hold(await p.run(`${across} === ${small} && document.querySelector('.ph-scroll').scrollTop === ${at}`), "there is none smaller");
+      // the keys, and the photo with the focus keeps it
+      await p.run(`document.querySelector('.ph-tile[data-id="${id}"]').focus()`);
+      await p.key("+");
+      await p.settles(`${across} === ${large} && document.activeElement?.dataset.id === "${id}"`, "+ is larger, and the focus stays");
+      await p.key("-");
+      await p.settles(`${across} === ${small}`, "- is smaller");
+      // and it is kept for the next time
+      await p.run("document.querySelectorAll('.ph-nav button')[2].click()");
+      await p.settles(`document.querySelector('h1')?.textContent === 'Favourites' && ${across} === ${small}`, "the other views are as small");
+    }
+    await p.close();
+  }
+};
+
 // The small photos along the foot of an open one: the one shown in the middle,
 // a press goes to one, a drag and the wheel run along them, and none when the
 // bars are gone
@@ -823,6 +862,22 @@ parts.film = async () => {
   }
 };
 
+// Sharing one's own album: with whom, and what stays behind
+parts.sharebox = async () => {
+  for (const size of [WIDE, PHONE]) {
+    const p = await photos(size, { photos: 300, years: 1, org: true });
+    await p.run("import('./app.js').then((m) => m.go('photoAlbum', { album: window.__dev.albums[0].id }))");
+    await p.settles("[...document.querySelectorAll('button')].some((b) => b.ariaLabel === 'Share' && b.checkVisibility())", "an album of one's own");
+    await p.run("[...document.querySelectorAll('button')].find((b) => b.ariaLabel === 'Share' && b.checkVisibility()).click()");
+    await p.settles("document.querySelector('.ph-share-box')?.textContent.includes('The album moves there. Its cover stays behind.') && document.querySelector('.ph-share-box').textContent.includes('Our family')", "said before anything happens");
+    hold(await p.run("!window.__dev.asked.some((a) => a.do === 'sharedNew')"), "nothing yet");
+    await p.picture("sharebox");
+    await p.run("[...document.querySelectorAll('.ph-share-do button')][0].click()");
+    await p.settles("window.__dev.asked.some((a) => a.do === 'sharedNew' && a.org === 'o1')", "shared");
+    await p.close();
+  }
+};
+
 // The map: photos on it, a group's under it, and all of them again in a window
 // made narrow
 parts.map = async () => {
@@ -979,7 +1034,7 @@ parts.out = async () => {
   hold(await p.run("![...document.querySelectorAll('.ph-main button')].some((b) => b.offsetParent && !b.closest('.ph-first')) && !document.querySelector('.ph-main').innerText.includes('0 photos')"), "and nothing else");
   await p.picture("out-empty");
   await p.press("Back up a folder");
-  await p.settles("document.querySelector('.ph-head h1')?.textContent === 'Settings' && document.body.innerText.includes('Pictures')", "a folder picked, Backup shows it");
+  await p.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup' && document.body.innerText.includes('Pictures')", "a folder picked, Backup shows it");
   await p.picture("out-backup");
   await p.close();
   const f = await photos(WIDE, { empty: true }, "favourites");
@@ -1005,7 +1060,7 @@ parts.out = async () => {
   await q.press("More");
   await q.settles("window.__menu()[0]", "More opens");
   // (a menu on its way in has no words to see yet)
-  hold(await q.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Favourites,People,Collages,Archive,Clean up,Map,Hidden,Trash,Import,Settings,Ask Monty", "More has the rest");
+  hold(await q.run("window.__menu().map((b) => b.textContent.trim()).join()") === "Favourites,People,Collages,Archive,Clean up,Map,Hidden,Trash,Import,Backup,Ask Monty", "More has the rest");
   await q.picture("out-more");
   await q.run("[...document.querySelectorAll('[role=menu] button')].find((b) => b.innerText.trim() === 'Trash').click()");
   await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Trash' && document.querySelectorAll('.ph-left-days').length", "Trash opens, with the days each photo has left");
@@ -1018,7 +1073,7 @@ parts.out = async () => {
   await q.settles("document.activeElement?.type === 'search'", "Search goes to the field");
   await q.run("window.__dev.backup = null");
   await go(q, "photoSettings", {});
-  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Settings'", "Backup");
+  await q.settles("document.querySelector('.ph-head h1')?.textContent === 'Backup'", "Backup");
   await q.run("document.querySelector('.ph-phone c-toggle button').click()");
   await q.settles("document.querySelector('.ph-far b')?.textContent === '840 of 1,210 backed up'", "how far it is, first");
   await q.picture("out-backup");

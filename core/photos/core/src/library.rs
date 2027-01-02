@@ -222,9 +222,10 @@ impl Library {
         self.items.values().filter(|i| i.id != *id && i.content == me.content).map(|i| i.id).collect()
     }
 
-    /// An entry whose original is stored under this key, one in Trash too.
+    /// An entry whose original is stored under this key, one in Trash too. Not
+    /// an edited copy: it may become a file of its own, without the rest.
     pub fn holding(&self, content: &str) -> Option<[u8; 32]> {
-        self.items.values().find(|i| i.content == content).map(|i| i.id)
+        self.items.values().find(|i| i.content == content && crate::copies::original_of(i).is_none()).map(|i| i.id)
     }
 
     fn with(&mut self, id: &[u8; 32], f: impl FnOnce(&mut Item)) -> Result<(), String> {

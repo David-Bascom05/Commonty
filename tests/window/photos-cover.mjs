@@ -28,9 +28,9 @@ const LETTER = `(${() => {
   const core = window.__TAURI__.core, before = core.invoke;
   core.invoke = async (name, args) => {
     const a = args?.action;
-    if (name !== "photos" || !["words", "edits", "edit"].includes(a.do)) return before(name, args);
+    if (name !== "photos" || !["words", "edits", "copy"].includes(a.do)) return before(name, args);
     if (a.do === "edits") return { edits: null };
-    if (a.do === "edit") { dev.saved = a.recipe; return { ok: true }; }
+    if (a.do === "copy") { dev.saved = a.recipe; return { id: dev.all[2].id }; }
     dev.read = a.read;
     return a.id === id ? { edit: null, lines: lines.map(({ text, at, ends, sure, fits }) => ({ text, at, ends, sure, fits })) } : { edit: null, lines: [] };
   };

@@ -20,6 +20,7 @@ commonty-accounts-keys = { path = "../../core/accounts/keys" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-ai-reading = { path = "../../core/ai/reading" }
 commonty-ai-faces = { path = "../../core/ai/faces" }
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-people = { path = "../../core/photos/people" }
 commonty-feed = { path = "../../core/feed" }
 commonty-shared-notify = { path = "../shared/notify" }
@@ -27,7 +28,6 @@ commonty-fonts = { path = "../../core/fonts" }
 commonty-photos-collage = { path = "../../core/photos/collage" }
 commonty-photos-pieces = { path = "../../core/photos/pieces" }
 commonty-photos-core = { path = "../../core/photos/core" }
-commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-portrait = { path = "../../core/photos/portrait" }
 commonty-photos-import = { path = "../../core/photos/import" }
 commonty-photos-render = { path = "../../core/photos/render" }
@@ -48,8 +48,11 @@ zeroize = { version = "1", features = ["serde"] }
 
 # the model that finds things in a photo: on computers, where the engine is
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
-commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-photos-look = { path = "../../core/photos/look" }
+
+# People's model in a process of its own: Linux first
+[target.'cfg(target_os = "linux")'.dependencies]
+commonty-ai-device = { path = "../../core/ai/device" }
 
 [dev-dependencies]
 commonty-records-store = { path = "../../core/records/store" }
@@ -60,3 +63,10 @@ tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 commonty-photos-testing = { path = "../../core/photos/testing" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# the pinned test models and the process they run in (core/ai/engine/tests/common)
+commonty-ai-device = { path = "../../core/ai/device", features = ["testing"] }
+commonty-ai-engine = { path = "../../core/ai/engine" }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

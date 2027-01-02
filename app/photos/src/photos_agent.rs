@@ -127,13 +127,13 @@ pub fn allowed(s: &Sitting, program: &str) {
     for c in [originals(s), edits(s)].into_iter().flatten() { c.allowed(program); }
 }
 
-fn id_of(s: &str) -> Result<Key, String> {
+pub(crate) fn id_of(s: &str) -> Result<Key, String> {
     commonty_photos_core::fingerprint::parse(s).ok_or_else(|| "not a photo's id".into())
 }
 
 // what the grant reaches: None the whole library (shown, not in Trash),
 // else the photos of its albums
-fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<Key>> {
+pub(crate) fn reach(lib: &commonty_photos_store::Photos, grant: &Grant) -> Option<BTreeSet<Key>> {
     let albums = grant.albums.as_ref()?;
     Some(lib.albums_shown(false).into_iter().filter(|(k, _, _)| albums.contains(k)).flat_map(|(_, _, items)| items).collect())
 }
@@ -168,7 +168,7 @@ fn album_ok(grant: &Grant, album: &str) -> Result<(), String> {
     }
 }
 
-fn write_ok(grant: &Grant) -> Result<(), String> {
+pub(crate) fn write_ok(grant: &Grant) -> Result<(), String> {
     if grant.write { Ok(()) } else { Err("this program may only read Photos".into()) }
 }
 
@@ -263,7 +263,7 @@ fn people_ok(grant: &Grant) -> Result<(), String> {
     if grant.people { Ok(()) } else { Err("this program was not given the names of people".into()) }
 }
 
-fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
+pub(crate) fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
     json!({
         "id": hex::encode(i.id), "taken": i.taken, "name": i.name, "kind": i.kind,
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
@@ -551,13 +551,20 @@ impl PhotosAgentExt for Device {
                 }
                 if !e.also.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
+                if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
+                    if e.preview { return Err("a video has no preview here".into()); }
+                    let (from, to) = crate::photos_trim::asked(&e.tools)?;
+                    edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    // (the question may have stood long: still one it reaches)
+                    if reached(&p.read(), grant, &i).is_none() { return Err("no such photo".into()); }
+                    return crate::photos_trim::save(self, &i, from, to, e.album().map(String::from).as_slice(), false).map(Reply::Json);
+                }
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {
                     // (the library as it stands, held by nobody: however long
                     // a tool draws, nothing waits for it)
                     let lib = p.read();
                     let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                    if item.media == 1 { return Err("a video has no edits here".into()); }
                     if e.was.is_some_and(|n| n != edit_of(&item)) { return Err(changed()); }
                     let was = lib.edits(&i)?;
                     let mut to = was.edits.clone().unwrap_or_default();
@@ -631,6 +638,7 @@ impl PhotosAgentExt for Device {
                     Some(LookChange::Delete { look }) => filters::delete(&b, &look)?,
                 }))
             }
+            Request::PhotosSimilar { .. } | Request::PhotosCompare { .. } | Request::PhotosPropose { .. } => crate::photos_proposed::agent(self, req, grant),
             _ => Err("not a Photos request".into()),
         }
     }

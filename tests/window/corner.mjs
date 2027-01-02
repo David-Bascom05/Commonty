@@ -172,6 +172,13 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
       }
       if (!hold) await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     },
+    // two fingers either side of a place, from `a` pixels apart to `b`
+    pinch: async ([x, y], a, b) => {
+      const at = (d) => [-1, 1].map((k) => ({ x: Math.round(x + (k * d) / 2), y, id: k + 1 }));
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(a) });
+      for (let i = 1; i <= 12; i++) { await new Promise((r) => setTimeout(r, 16)); await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(a + ((b - a) * i) / 12) }); }
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
     lift: () => send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
     key: async (key, code, text) => {
       const k = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };

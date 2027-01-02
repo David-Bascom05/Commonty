@@ -1,6 +1,7 @@
 # commonty-ai-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod models
 crate: pub mod worker
+crate: pub use commonty_ai_engine::onnx::MOST_BYTES as MOST_MODEL
 crate::models: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Vec<Model>>
 crate::models: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Hardware
 crate::models: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Hardware :: pub gpu: Option<(String, u64)>

@@ -1220,6 +1220,12 @@ in
     cat log
     mv log $out
   '';
+  # the photo keeps its room in the editor on a phone (tests/window/photos-room.mjs)
+  photos-room-window = inBrowser "photos-room-window" [ ] ''
+    node ${./window}/photos-room.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # Cover text in Markup: shown, chosen and covered (tests/window/photos-cover.mjs)
   photos-cover-window = inBrowser "photos-cover-window" [ ] ''
     node ${./window}/photos-cover.mjs ${../app/web} "$chromium" > log

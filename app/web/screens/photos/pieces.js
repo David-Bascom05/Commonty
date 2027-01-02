@@ -3,6 +3,7 @@
 // device (commonty-photos-pieces), so it has the same pixels as the file.
 "use strict";
 
+import { ask } from "./collage/ask.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/tabs.js";
@@ -33,7 +34,6 @@ adopt("ph-pieces", `
 .pc-stickers button:hover, .pc-styles button:hover { border-color: var(--edge); background: var(--picked); }
 `);
 
-const ask = (action) => window.__TAURI__.core.invoke("photos", { action });
 export const newPieceId = () => `n${[...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 // Pictures of pieces, drawn once for what they look like and not for where

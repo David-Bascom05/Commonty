@@ -91,7 +91,7 @@ export function portrait(ed) {
 
   const word = (text, on, onclick, more = {}) => el("button", { type: "button", className: "ph-act ph-word", text, ariaPressed: String(on), onclick, ...more }); // a word in the strip, pressed or not
   function face(p) {
-    const b = iconButton(`Person ${p.person}`, "person", () => pick(p.person), { className: "ph-face" }), f = p.face;
+    const b = iconButton(`Person ${p.person}`, "person", () => pick(p.person), { className: "ph-whom" }), f = p.face;
     b.ariaPressed = String(who === p.person);
     if (f && picture) {
       const px = Math.round(FACE * devicePixelRatio), c = el("canvas", { width: px, height: px }), [w, h] = [picture.naturalWidth, picture.naturalHeight];

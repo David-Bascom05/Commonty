@@ -19,6 +19,7 @@ mod pdf;
 mod see;
 mod size;
 mod template;
+mod together;
 
 pub use arrange::{fill, Want};
 pub use cells::{cells, view_box, Cell, LEAST_CELL};
@@ -31,4 +32,5 @@ pub use pdf::pdf;
 pub use see::{see, Seen};
 pub use image::RgbImage;
 pub use size::{sizes, Named, Size, Unit};
+pub use together::{Book, MOST_BOOK, SEEN};
 pub use template::{template, templates, Template};

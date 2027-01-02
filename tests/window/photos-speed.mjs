@@ -1,6 +1,7 @@
 // How fast Photos opens and scrolls with 20,000 made-up photos, in numbers,
 // to set beside those of another version of the same pages:
-//   node photos-speed.mjs <app/web> <chromium>   (ONLY=computer or phone for one size)
+//   node photos-speed.mjs <app/web> <chromium>   (ONLY=computer or phone for one size,
+// TILES=small or large for one size of tile)
 // Chromium's own count of the page's work (script, style, layout), a frame.
 import { browser, page, serve } from "./corner.mjs";
 import { DEVICE } from "./photos-device.mjs";
@@ -13,6 +14,7 @@ const out = {};
 for (const [name, width, height] of [["computer", 1600, 900], ["phone", 390, 844]].filter(([n]) => (process.env.ONLY ?? n) === n)) {
   const p = await page(b, { width, height, script: DEVICE({ photos: 20000, years: 10 }) });
   await p.open(site.url);
+  if (process.env.TILES) { await p.run(`localStorage.setItem("photos.tiles", "${process.env.TILES}")`); await p.open(site.url); }
   await p.until("document.querySelector('.home-page .app')", "Home");
   await p.run("window.__dev.ready.then(() => 1)");
   await p.send("Performance.enable");

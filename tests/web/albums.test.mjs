@@ -27,6 +27,7 @@ const stands = {
   "photos/search.js": `export const searched = {};`,
   "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/sharebox.js": `export const shareBox = (album, orgs, share) => { globalThis.page.shareBox = { album, orgs, share }; };`,
   "photos/smallmap.js": `export const smallMap = () => null, letSmallGo = () => {};`,
   "photos/trouble.js": `export const trouble = (node, words) => { node.textContent = words; return node; };`,
   "photo/film.js": `export const filmBar = () => ({ el: globalThis.page.el("div"), leave() {} });`,
@@ -150,7 +151,7 @@ test("sharing tells the device what went, and says when the own album stays", as
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
   page.deletes = { kept: 1 };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.said.length, 1);
@@ -161,11 +162,11 @@ test("sharing fails part way: the person's own album stays, and it is one shared
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
   page.answers = { sharedAdd: () => { throw new Error("no box answers"); } };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), []);
   page.answers = {};
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1);

@@ -260,7 +260,7 @@ let
     pkgs.stdenv.mkDerivation {
       pname = "commonty-ai-engine-android-test";
       inherit version cargoDeps;
-      src = rustPkgs.cargoSource (import ./sources.nix ++ engine ++ [ ../core/ai/engine/tests ]);
+      src = rustPkgs.cargoSource (import ./sources.nix ++ engine ++ [ ../core/ai/engine/tests ../core/ai/faces/tests ]);
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
@@ -280,7 +280,7 @@ let
       };
       buildPhase = ''
         ${setup "arm64-v8a"}
-        cargo test --offline --frozen --target aarch64-linux-android -p commonty-ai-engine --test net
+        cargo test --offline --frozen --target aarch64-linux-android -p commonty-ai-engine -p commonty-ai-faces --test net --test models
       '';
       installPhase = "touch $out";
     };

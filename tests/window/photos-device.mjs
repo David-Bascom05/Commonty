@@ -42,7 +42,9 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const who = people ? ["Ada", "", "Bo", "", "Cy", "", ""].map((name, n) => ({ key: hex(700 + n, 32), name, n, hidden: false, photos: all.filter((e, k) => !e.media && (k + n * 3) % (4 + n) === 0).map((e) => e.id) })) : [];
   const placed = (id, p) => { const k = parseInt(id.slice(0, 16), 16), at = who.filter((x) => x.photos.includes(id)).indexOf(p); return { x: 0.08 + at * 0.2 + (k % 5) * 0.01, y: 0.3 + (k % 3) * 0.06, w: 0.12, h: 0.16 }; };
   let pairs = people ? [[0, 5], [1, 6], [2, 3]].map((p) => p.map((n) => who[n].key)) : [];
-  const dev = (window.__dev = { who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
+  const model = { on: people, looks: true, own: !phone, chosen: "a1", here: false, seen: 0, of: 3000, getting: { got: 120e6, size: 268e6 }, wifi: false, failed: null,
+    models: [{ id: "a1", name: "AuraFace", size: 260694151 }, { id: "b2", name: "SFace", size: 38696353 }] };
+  const dev = (window.__dev = { model, who, all, byId, albums, shared, asked: [], fail: null, searches: {}, backup, importing: null, today: last });
   const monthOf = (e) => { const d = new Date((e.taken + e.offset * 60) * 1000); return d.getUTCFullYear() * 100 + (e.sure === 6 ? 50 : e.sure > 3 ? 0 : d.getUTCMonth() + 1); };
   const dayOf = (e) => e.sure > 1 ? 0 : new Date((e.taken + e.offset * 60) * 1000).getUTCDate();
   const SHOWN = { timeline: (e) => !e.hidden && !e.trashed && !e.archived, archive: (e) => e.archived && !e.hidden && !e.trashed, favourites: (e) => e.favourite && !e.hidden && !e.trashed, hidden: (e) => e.hidden && !e.trashed, hiddenTrash: (e) => e.hidden && e.trashed, trash: (e) => e.trashed && !e.hidden };
@@ -81,6 +83,10 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const shown = (p) => ({ key: p.key, name: p.name, count: p.photos.length, cover: { photo: p.cover ?? p.photos[0], place: placed(p.cover ?? p.photos[0], p) }, hidden: p.hidden });
   const joins = new Map();
   const answers = {
+    memoriesAway: () => [],
+    peopleModel: () => model,
+    peopleModelChoose: (a) => Object.assign(model, { chosen: a.model, here: true, getting: null, seen: 1200 }),
+    peopleModelGive: () => { model.models.push({ id: "c3", name: "my faces.onnx", own: true }); return Object.assign(model, { chosen: "c3", here: true, getting: null, seen: 3000 }); },
     switches: () => [{ key: "people", name: "People", on: people }],
     people: (a) => ({ people: who.filter((p) => p.photos.length && p.hidden === Boolean(a.hidden)).sort((x, y) => Boolean(y.name) - Boolean(x.name) || y.photos.length - x.photos.length).map(shown), questions: answers.peopleSame().length, hidden: who.filter((p) => p.hidden).length }),
     person: (a) => { const p = person(a.key); if (!p?.photos.length) throw new Error("nobody is here any more"); return shown(p); },
@@ -108,7 +114,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
     trashDays: (a) => { dev.keeps = a.days; return { ok: true }; },
     add: () => [],
     albums: () => albums.map((a) => ({ id: a.id, name: a.name, count: a.items.length, cover: a.items[0] ?? null, items: a.items, from: byId.get(a.items.at(-1))?.taken, to: byId.get(a.items[0])?.taken })),
-    album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },
+    album: (a) => { const x = albums.find((y) => y.id === a.album); return { id: x.id, name: x.name, about: "", cover: x.items[0], chosen: true, manual: false, entries: x.items.map((i) => ({ ...given(byId.get(i)), month: monthOf(byId.get(i)) })) }; },
     albumNew: (a) => { albums.unshift({ id: a.album, name: a.name, items: [] }); return { ok: true }; },
     albumAdd: (a) => { const x = albums.find((y) => y.id === a.album); for (const i of a.ids) if (!x.items.includes(i)) x.items.push(i); return { ok: true }; },
     albumRemove: (a) => { const x = albums.find((y) => y.id === a.album); x.items = x.items.filter((i) => !a.ids.includes(i)); return { ok: true }; },
@@ -171,7 +177,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, args) => {
     if (name === "status") return { setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {}, canScan: phone, organisations: org };
     if (name === "org" && args.action?.do === "spaces") return { current: "", spaces: [{ id: "", title: "ann", sections: ["photos"] }, ...(org ? [{ id: "o1", title: "Our family", sections: ["photos"] }] : [])] };
-    if (name === "org") return org ? [{ org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
+    if (name === "org") return org ? [{ id: "o1", org: "o1", title: "Our family", sections: ["photos"], people: 4 }] : [];
     if (name !== "photos") return new Promise(() => {});
     const a = args.action;
     dev.asked.push(a);
@@ -215,7 +221,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
   const of = (id) => parseInt(id.slice(0, 16), 16) - 1;
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
-    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?)\/([0-9a-f]{64})/.exec(url);
+    const at = /\/(?:v\/(\d+)x(\d+)|s|g2?|l\/\d+)\/([0-9a-f]{64})/.exec(url);
     if (!at) return src.set.call(this, url);
     if (at[1]) (dev.views ??= []).push(`${at[1]}x${at[2]}`);
     const e = byId.get(at[3]), k = at[1] ? Math.min(at[1] / e.w, at[2] / e.h) : 0.1;

@@ -35,9 +35,10 @@ crate::find: impl Faces for Ready
 crate::find: impl Finder
 crate::find: impl Finder :: pub fn look(&mut self, picture: &Picture, points: Points) -> Result<Vec<Found>, String>
 crate::find: impl Finder :: pub fn open(finder: &[u8], points: &[u8], threads: u32) -> Result<Finder, String>
+crate::find: impl Finder :: pub fn until(finder: &[u8], points: &[u8], threads: u32, stop: Arc<AtomicBool>) -> Result<Finder, String>
 crate::find: impl Found
 crate::find: impl Ready
-crate::find: impl Ready :: pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: &[u8], known: Option<(Wants, Likeness)>, threads: u32) -> Result<Ready, String>
+crate::find: impl Ready :: pub fn open(id: &str, finder: &[u8], points: &[u8], numbers: Vec<u8>, known: Option<(Wants, Likeness)>, threads: u32, stop: Arc<AtomicBool>) -> Result<Ready, String>
 crate::find: pub const MOST: usize
 crate::find: pub struct Finder
 crate::find: pub struct Ready

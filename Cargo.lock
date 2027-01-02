@@ -1886,6 +1886,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
  "zstd",
 ]
@@ -2234,6 +2236,8 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-device",
+ "commonty-ai-engine",
  "commonty-ai-faces",
  "commonty-ai-reading",
  "commonty-ai-runtime",
@@ -2270,6 +2274,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "ureq",
  "zeroize",
  "zip",
 ]

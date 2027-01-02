@@ -10,7 +10,7 @@ import "../../kit/pin.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, when, status, take, refresh, settingsWrite } from "../../app.js";
+import { invoke, go, fail, toast, when, status, take, refresh } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 export const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -28,6 +28,7 @@ import "./archive.js";
 import { lines, dayName, today } from "./days.js";
 import { rail } from "./rail.js";
 import { andSimilar, countOn } from "./series.js";
+import { columns, photoAt, rowOf, zooms } from "./sizes.js";
 import { saver } from "./many.js";
 import "./corrections.js";
 import { photo } from "./viewer.js";
@@ -35,12 +36,10 @@ import { sharedPhoto } from "./sharedphoto.js";
 import { giving, words } from "./giving.js";
 import { squares as grid } from "./squares.js";
 import { watched } from "../../shared/take/watched.js";
-import { noteSwitches } from "../../shared/notify/switches.js";
 import { bell, visit } from "./news.js";
 import { talk, counts as talkCounts } from "./talk.js";
 import { onPhone, phoneBackup } from "./phone.js";
-import { switches } from "./switches.js";
-import { awayList, memoriesRow, photoMemory } from "./memories.js";
+import { memoriesRow, photoMemory } from "./memories.js";
 import { firstRun, going } from "./out.js";
 import { trashDays } from "./trash.js";
 import { photoEdit } from "./editor.js";
@@ -49,6 +48,8 @@ import { photoCollage } from "./collage/collage.js";
 import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
 import { elsewhere } from "../../one-search.js";
+import { photoTogether, togetherButton } from "./collage/together.js";
+import { photoTrim } from "./trim.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
 import { day, heading as monthName, told as inWords, under, SURE } from "./said.js";
 import { walks } from "./keys.js";
@@ -401,8 +402,7 @@ export function warm() {
   warmedAt = performance.now();
   invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }).then((o) => {
     if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-    const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
-    const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
+    const cols = columns(innerWidth, innerWidth < 600), rows = Math.ceil((innerHeight * cols) / innerWidth) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
     const first = noted(o.first?.entries ?? []).slice(0, cols * rows);
     for (const e of first) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
@@ -430,7 +430,7 @@ const VIEWS = [
   { key: "hidden", label: "Hidden", icon: "lock", apart: true },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "download", monty: "photos.import-tab" },
-  { key: "settings", label: "Settings", icon: "gear" },
+  { key: "settings", label: "Backup", icon: "upload" },
 ];
 
 // Hidden (photos.md, Browsing): opened only after the device's own check,
@@ -523,6 +523,7 @@ export function side(at) {
 export const photos = {
   frame: "app",
   service: "Photos",
+  settings: "photosSettings",
   ...searched,
   render(p) {
     // a notice's place is the album it is about (photos_news.rs)
@@ -641,7 +642,7 @@ export const photos = {
     function build() {
       builtFor = sizer.clientWidth;
       const w = sizer.clientWidth;
-      cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
+      cols = columns(w, phoneish());
       tile = Math.floor((w - GAP * (cols - 1)) / cols);
       layout = [];
       let y = memories?.high() ?? 0;
@@ -692,6 +693,19 @@ export const photos = {
       build();
     }) : null;
     const phoneish = () => scroller.clientWidth < 600;
+    // the other size of tile: the photo under the hand stays under it, or with
+    // the keys the one in the middle
+    zooms(scroller, { phone: phoneish, change: (x, y) => {
+      if (!layout.length) return;
+      const box = scroller.getBoundingClientRect(), down = (y ?? box.top + box.height / 2) - box.top, top = scroller.scrollTop + down;
+      const held = photoAt(layout, find(top), (x ?? box.left) - box.left, top, tile, GAP), focus = walk.held();
+      build();
+      const r = held && rowOf(layout, held);
+      if (r) scroller.scrollTop = Math.max(0, r.top + held.part * tile - down);
+      if (focus) walk.hold(focus);
+      clearTimeout(settle);
+      settle = setTimeout(onScreen, 80);
+    } });
 
     // how many photos the layout has on the screen now, drawn or not (the walk)
     window.__photos.due = () => layout.reduce((n, r) => n + (r.kind === "row" && r.top + tile > scroller.scrollTop && r.top < scroller.scrollTop + scroller.clientHeight ? r.n : 0), 0);
@@ -1252,6 +1266,7 @@ export const photoShared = {
         selecting || !v ? null : ring,
         space && v?.entries.length && !selecting ? act(own ? "Everyone's" : "Yours", () => { own = !own; draw(); }) : null,
         space && v?.canAdd && !selecting ? act("Add automatically", () => giving(album, tookGiving)) : null,
+        !selecting && entries.length ? togetherButton(act, album, p) : null,
         // a space's people are managed in Settings
         space ? null : act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: !v ? "" : own ? "None of your photos are here" : space ? "No photos here yet" : "No photos in this album yet" })); return; }
@@ -1402,19 +1417,11 @@ export const photoSettings = {
     backup.dataset.monty = "photos.backup-panel";
     const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))));
     onDevice.classList.add("wide");
-    const by = switches({ fail, ask: (action) => invoke("photos", { action }), some: (yes) => { itself.hidden = !yes; } });
-    const away = awayList();
-    const itself = card("Done by itself", by.body, away.body);
-    itself.classList.add("wide");
-    itself.hidden = true;
-    ready().then(() => { by.start(); away.start(); });
     return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Settings" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Backup" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
-        itself,
-        ...(onPhone() ? [] : [card("Export", el("p", { text: "Your photos as ordinary files, in zips." }), el("div", { className: "ph-tools" }, el("c-button", { label: "Export", variant: "secondary", onclick: () => go("photoExport") })))]),
-        card("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) })))));
+        ...(onPhone() ? [] : [card("Export", el("p", { text: "Your photos as ordinary files, in zips." }), el("div", { className: "ph-tools" }, el("c-button", { label: "Export", variant: "secondary", onclick: () => go("photoExport") })))]))));
   },
 };
 
@@ -1540,4 +1547,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoCompare, photoClean, photoCollage, photoCollages, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };
+export const screens = { photos, photo, photoEdit, photoTrim, photoCompare, photoClean, photoCollage, photoCollages, photoTogether, photoAlbums, photoAlbum, photoShared, photoPeople, photoSame, sharedPhoto, photoSettings, photoImport, photoExport, photoMap, photoMemory };

@@ -18,6 +18,7 @@ If a photo that goes has a place, a caption or an album that the kept one lacks,
 
 ## What you find there
 
+- **Proposed**: what a program on this computer suggests, when there is any. Tick a group to agree.
 - **Copies**: the same picture, smaller or saved again.
 - **Series**: shots of one moment.
 - **Edited copies**: an edited photo and its original. Nothing is faded: you say which goes.

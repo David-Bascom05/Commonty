@@ -13,6 +13,7 @@ export const PLACES = {
   "photos.timeline": ["photos", {}],
   "photos.favourites": ["photos", { view: "favourites" }],
   "photos.archived": ["photos", { view: "archive" }],
+  "photos.clean": ["photoClean", {}],
   "photos.hidden": ["photos", { view: "hidden" }],
   "photos.trash": ["photos", { view: "trash" }],
   "photos.albums": ["photoAlbums", {}],

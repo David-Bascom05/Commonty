@@ -33,7 +33,7 @@ mod text;
 pub mod warp;
 pub use deep::Deep;
 pub use background::{cutout, stays};
-pub use edit::{drawn, drawn_with, edited, edited_of, edited_with, source};
+pub use edit::{drawn, drawn_on, drawn_with, edited, edited_of, edited_with, source};
 pub use filters::looks_sheet;
 pub use image::RgbImage;
 pub use looked::Looked;

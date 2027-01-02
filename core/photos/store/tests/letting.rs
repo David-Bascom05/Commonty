@@ -53,6 +53,9 @@ fn an_original_goes_after_cores_hold_and_only_with_everybody_heard() {
     b.deaf.store(true, SeqCst);
     assert_eq!(daily(&one, &b, T, 60), (0, None), "not everybody was heard");
     b.deaf.store(false, SeqCst);
+    b.half.store(true, SeqCst);
+    assert_eq!(run(&one, &b, T + 61 * DAY).unwrap().originals, 0, "nor at the one sync that counts");
+    b.half.store(false, SeqCst);
     assert_eq!(run(&one, &b, T + 61 * DAY).unwrap(), Freed { originals: 1, ..Freed::default() });
     assert_eq!(originals(&b), 1);
     assert_eq!(one.original(&b, &y, false).unwrap(), jpeg(2));
@@ -276,6 +279,10 @@ fn a_device_long_away_puts_back_and_the_original_comes_from_the_history() {
     // never taken for it
     let name = b.of().iter().find(|(n, f)| n.starts_with("photos/o/") && f.now.is_none()).unwrap().0.clone();
     b.put(&name, &[b.get(&b.names().into_iter().find(|n| n.starts_with("photos/o/")).unwrap()).unwrap(), vec![1]].concat()).unwrap();
+    // another whole file, as long as this one
+    let mut other = jpeg(1);
+    *other.last_mut().unwrap() ^= 1;
+    b.put(&name, &commonty_photos_core::kept::keep(&other, &[])).unwrap();
     b.delete(&name).unwrap();
     b.deaf.store(true, SeqCst);
     assert_eq!(run(&one, &b, T + 62 * DAY).unwrap().back, 0, "it may be on its way");

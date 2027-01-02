@@ -34,6 +34,7 @@ crate: pub mod photos_named
 crate: pub mod photos_on_tv
 crate: pub mod photos_people
 crate: pub mod photos_people_look
+crate: pub mod photos_people_model
 crate: pub mod photos_phone
 crate: pub mod photos_portrait
 crate: pub mod photos_search
@@ -42,6 +43,7 @@ crate: pub mod photos_similar
 crate: pub mod photos_switches
 crate: pub mod photos_talk
 crate: pub mod photos_towns
+crate: pub mod photos_trim
 crate: pub mod photos_words
 crate: pub mod photos_zoom
 crate: pub mod prelude
@@ -185,6 +187,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_mine(&self) -> Resu
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_put(&self, ns: &Namespace, adding: bool, ids: &[Key], drawn: Option<Pictures>) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_space<T>(&self, album: &str, writing: bool, f: &mut dyn FnMut(&mut dyn album::Space) -> Result<T, String>) -> Result<T, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8])
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep_named(&self, name: &str, bytes: &[u8])
@@ -202,7 +205,9 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_clean: impl<'a> Offer<'a>
 crate::photos_clean: pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &Value) -> Result<Value, String>
+crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn film_with(d: &Device, a: &Value, music: &std::path::Path) -> Result<Vec<u8>, String>
 crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
 crate::photos_collage: impl Kept for From<'_>
 crate::photos_collage: impl OfSitting for Held
@@ -228,6 +233,38 @@ crate::photos_collage_agent: pub fn file(d: &Device, grant: &Grant, id: &str, ki
 crate::photos_collage_agent: pub fn list(d: &Device, grant: &Grant, of: Option<&str>) -> Result<Value, String>
 crate::photos_collage_agent: pub fn make(d: &Device, grant: &Grant, ask: &PhotosCollage) -> Result<Value, String>
 crate::photos_collage_agent: pub fn stickers(d: &Device, grant: &Grant) -> Value
+crate::photos_collage_film: impl Kept for First<'_>
+crate::photos_collage_film: impl Kept for Now<'_>
+crate::photos_collage_film: impl Shelf for First<'_>
+crate::photos_collage_film: impl Shelf for Now<'_>
+crate::photos_collage_film: impl Sources for First<'_>
+crate::photos_collage_film: impl Sources for Now<'_>
+crate::photos_collage_film: impl commonty_app_device::sitting::OfSitting for One
+crate::photos_collage_film: pub const MOST: usize
+crate::photos_collage_film: pub const STILL: &str
+crate::photos_collage_film: pub fn make(d: &Device, c: &Collage, f: Film, open: bool) -> Result<Vec<u8>, String>
+crate::photos_collage_film: pub fn moves(d: &Device, c: &Collage, open: bool) -> (usize, bool)
+crate::photos_collage_film: pub struct Film
+crate::photos_collage_film: pub struct Film :: pub music: Option<Vec<u8>>
+crate::photos_collage_film: pub struct Film :: pub page: Option<u64>
+crate::photos_collage_film: pub struct Film :: pub small: bool
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub h: u32
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub taken: i64
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub video: bool
+crate::photos_collage_together: #[derive(Clone, Copy)] pub struct Its :: pub w: u32
+crate::photos_collage_together: impl In
+crate::photos_collage_together: impl In :: pub fn new(d: &Device, album: &str) -> Result<In, String>
+crate::photos_collage_together: impl In :: pub fn picture(&self, d: &Device, photo: &str, large: bool) -> Result<Vec<u8>, String>
+crate::photos_collage_together: impl In :: pub fn sticker(&self, d: &Device, of: &str) -> Option<Vec<u8>>
+crate::photos_collage_together: impl OfSitting for Hand
+crate::photos_collage_together: pub fn list(d: &Device, album: &str, fresh: bool) -> Result<Value, String>
+crate::photos_collage_together: pub fn read(d: &Device, album: &str, id: &str) -> Result<Collage, String>
+crate::photos_collage_together: pub fn remove(d: &Device, album: &str, id: &str) -> Result<(), String>
+crate::photos_collage_together: pub fn save(d: &Device, album: &str, id: &str, was: Option<&Collage>, mut to: Collage) -> Result<Collage, String>
+crate::photos_collage_together: pub struct In
+crate::photos_collage_together: pub struct In :: pub album: String
+crate::photos_collage_together: pub struct In :: pub photos: HashMap<String, Its>
 crate::photos_compare: impl Default for Several<Deep>
 crate::photos_compare: impl<T> Several<T>
 crate::photos_compare: impl<T> Several<T> :: pub fn clear(&self)
@@ -452,6 +489,9 @@ crate::photos_people: impl Held
 crate::photos_people: impl Part for Held
 crate::photos_people: pub const KEY: &str
 crate::photos_people: pub fn ask(device: &Device, what: &str, a: &Value) -> Result<Value, String>
+crate::photos_people_look: #[derive(Debug)] pub enum Blind
+crate::photos_people_look: #[derive(Debug)] pub enum Blind :: Gone(String)
+crate::photos_people_look: #[derive(Debug)] pub enum Blind :: Photo(String)
 crate::photos_people_look: impl Step
 crate::photos_people_look: impl Step :: pub fn begin(device: &Device) -> Result<Option<Step>, String>
 crate::photos_people_look: impl Step :: pub fn keep(&mut self, device: &Device) -> Result<(), String>
@@ -461,7 +501,19 @@ crate::photos_people_look: pub struct Step
 crate::photos_people_look: pub struct Step :: pub model: String
 crate::photos_people_look: pub trait Eyes
 crate::photos_people_look: pub trait Eyes :: fn id(&self) -> &str
-crate::photos_people_look: pub trait Eyes :: fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, String>
+crate::photos_people_look: pub trait Eyes :: fn look(&mut self, w: usize, h: usize, rgb: &[u8]) -> Result<Vec<Face>, Blind>
+crate::photos_people_model: #[cfg(not(target_os = "linux"))] pub fn give(_: &Device, _: &commonty_shared_take::picked::Picked) -> Result<Value, String>
+crate::photos_people_model: #[cfg(target_os = "linux")] pub fn give(device: &Device, file: &commonty_shared_take::picked::Picked) -> Result<Value, String>
+crate::photos_people_model: impl Default for Here
+crate::photos_people_model: impl Eyes for Within
+crate::photos_people_model: impl Here
+crate::photos_people_model: impl Part for Here
+crate::photos_people_model: pub fn eyes(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String>
+crate::photos_people_model: pub fn within(device: &Device, model: &str) -> Result<Option<Box<dyn Eyes>>, String>
+crate::photos_people_model::process: impl Drop for Process
+crate::photos_people_model::process: impl Eyes for Process
+crate::photos_people_model::process: impl Process
+crate::photos_people_model::process: pub fn eyes(device: &Device, model: &str) -> Result<Box<dyn Eyes>, String>
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone

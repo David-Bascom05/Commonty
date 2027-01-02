@@ -55,18 +55,15 @@ pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &
         see(lib, &groups, action["on"] != false)?;
         return Ok(json!({ "ok": true }));
     }
-    let seen = seen(lib);
-    // not known who has which: then nothing is marked beforehand
-    let known = shared(device).or_else(|| { device.shared_refresh().ok()?; shared(device) });
-    let spared = Spared::of(lib.library(), known.iter().flatten().copied());
-    let sets = |kind| {
-        let mut all = looks.known(lib, |seen, closer| clean::sets(lib.library(), kind, seen, closer, &spared));
-        if kind.together() { all.retain(|s| !seen.contains(&mark(&s.ids))); }
-        if known.is_none() { for s in &mut all { s.go.clear(); } }
-        all
-    };
+    let offer = Offer::now(device, lib, looks);
+    let sets = |kind| offer.sets(kind);
     match what {
-        "clean" => Ok(json!({ "kinds": Kind::ALL.iter().map(|(kind, key)| said(lib, key, &sets(*kind))).collect::<Vec<_>>(), "left": looks.found_left(lib) })),
+        "clean" => {
+            let proposed = offer.proposed();
+            let kinds = (!proposed.is_empty()).then(|| said(lib, PROPOSED, &proposed)).into_iter().chain(Kind::ALL.iter().map(|(kind, key)| said(lib, key, &sets(*kind))));
+            Ok(json!({ "kinds": kinds.collect::<Vec<_>>(), "left": looks.found_left(lib) }))
+        }
+        "cleanSets" if action["kind"] == PROPOSED => Ok(json!({ "more": 0, "sets": offer.proposed().iter().map(set).collect::<Vec<_>>() })),
         "cleanSets" => {
             let kind = action["kind"].as_str().and_then(Kind::named).ok_or("no such kind")?;
             let all = match action["album"].as_str() {
@@ -82,6 +79,32 @@ pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &
             Ok(json!({ "more": all.len() - some.len(), "sets": some }))
         }
         _ => Err("no such request".into()),
+    }
+}
+
+const PROPOSED: &str = "proposed";
+
+/// What Clean up offers of a library now, to the page and to programs alike.
+pub(crate) struct Offer<'a> { lib: &'a Photos, looks: &'a Looks, seen: HashSet<Mark>, spared: Spared, known: bool }
+impl<'a> Offer<'a> {
+    pub(crate) fn now(device: &Device, lib: &'a Photos, looks: &'a Looks) -> Offer<'a> {
+        let known = shared(device).or_else(|| { device.shared_refresh().ok()?; shared(device) });
+        Offer { lib, looks, seen: seen(lib), spared: Spared::of(lib.library(), known.iter().flatten().copied()), known: known.is_some() }
+    }
+    pub(crate) fn sets(&self, kind: Kind) -> Vec<Set> {
+        let mut all = self.looks.known(self.lib, |seen, closer| clean::sets(self.lib.library(), kind, seen, closer, &self.spared));
+        if kind.together() { all.retain(|s| !self.seen.contains(&mark(&s.ids))); }
+        // not known who has which: then nothing is marked beforehand
+        if !self.known { for s in &mut all { s.go.clear(); } }
+        all
+    }
+    // what programs proposed: never sure, so that a person looks
+    // at each, and never marking what only a person marks
+    fn proposed(&self) -> Vec<Set> {
+        crate::photos_proposed::waiting(self.lib).into_iter().filter(|(keep, go)| !self.seen.contains(&mark(&[keep.as_slice(), go].concat()))).map(|(keep, go)| {
+            let marked = go.iter().filter(|i| self.known && !self.spared.has(i)).copied().collect();
+            Set { best: keep.first().copied(), ids: [keep, go].concat(), go: marked, sure: false }
+        }).collect()
     }
 }
 

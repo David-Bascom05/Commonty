@@ -2,7 +2,7 @@
 //! with the edit, over the original's stored bytes; the picture that is shared
 //! of it; and the file of its own it becomes when its original is gone.
 use crate::facts::Edits;
-use crate::library::{half_name, make, screen_name, store, Ready, Upload};
+use crate::library::{half_name, make, original, screen_name, store, Ready, Upload};
 use crate::{Added, Blobs, Given, Photos, Shared};
 use commonty_photos_core::{copies, exif, library::Item, recipe::Recipe};
 use commonty_photos_core::pack::Size;
@@ -73,44 +73,78 @@ impl Photos {
         }
     }
 
-    /// Copies whose original is gone for good: each is to be `write_out`. None
-    /// while something of the library could not be read: it may be there.
+    /// Copies whose original is surely gone for good, and those with an edit of
+    /// the file they were before they had their own: each is to be `write_out`.
+    /// None while something of the library could not be read.
     pub fn orphans(&self) -> Vec<[u8; 32]> {
         if self.unread() > 0 { return Vec::new(); }
-        self.library().items.values().filter(|i| copies::original_of(i).is_some_and(|o| self.library().get(&o).is_none())).map(|i| i.id).collect()
+        let gone = |o: [u8; 32]| self.library().get(&o).is_none() && self.facts.is_gone(&o).unwrap_or(false);
+        let mut all: Vec<[u8; 32]> = self.library().items.values().filter(|i| copies::original_of(i).is_some_and(gone)).map(|i| i.id).collect();
+        all.extend(self.facts.redrawn().unwrap_or_default());
+        all
     }
 }
+
+fn stored(b: &dyn Blobs, content: &str) -> Result<bool, String> { let name = original(content); Ok(b.list(&name)?.iter().any(|(n, _)| *n == name)) }
 
 /// A copy whose original is gone becomes a photo by itself: the picture drawn
 /// with its edit is its original from now on, and what was stored of the old
 /// one goes with the photo it was of (letting.rs). Done again from the start
-/// where it was cut off. Whether it was done: not where it changed meanwhile.
+/// where it was cut off. Whether it was done: not where it changed meanwhile,
+/// or its original is still in the library.
 pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], now: i64) -> Result<bool, String> {
     let lib = p.read();
-    let Some(was) = lib.get(id, true).cloned() else { return Ok(false) };
+    // as the records have it, not as this device last looked
+    let Some(was) = lib.facts.read(|db| crate::facts::one(db, id))? else { return Ok(false) };
+    match copies::original_of(&was) {
+        Some(of) => if !lib.facts.is_gone(&of)? { return Ok(false); },
+        None => {
+            if !lib.facts.redrawn()?.contains(id) { return Ok(false); }
+            // gone meanwhile: the next pass puts it back, or takes the edit off (letting.rs)
+            if !stored(b, &was.content)? { return Ok(false); }
+        }
+    }
+    let edits = lib.edits(id)?;
     // from now on nothing of it shows that it was a copy: the mark that keeps it
     // out of every family library is there first, or it stays a copy
     crate::giving::gave(b, crate::giving::COPIES, &[*id])?;
-    let edits = lib.edits(id)?;
+    drop(lib);
     let Some(Drawn { file, .. }) = drawn_as(b, shelf, &was, &edits)? else {
         // as it was taken, or a video: the stored bytes are its own by now
-        p.write().change_own(b, id, now, |l| { if let Some(mut i) = l.get(id).cloned() { copies::alone(&mut i); l.take(i); } Ok(()) })?;
+        let mut lib = p.write();
+        lib.again(id)?;
+        if lib.get(id, true) != Some(&was) { return Ok(false); }
+        lib.change_own(b, id, now, |l| { if let Some(mut i) = l.get(id).cloned() { copies::alone(&mut i); l.take(i); } Ok(()) })?;
         return Ok(true);
     };
     let stem = was.name.rsplit_once('.').map_or(was.name.as_str(), |(n, _)| n);
     let up = Upload { name: format!("{stem}.jpg"), bytes: file, from: was.from.clone(), modified: was.taken, given: Given { id: Some(*id), ..Given::default() } };
+    let lib = p.read();
     let mut made = make(&lib.fp_key(), up);
     let placed = lib.place(b, &mut made)?;
+    let pictures = lib.copied(b, id, true).ok();
+    lib.facts.makes(id, &placed.content, now.saturating_add(86_400))?;
     drop(lib);
-    let ready = store(b, made, placed)?;
-    let mut lib = p.write();
-    if lib.get(id, true) != Some(&was) { return Ok(false); }
-    lib.become_own(b, &was, &edits, ready)
+    let done = store(b, made, placed).and_then(|ready| {
+        b.sources_done()?;
+        p.write().become_own(b, &was, &edits, ready)
+    });
+    if let (false, Some(s)) = (done == Ok(true), pictures) {
+        // the edit is still laid over the picture as it was taken
+        if let Err(e) = b.put(&screen_name(id), &s.screen).and_then(|()| b.put(&half_name(id), &s.half)) { eprintln!("photos: a copy's pictures wait for its next write-out: {e}"); }
+        let lib = p.read();
+        for n in [screen_name(id), half_name(id)] { lib.let_go(&n); }
+    }
+    done
 }
 
-/// Every copy whose original is gone, written out: after Trash was emptied,
-/// with the library held by nobody. One that can't be now is done the next time.
+/// Whether anything here waits for `write_out_all`.
+pub fn waiting(p: &Photos) -> bool { !p.orphans().is_empty() }
+
+/// Every copy whose original is gone, written out, with the library held by
+/// nobody and read again first. One that can't be now is done the next time.
 pub fn write_out_all(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, now: i64) -> usize {
+    if let Err(e) = p.refresh(b) { eprintln!("photos: no copy is written out now: {e}"); return 0; }
     let orphans = p.read().orphans();
     orphans.iter().filter(|id| write_out(p, b, shelf, id, now).unwrap_or_else(|e| { eprintln!("photos: a copy is not a file of its own yet: {e}"); false })).count()
 }

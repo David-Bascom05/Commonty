@@ -14,6 +14,7 @@ import { invoke, go, fail, toast } from "../../app.js";
 import { addAct } from "./acts.js";
 import { ready, side, screenUrl, squarePicture, ownThumbs, again } from "./photos.js";
 import { searched } from "./search.js";
+import { penOf } from "./phone.js";
 
 adopt("photos-people", `
 .ph-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 24px 12px; padding: 4px 28px 28px 0; }
@@ -60,7 +61,7 @@ function face(spot) {
   const box = el("span", { className: "ph-face", ariaHidden: "true" });
   if (spot) squarePicture(ownThumbs, box, screenUrl(spot.photo), (img) => {
     const px = Math.round(104 * Math.min(devicePixelRatio, 2)), c = el("canvas", { width: px, height: px });
-    const [x, y, s] = square(spot.place, img.naturalWidth, img.naturalHeight), g = c.getContext("2d");
+    const [x, y, s] = square(spot.place, img.naturalWidth, img.naturalHeight), g = penOf(c);
     g.imageSmoothingQuality = "high";
     g.drawImage(img, x, y, s, s, 0, 0, px, px);
     box.replaceChildren(c);
@@ -87,7 +88,7 @@ export const photoPeople = {
     const hidden = Boolean(p?.hidden);
     const body = el("div"), tools = el("span", { className: "ph-people-tools" });
     const title = hidden ? "Hidden people" : "People";
-    const off = () => body.replaceChildren(el("div", { className: "empty" }, "People is off", button("Settings", () => go("photoSettings"))));
+    const off = () => body.replaceChildren(el("div", { className: "empty" }, "People is off", button("Settings", () => go("photosSettings"))));
     ready().then(() => ask({ do: "switches" })).then(async (lines) => {
       if (!lines.some((l) => l.key === "people" && l.on)) return off();
       const o = await ask({ do: "people", hidden });

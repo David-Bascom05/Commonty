@@ -28,6 +28,7 @@
 extern crate self as commonty_photos_store;
 
 pub mod album;
+pub mod album_collages;
 pub use commonty_storage_media::cache;
 mod closed;
 pub mod colours;
@@ -50,6 +51,7 @@ pub mod shared;
 pub mod stickers;
 pub mod switches;
 pub mod talk;
+pub mod trimmed;
 mod turns;
 pub mod tv;
 pub mod words;
