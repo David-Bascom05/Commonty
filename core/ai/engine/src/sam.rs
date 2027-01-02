@@ -1,18 +1,50 @@
-//! SAM 2.1 (tiny), Meta's model that finds the thing at a place in a picture
+//! SAM 2.1, Meta's model that finds the thing at a place in a picture
 //! (docs/design/photos.md, Selecting; the C layer is native/shim_sam.cpp). It
 //! reads a picture once, and then answers about it quickly.
 //!
-//! The model is Meta's own file as Meta gives it out (Apache-2.0), named by
-//! its hash: whoever opens it has checked that (the runtime's store). Its
-//! numbers are read from the places `sam.table` names, and nothing else of it.
+//! The model is Meta's own file as Meta gives it out (Apache-2.0), in one of
+//! the sizes of `SIZES`, named by its hash: whoever opens it has checked that
+//! (the runtime's store). Its numbers are read from the places its table names
+//! (sam/*.table), and nothing else of it.
 use crate::{ce_sam_ask, ce_sam_close, ce_sam_forget, ce_sam_look, ce_sam_open, cpu_supported, Error, Raw};
 use std::ffi::{c_int, CString};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-pub const URL: &str = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt";
-pub const SHA256: &str = "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69";
-pub const SIZE: u64 = 156_008_466;
+/// One size of the model. They answer alike; a larger one is surer, and slower.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Size {
+    pub name: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
+    table: &'static str,
+}
+
+/// The smallest first.
+pub static SIZES: [Size; 3] = [
+    Size {
+        name: "tiny",
+        url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt",
+        sha256: "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69",
+        bytes: 156_008_466,
+        table: include_str!("sam/tiny.table"),
+    },
+    Size {
+        name: "base",
+        url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt",
+        sha256: "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+        bytes: 323_606_802,
+        table: include_str!("sam/base.table"),
+    },
+    Size {
+        name: "large",
+        url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt",
+        sha256: "2647878d5dfa5098f2f8649825738a9345572bae2d4350a2468587ece47dd318",
+        bytes: 898_083_611,
+        table: include_str!("sam/large.table"),
+    },
+];
 
 /// The picture it takes is this wide and high, whatever shape the photo has.
 pub const SIDE: usize = 1024;
@@ -74,11 +106,11 @@ impl Drop for Seen {
 }
 
 impl Sam {
-    /// `path`: a file whose hash is `SHA256`; the caller has checked it.
-    pub fn open(path: &Path, threads: usize) -> Result<Sam, Error> {
+    /// `path`: a file whose hash is that of `size`; the caller has checked it.
+    pub fn open(size: &Size, path: &Path, threads: usize) -> Result<Sam, Error> {
         cpu_supported().map_err(|_| Error::Engine)?;
         let path = CString::new(path.to_str().ok_or(Error::Model)?).map_err(|_| Error::Model)?;
-        let table = CString::new(include_str!("sam.table")).map_err(|_| Error::Model)?;
+        let table = CString::new(size.table).map_err(|_| Error::Model)?;
         // SAFETY: both are NUL-terminated for the call
         let raw = unsafe { ce_sam_open(path.as_ptr(), table.as_ptr()) };
         if raw.is_null() { return Err(Error::Model); }

@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 
 mod colour;
 pub mod words;
-pub use commonty_ai_engine::sam::{SHA256, SIZE, URL};
+pub use commonty_ai_engine::sam::{Size, SIZES};
 use words::{Looked, Small, Words};
 
 /// Opens the model of words; None while it is not here.
@@ -20,10 +20,10 @@ pub struct Model(Arc<Both>);
 pub(crate) struct Both { sam: Sam, open: Opens, words: OnceLock<Option<Words>> }
 
 impl Model {
-    /// `path`: the model's file, whose hash the caller has checked. `words` is
-    /// asked once, when the first photo needs it.
-    pub fn open(path: &Path, threads: usize, words: Opens) -> Result<Model, Why> {
-        Ok(Model(Arc::new(Both { sam: Sam::open(path, threads).map_err(failed)?, open: words, words: OnceLock::new() })))
+    /// `path`: the file of the model of that `size`, whose hash the caller has
+    /// checked. `words` is asked once, when the first photo needs it.
+    pub fn open(size: &Size, path: &Path, threads: usize, words: Opens) -> Result<Model, Why> {
+        Ok(Model(Arc::new(Both { sam: Sam::open(size, path, threads).map_err(failed)?, open: words, words: OnceLock::new() })))
     }
 }
 
@@ -86,6 +86,8 @@ const NEARLY: f32 = 0.1;
 const SAME: f32 = 0.85;
 /// The least the model must think of an answer to a box's many places.
 const SURE: f32 = 0.8;
+/// How much larger than drawn a line round a thing is taken to be.
+const ROOM: f32 = 1.15;
 /// How many places it looks at along each side of a box.
 const PLACES: usize = 6;
 
@@ -131,9 +133,12 @@ impl Read {
     fn circle(&self, line: &[Point]) -> Result<Vec<Answer>, Why> {
         let (mut a, mut b) = ((1f32, 1f32), (0f32, 0f32));
         for p in line { a = (a.0.min(p.x), a.1.min(p.y)); b = (b.0.max(p.x), b.1.max(p.y)); }
-        let inside = Mask::outline(MASK as u32, MASK as u32, line)?;
+        // (a line drawn by hand cuts off an ear or a foot, so a little past it still counts)
+        let (x, y) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let wider: Vec<Point> = line.iter().map(|p| Point { x: (x + (p.x - x) * ROOM).clamp(0.0, 1.0), y: (y + (p.y - y) * ROOM).clamp(0.0, 1.0) }).collect();
+        let inside = Mask::outline(MASK as u32, MASK as u32, &wider)?;
         let mut one = self.ask(&[(a.0, a.1, Say::From), (b.0, b.1, Say::To)])?.one;
-        // what is outside the line is not meant
+        // what is further out is not meant
         for (v, &c) in one.mask.iter_mut().zip(inside.cover()) { if c < 128 { *v = v.min(-2.0); } }
         Ok(if size(&one) > 0 { vec![one] } else { vec![] })
     }

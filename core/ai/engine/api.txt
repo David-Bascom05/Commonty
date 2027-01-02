@@ -142,18 +142,21 @@ crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub sure: f3
 crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers
 crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers :: pub one: Answer
 crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers :: pub three: Vec<Answer>
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub bytes: u64
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub name: &'static str
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub sha256: &'static str
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub url: &'static str
 crate::sam: impl Drop for Model
 crate::sam: impl Drop for Seen
 crate::sam: impl Sam
 crate::sam: impl Sam :: pub fn look(&self, rgb: &[[f32; 3]]) -> Result<Seen, Error>
-crate::sam: impl Sam :: pub fn open(path: &Path, threads: usize) -> Result<Sam, Error>
+crate::sam: impl Sam :: pub fn open(size: &Size, path: &Path, threads: usize) -> Result<Sam, Error>
 crate::sam: impl Seen
 crate::sam: impl Seen :: pub fn ask(&self, places: &[(f32, f32, Say)], before: Option<&[f32]>) -> Result<Answers, Error>
 crate::sam: pub const MASK: usize
-crate::sam: pub const SHA256: &str
 crate::sam: pub const SIDE: usize
-crate::sam: pub const SIZE: u64
-crate::sam: pub const URL: &str
+crate::sam: pub static SIZES: [Size; 3]
 crate::sam: pub struct Seen
 crate::sam: unsafe impl Send for Model
 crate::sam: unsafe impl Send for Seen

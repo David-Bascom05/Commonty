@@ -28,6 +28,11 @@
     url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt";
     sha256 = "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69";
   };
+  # and one of its larger sizes: the same code runs them all
+  sam-base = fetchurl {
+    url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt";
+    sha256 = "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5";
+  };
   # and Google's OWLv2 (base), which finds what words name, with its list of pieces (core/ai/engine/src/owl.rs)
   owl = fetchurl {
     url = "https://huggingface.co/google/owlv2-base-patch16-ensemble/resolve/cfd3195ba4ea9592eec887ded089f4c08eff231d/model.safetensors";

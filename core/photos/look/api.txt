@@ -1,7 +1,7 @@
 # commonty-photos-look: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Finder for Model
 crate: impl Model
-crate: impl Model :: pub fn open(path: &Path, threads: usize, words: Opens) -> Result<Model, Why>
+crate: impl Model :: pub fn open(size: &Size, path: &Path, threads: usize, words: Opens) -> Result<Model, Why>
 crate: impl Read
 crate: impl Reading for Read
 crate: pub mod words

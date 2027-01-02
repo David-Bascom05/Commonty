@@ -16,7 +16,7 @@ says what is built, what was measured and what is left.
   matting, Levin and others 2008), and looks further out where the edge is ragged, as
   hair is. `wire` follows a thin line from a tap, past short gaps, without a model.
 - `core/photos/look`: two models as one `Finder`, run by `core/ai/engine`. SAM 2.1
-  tiny knows where a thing ends. OWLv2 base knows where what words name is, a box
+  knows where a thing ends, tiny unless the person picks a larger one. OWLv2 base knows where what words name is, a box
   each, for words and the ready ones (`words.rs`).
 - `core/photos/remove`: `fill` makes up what was behind a selection, `shadow` finds the
   shadow a thing throws, `Gone` is that as an edit keeps it, `behind` changes what
@@ -61,6 +61,12 @@ says what is built, what was measured and what is left.
   one; the tab cannot yet.
 - A cut-out is as large as the original, a new photo beside it. A hidden photo's
   is refused, as it would stand outside Hidden.
+- Which size of SAM 2.1 selects is picked in Photos' Settings, for that device alone.
+  The middle one is offered from 4 GB of memory, the large one from 8; on macOS and
+  Windows all three are, as the memory is not read there yet. The size before goes on
+  selecting until the new one is here, and is then deleted.
+- A box drawn with *Tap* is round one thing. The tool *Box* takes each thing in it. A line
+  round a thing counts as 15 % wider than drawn, so that no ear or foot is cut off.
 - The model is fetched once the person asks for it in the tab, and opened only
   when its bytes match the hash in the code. Without it, and on phones, things
   are told apart by colour, and words are refused and not guessed. The model
@@ -132,6 +138,27 @@ growing outwards from the tap, as a spot is found, found 14. On two real photos 
 and posts found what they were on. Of 100 taps on other things 4 took something for a line,
 one of them a bamboo cane.
 
+**The sizes of SAM 2.1**, on the same 100 things (LVIS, kinds a to c), at least 0.9 alike, in %.
+Measured with Meta's code; `core/ai/engine` gives the same answers in its tests.
+
+| | tiny, 156 MB | small, 184 MB | base+, 324 MB | large, 898 MB |
+| --- | --- | --- | --- | --- |
+| one tap | 41 | 44 | 45 | 54 |
+| within two touches | 61 | 70 | 70 | 72 |
+| within three | 74 | 76 | 79 | 80 |
+| an exact box | 70 | 75 | 74 | 73 |
+| a box 5 % off | 63 | 68 | 68 | 68 |
+| a loose box | 57 | 59 | 61 | 67 |
+| a loose box and two taps | 75 | 77 | 78 | 81 |
+| reading a photo here, 4 cores | 2.4 s | not run | 5.0 s | 11.4 s |
+| memory for that | 0.6 GB | not run | 0.8 GB | 1.4 GB |
+
+So no size reaches nine in ten. A box drawn well does more in one go than any size does for a
+tap. Looking a second time at the part of the photo round the tap gave nothing.
+Two sets of outlines drawn by people (COCO and LVIS) of the same things are 0.9 alike for only
+about half of them, so nine in ten is out of reach of this way of measuring; many of the
+misses look right.
+
 On 43 things outlined by people the shadow rule marked ground beside 9: in 7 a
 shadow or the shade under it, in 2 something else dark (a bench by a backpack,
 the trees behind a bird). Some shadows were missed, mostly on rough ground. How
@@ -185,10 +212,27 @@ a runtime `core/ai` does not have, and it was not tried. The way to the person's
 computer is not on this branch either. Until both are there every fill is made of the
 photo's own pixels, and nothing is made up.
 
+## Our own copy of the models
+
+The app fetches them from Meta and Hugging Face by hash. For a release of this repository
+of their own (as `translate-models-1` is), unchanged files and the licences they come with.
+Nothing is published; once it is, only the addresses in the code change.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| sam2.1_hiera_tiny.pt | 156,008,466 | 7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69 |
+| sam2.1_hiera_base_plus.pt | 323,606,802 | a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5 |
+| sam2.1_hiera_large.pt | 898,083,611 | 2647878d5dfa5098f2f8649825738a9345572bae2d4350a2468587ece47dd318 |
+| owlv2-base-patch16-ensemble.safetensors | 619,918,824 | e1e130b9e404cf91a75ad45644c1da9d7fa5284085eecc864266a6923efb99e7 |
+| owlv2-merges.txt | 524,619 | 9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a |
+| sam2-LICENSE.txt (Apache-2.0) | 11,357 | c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 |
+| owlv2-LICENSE.txt (Apache-2.0) | 13,058 | 432767cf806376886597e538ec4cf603335b9baa46fb9ef6466a12fd9c8a92dc |
+| clip-LICENSE.txt (MIT, for the word pieces) | 1,064 | 987e63b32f6c89ff5160e429458a872ff048e6860b590a3912e938f9da8f14db |
+
 ## Left
 
 Text: selecting it is built (`core/photos/select/src/texted.rs`), and answers once the
-reader of #2579 is joined, in two lines of `app/photos/src/photos_select.rs`; words in other languages than English; a quicker box;
+reader of #2579 is joined, in two lines of `app/photos/src/photos_select.rs`; words in other languages than English;
 sharpening by a model; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details. Large fills on grass are
 flatter than the grass round them.

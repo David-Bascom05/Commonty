@@ -236,11 +236,11 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
-- SAM 2.1 tiny, Meta's model that finds the thing at a place in a photo (code
-  and weights Apache-2.0, 156 MB): run by this engine through a layer of our own
+- SAM 2.1, Meta's model that finds the thing at a place in a photo (code
+  and weights Apache-2.0; tiny, 156 MB, and by choice base, 324 MB, or large, 898 MB): run by this engine through a layer of our own
   (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
   photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
-  nothing of its container is parsed, as `sam.table` says where each number lies.
+  nothing of its container is parsed, as `sam/*.table` says where each number lies.
 - OWLv2 base (ensemble), Google's model that finds what words name in a photo
   (code and weights Apache-2.0, 620 MB, and its list of word pieces, OpenAI's for
   CLIP, MIT, 0.5 MB): run the same way (`native/shim_owl.cpp`, `src/owl.rs`,

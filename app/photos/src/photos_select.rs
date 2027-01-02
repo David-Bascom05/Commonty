@@ -134,9 +134,10 @@ pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Optio
 /// What the editor asks; None where it is not about a selection. `hidden`:
 /// whether Hidden is open.
 pub(crate) fn window(device: &Device, what: &str, action: &Value, hidden: bool) -> Option<Result<Value, String>> {
-    matches!(what, "select" | "selecting" | "selectCut" | "selectModel" | "selectGet" | "asked").then(|| {
+    matches!(what, "select" | "selecting" | "selectCut" | "selectModel" | "selectGet" | "selectChoose" | "asked").then(|| {
         if what == "selectGet" { model_get(device, action["words"] == true)?; }
-        if matches!(what, "selectModel" | "selectGet") { return Ok(model_state(device)); }
+        if what == "selectChoose" { model::choose(device, action["size"].as_str().ok_or("say which size")?)?; }
+        if matches!(what, "selectModel" | "selectGet" | "selectChoose") { return Ok(model_state(device)); }
         let i = crate::photos::id(action)?;
         let p = library_of(device)?;
         let may = || p.read().check(&[i], device.hidden_open());
@@ -226,14 +227,53 @@ pub fn model_get(device: &Device, words: bool) -> Result<(), String> { model::ge
 mod model {
     use super::*;
     use commonty_ai_runtime::{fetch::Https, list::ModelFile, store::Store};
-    use commonty_photos_look::{words::{self, Words}, Model, SHA256, SIZE, URL};
+    use commonty_photos_look::{words::{self, Words}, Model, Size, SIZES};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn one(url: &str, sha256: &str, size: u64) -> ModelFile { ModelFile { quant: "F32".into(), url: url.into(), sha256: sha256.into(), size, projector: None } }
-    fn file() -> ModelFile { one(URL, SHA256, SIZE) }
+    fn file(s: &Size) -> ModelFile { one(s.url, s.sha256, s.bytes) }
+
+    /// The memory each size is offered from, beside what else runs: reading a
+    /// photo takes 0.6, 0.8 and 1.4 GB.
+    const NEEDS: [u64; SIZES.len()] = [0, 4, 8];
+    fn memory() -> Option<u64> {
+        let all = std::fs::read_to_string("/proc/meminfo").ok()?;
+        Some(all.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+    }
+    // those this device has the memory for; all where that is not told
+    // (a computer "of 8 GB" says a little less)
+    pub(super) fn sizes(memory: Option<u64>) -> Vec<&'static Size> {
+        SIZES.iter().zip(NEEDS).filter(|(_, n)| memory.is_none_or(|m| m >= n * 900_000_000)).map(|(s, _)| s).collect()
+    }
+    // which size selects here. Of this device alone, as it is about what it can run
+    const CHOSEN: &str = "photos/selecting";
+    fn chosen(d: &Device) -> &'static Size {
+        let said = d.saves("photos").read_here(CHOSEN).unwrap_or_else(|e| { eprintln!("Photos: the size for selecting was not read: {e}"); None });
+        sizes(memory()).into_iter().find(|s| said.as_deref() == Some(s.name.as_bytes())).unwrap_or(&SIZES[0])
+    }
+    /// Another size from now on: fetched if it is not here, and the one before
+    /// selects until it is.
+    pub fn choose(d: &Device, name: &str) -> Result<(), String> {
+        let to = sizes(memory()).into_iter().find(|s| s.name == name).ok_or("this device has no such size")?;
+        let s = store(d)?;
+        d.saves("photos").keep_here(CHOSEN, to.name.as_bytes()).map_err(|e| e.to_string())?;
+        if s.path(&file(to)).is_none() { return get(d, false); }
+        anew(d);
+        Ok(())
+    }
+    // photos are read anew, with the model that is here now
+    fn anew(d: &Device) { if let Some(s) = d.this_sitting() { s.memory(|m: &mut Selections| { m.finder = Once::default(); m.read.clear(); }); } }
+    // what came before the chosen one and is not needed beside it
+    fn tidy(d: &Device, s: &Store) {
+        let now = chosen(d);
+        if s.path(&file(now)).is_none() { return; }
+        for old in SIZES.iter().filter(|z| *z != now && s.path(&file(z)).is_some()) {
+            if let Err(e) = s.remove(old.sha256) { eprintln!("Photos: the model for selecting, {}: {e}", old.name); }
+        }
+    }
     // what finds by words comes by itself: it is four times as large, and a tap does without
     fn for_words() -> [ModelFile; 2] { [one(words::PIECES_URL, words::PIECES_SHA256, words::PIECES_SIZE), one(words::URL, words::SHA256, words::SIZE)] }
-    fn files(words: bool) -> Vec<ModelFile> { if words { for_words().into() } else { vec![file()] } }
+    fn files(d: &Device, words: bool) -> Vec<ModelFile> { if words { for_words().into() } else { vec![file(chosen(d))] } }
     fn store(d: &Device) -> Result<Store, String> { Store::new(&d.dir.join("models")).map_err(|e| e.to_string()) }
     fn threads() -> usize { std::thread::available_parallelism().map_or(1, |n| n.get()) }
 
@@ -249,14 +289,17 @@ mod model {
     fn open_words(s: &Store) -> Option<Words> { opened(s, &for_words(), |p| Words::open(&p[1], &p[0], threads())) }
     pub fn open(d: &Device) -> Option<Arc<dyn Finder>> {
         let (s, w) = (store(d).ok()?, store(d).ok()?);
-        opened(&s, &[file()], |p| Model::open(&p[0], threads(), Box::new(move || open_words(&w)))).map(|m| Arc::new(m) as Arc<dyn Finder>)
+        // the one chosen; while that is on its way, the largest that is here
+        let now = chosen(d);
+        let size = std::iter::once(now).chain(SIZES.iter().rev()).find(|z| s.path(&file(z)).is_some())?;
+        opened(&s, &[file(size)], |p| Model::open(size, &p[0], threads(), Box::new(move || open_words(&w)))).map(|m| Arc::new(m) as Arc<dyn Finder>)
     }
 
     // the one for taps, and the one for words
     static GETTING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
     fn state_of(d: &Device, words: bool) -> Value {
-        let (s, all) = (store(d).ok(), files(words));
+        let (s, all) = (store(d).ok(), files(d, words));
         let here = |f: &ModelFile| s.as_ref().is_some_and(|s| s.path(f).is_some());
         let got: u64 = all.iter().map(|f| if here(f) { f.size } else { s.as_ref().map_or(0, |s| s.partial_len(f)) }).sum();
         json!({ "offered": true, "ready": all.iter().all(here), "size": all.iter().map(|f| f.size).sum::<u64>(), "got": got, "getting": GETTING[usize::from(words)].load(Ordering::SeqCst) })
@@ -264,6 +307,8 @@ mod model {
     pub fn state(d: &Device) -> Value {
         let mut v = state_of(d, false);
         v["words"] = state_of(d, true);
+        v["chosen"] = json!(chosen(d).name);
+        v["sizes"] = sizes(memory()).iter().map(|s| json!({ "name": s.name, "size": s.bytes })).collect();
         v
     }
 
@@ -273,11 +318,15 @@ mod model {
         let getting = &GETTING[usize::from(words)];
         if getting.swap(true, Ordering::SeqCst) { return Ok(()); }
         let began = d.behind("photos", move |s| {
-            let done = store(s.device()).and_then(|st| files(words).iter().try_for_each(|f| st.fetch(f, &Https::default(), &mut |_| {}).map(|_| ()).map_err(|e| e.to_string())));
+            // (another size chosen meanwhile comes next)
+            let done = store(s.device()).and_then(|st| loop {
+                let all = files(s.device(), words);
+                all.iter().try_for_each(|f| st.fetch(f, &Https::default(), &mut |_| {}).map(|_| ()).map_err(|e| e.to_string()))?;
+                if all == files(s.device(), words) { break Ok(st); }
+            });
             getting.store(false, Ordering::SeqCst);
             match done {
-                // photos are read anew, with it
-                Ok(()) => drop(s.memory(|m: &mut Selections| { m.finder = Once::default(); m.read.clear(); })),
+                Ok(st) => { anew(s.device()); if !words { tidy(s.device(), &st); } }
                 Err(e) => eprintln!("Photos: the model for selecting: {e}"),
             }
         });
@@ -292,10 +341,35 @@ mod model {
         fn a_model_file_that_does_not_match_its_hash_is_never_opened() {
             let dir = tempfile::tempdir().unwrap();
             let d = commonty_app_device::testing::alone(dir.path());
-            let at = { store(&d).unwrap(); d.dir.join("models").join(SHA256) };
-            std::fs::File::create(&at).unwrap().set_len(SIZE).unwrap();
-            assert!(store(&d).unwrap().path(&file()).is_some(), "it is where the model is looked for");
+            let at = { store(&d).unwrap(); d.dir.join("models").join(SIZES[0].sha256) };
+            std::fs::File::create(&at).unwrap().set_len(SIZES[0].bytes).unwrap();
+            assert!(store(&d).unwrap().path(&file(&SIZES[0])).is_some(), "it is where the model is looked for");
             assert!(open(&d).is_none());
+        }
+        #[test]
+        fn a_size_is_offered_where_it_fits_and_the_one_before_selects_until_it_is_here() {
+            crate::register();
+            let names = |m| sizes(m).iter().map(|s| s.name).collect::<Vec<_>>();
+            const GB: u64 = 1_000_000_000;
+            assert_eq!((names(Some(2 * GB)), names(Some(6 * GB)), names(None)), (vec!["tiny"], vec!["tiny", "base"], vec!["tiny", "base", "large"]));
+            let dir = tempfile::tempdir().unwrap();
+            let d = commonty_app_device::testing::alone(dir.path());
+            d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+            let s = store(&d).unwrap();
+            let put = |z: &Size| std::fs::File::create(s.dir().join(z.sha256)).unwrap().set_len(z.bytes).unwrap();
+            let there = |z: &Size| s.path(&file(z)).is_some();
+            put(&SIZES[0]);
+            assert!(choose(&d, "../tiny").is_err() && chosen(&d).name == "tiny");
+            d.saves("photos").keep_here(CHOSEN, b"base").unwrap();
+            tidy(&d, &s);
+            assert!(there(&SIZES[0]), "nothing goes while the chosen one is not here");
+            assert_eq!((state(&d)["chosen"].as_str(), state(&d)["ready"].as_bool()), (Some("base"), Some(false)));
+            put(&SIZES[1]);
+            tidy(&d, &s);
+            assert!(!there(&SIZES[0]) && there(&SIZES[1]), "then only that one stays");
+            // a word that is no size is the first one
+            d.saves("photos").keep_here(CHOSEN, b"huge").unwrap();
+            assert_eq!(chosen(&d).name, "tiny");
         }
         #[test]
         fn nor_is_one_for_words() {

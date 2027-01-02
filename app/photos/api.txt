@@ -307,6 +307,7 @@ crate::photos_select: pub fn model_get(device: &Device, words: bool) -> Result<(
 crate::photos_select: pub fn model_state(device: &Device) -> Value
 crate::photos_select: pub fn select(device: &Device, by: &By, id: &Key, hidden: bool, selection: Option<&str>, how: Option<&str>, asked: &Map<String, Value>) -> Result<(Value, Mask, Option<Mask>), String>
 crate::photos_select: pub fn selected(device: &Device, by: &By, photo: &Key, id: &str) -> Result<Mask, String>
+crate::photos_select::model: pub fn choose(d: &Device, name: &str) -> Result<(), String>
 crate::photos_select::model: pub fn get(_: &Device, _: bool) -> Result<(), String>
 crate::photos_select::model: pub fn get(d: &Device, words: bool) -> Result<(), String>
 crate::photos_select::model: pub fn open(_: &Device) -> Option<Arc<dyn Finder>>
