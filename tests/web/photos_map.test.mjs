@@ -23,7 +23,7 @@ globalThis.page = {
   el: (_, props, ...children) => node(props, ...children),
   library: () => library,
   invoke: async (_, { action }) => (action.do === "places" ? [["a", 52, 5, 1]] : {}),
-  go() {}, fail: (e) => { throw e; }, ready: async () => {}, side: () => node(), tileBase: () => "", land: (s) => s, layers: () => ({ over: [], words: [{ id: "names" }] }),
+  go() {}, noted: (l) => l, fail: (e) => { throw e; }, ready: async () => {}, side: () => node(), tileBase: () => "", land: (s) => s, layers: () => ({ over: [], words: [{ id: "names" }] }),
 };
 globalThis.window = globalThis;
 // what the page hears of the person

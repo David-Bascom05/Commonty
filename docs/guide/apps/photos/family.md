@@ -19,7 +19,7 @@ To go back to your own photos, pick your own name at the top.
 1. In the family's **Photos**, click **Add photos**.
 2. Pick from your own photos, then click **Add**.
 
-Your photos stay in your own library too. You can also add them from there: click **Select**, pick photos, click **Add to album** and choose your family's library.
+Your photos stay in your own library too. You can also add them from there: [select photos](select.md), click **Add to album** and choose your family.
 
 A photo you edited shows there as it was taken. Photos asks first if one has a blur.
 

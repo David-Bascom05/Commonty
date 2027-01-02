@@ -18,12 +18,18 @@ const stands = {
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
-    export const month = async (view, m) => globalThis.page.months[m] ?? [];
+    export const month = async (view, m) => globalThis.page.months[m] ?? []; export const again = () => {};
+    export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/search.js": `export const searched = {};`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/sharebox.js": `export const shareBox = (album, orgs, share) => { globalThis.page.shareBox = { album, orgs, share }; };`,
+  "photos/smallmap.js": `export const smallMap = () => null, letSmallGo = () => {};`,
+  "photos/trouble.js": `export const trouble = (node, words) => { node.textContent = words; return node; };`,
+  "photo/film.js": `export const filmBar = () => ({ el: globalThis.page.el("div"), leave() {} });`,
+  "photos/grow.js": `export const pressedAt = () => null, opens = () => {}, closes = () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
   "photos/show.js": `export const slideshow = () => {};`,
   "video/video.js": `export const play = () => {}; export const takeHeld = () => null;`,
@@ -34,7 +40,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|share)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -74,6 +80,7 @@ globalThis.IntersectionObserver = class {
 };
 globalThis.devicePixelRatio = 1;
 globalThis.innerHeight = 800;
+globalThis.innerWidth = 1280;
 globalThis.document = { getElementById: () => el("div") };
 globalThis.window = globalThis;
 
@@ -141,7 +148,7 @@ test("sharing tells the device what went, and says when the own album stays", as
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
   page.deletes = { kept: 1 };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.said.length, 1);
@@ -153,13 +160,13 @@ test("a blur in one of them: nothing is shared, and nothing of one's own goes, b
   page.answers = { sharedAdd: () => (page.asked.at(-1).whole ? { ok: true } : { blurred: 1 }) };
   const added = () => page.asked.filter((a) => a.do === "sharedAdd").map((a) => a.whole ?? false);
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.match(page.question.text, /blur/);
   page.question.onclose();
   await settled();
   assert.deepEqual([added(), removed(page)], [[false], []]);
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   page.question.onyes();
   await settled();
@@ -187,7 +194,7 @@ test("a photo opened from an album stays in it: the arrows and Back", async () =
   assert.equal(shown(), "1");
   page.viewer.step(-1);
   assert.equal(shown(), "1", "nothing before its first");
-  page.viewer.actions.find((b) => b.ariaLabel === "Back").onclick();
+  page.viewer.close();
   assert.deepEqual(page.went.at(-1), ["photoAlbum", { album: "a", at: 0 }]);
 });
 
@@ -226,6 +233,6 @@ test("picking for an album offers the family's library first, and not one that m
     sharedFamily: () => (page.asked.at(-1).org === "f" ? { album: "lib", view: null } : { album: "x", view: { canAdd: false } }) };
   chooseAlbum(["1"], () => {});
   await settled();
-  const names = page.popped.body.all().filter((e) => e.tag === "c-button").map((e) => e.label);
-  assert.deepEqual(names, ["New album", "ourfamily library", "Maine", "Lake"]);
+  const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
+  assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
 });
