@@ -28,17 +28,19 @@ WRITER = """
 cd /f/$1; i=0; long=0; before=$(date +%s%N)
 while test -e /run/go; do
   i=$((i+1))
-  echo $i > a; sync a; echo $i > b; sync b
+  # written over, never emptied first: a copy of any moment has a number in each
+  printf %09d $i 1<> a; sync a; printf %09d $i 1<> b; sync b
   head -c 60000 /dev/urandom > f$((i%40)); rm -f f$(((i+9)%40))
   now=$(date +%s%N); gap=$(((now-before)/1000000)); before=$now
   test $gap -gt $long && long=$gap
-  echo $i $long > /run/told-$1
+  echo $i $long > /run/new-$1; mv /run/new-$1 /run/told-$1
 done
 """
 machine.succeed("touch /run/go", f"printf %s {quote(WRITER)} > /run/writer")
 for k in KINDS[1:]:
     machine.succeed(f"systemd-run --unit writer-{k} bash -c \"PATH=$PATH exec bash /run/writer {k}\"")
-machine.wait_until_succeeds("cat /run/told-*", timeout=60)
+for k in KINDS[1:]:
+    machine.wait_until_succeeds(f"test -s /run/told-{k}", timeout=60)
 
 
 def told():
@@ -85,6 +87,6 @@ with subtest("it was in order at that moment"):
     for k in KINDS:
         machine.succeed(f"cd /f/{k} && sha256sum -c big.sum")
     for k in KINDS[1:]:
-        a, b = [int(machine.succeed(f"cat /f/{k}/{f}").strip() or 0) for f in "ab"]
+        a, b = [int(machine.succeed(f"cat /f/{k}/{f}")) for f in "ab"]
         print(k, before[k][0], a, b, after[k][0])
         assert b in (a, a - 1) and before[k][0] <= a <= after[k][0], (k, a, b)
