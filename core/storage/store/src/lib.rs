@@ -79,6 +79,13 @@ pub enum Error {
     Refused(String),
 }
 
+impl Error {
+    /// A box was not asked (`boxes::NotAsked`): nothing is known of what it holds
+    pub fn not_asked(&self) -> bool {
+        matches!(self, Error::Io(e) if boxes::not_asked(e))
+    }
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

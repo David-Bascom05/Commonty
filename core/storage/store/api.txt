@@ -14,6 +14,8 @@ crate: #[derive(Debug)] pub enum Error :: NotUploaded(String)
 crate: #[derive(Debug)] pub enum Error :: OnItsWay(String)
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: #[derive(Debug)] pub enum Error :: Tampered(&'static str)
+crate: impl Error
+crate: impl Error :: pub fn not_asked(&self) -> bool
 crate: impl From<std::io::Error> for Error
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
