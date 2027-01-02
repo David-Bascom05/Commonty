@@ -33,13 +33,14 @@ fn world(free: &[u64]) -> World {
 }
 
 // a box as the add key's rule has it: nothing is changed, and nothing else asked
-struct At { store: Arc<MemStore>, down: Cell<bool>, lost: Cell<bool>, asked: RefCell<Vec<String>> }
+struct At { store: Arc<MemStore>, down: Cell<bool>, full: Cell<bool>, lost: Cell<bool>, asked: RefCell<Vec<String>> }
 impl At {
-    fn new(store: &Arc<MemStore>) -> At { At { store: store.clone(), down: Cell::new(false), lost: Cell::new(false), asked: RefCell::new(vec![]) } }
+    fn new(store: &Arc<MemStore>) -> At { At { store: store.clone(), down: Cell::new(false), full: Cell::new(false), lost: Cell::new(false), asked: RefCell::new(vec![]) } }
 }
 impl DropBox for At {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         if self.down.get() { return Err(std::io::ErrorKind::NotConnected.into()); }
+        if self.full.get() { return Err(std::io::ErrorKind::PermissionDenied.into()); }
         self.asked.borrow_mut().push(name.into());
         if self.store.exists(name)? { assert!(self.store.get(name)? == bytes, "{name} sent with other bytes"); } else { self.store.put(name, bytes)?; }
         // taken, and the answer never came
@@ -250,4 +251,54 @@ fn a_kept_upload_that_is_damaged_is_never_taken_for_one() {
     assert!(Upload::decode(&b).unwrap() == u);
     for cut in 0..b.len() { assert!(Upload::decode(&b[..cut]).is_err(), "{cut}"); }
     assert!(Upload::decode(&[&b[..], b"x"].concat()).is_err());
+}
+
+#[test]
+fn a_box_with_no_room_is_told_from_one_that_is_away() {
+    let w = world(&[1 << 40; 2]);
+    let file = bytes(2 * PART);
+    let at: Vec<At> = w.boxes.iter().map(At::new).collect();
+    let mut u = begin(&file);
+    at.iter().for_each(|b| b.down.set(true));
+    assert_eq!(w.go(&mut u, &file, &at, NOW), Sent::Going);
+    at[0].down.set(false);
+    at[0].full.set(true);
+    assert_eq!(w.go(&mut u, &file, &at, NOW), Sent::NoRoom);
+    // one takes it: it gets further
+    at[1].down.set(false);
+    assert_eq!(w.go(&mut u, &file, &at, NOW), Sent::Going);
+    assert_eq!((u.lacks(100), u.lacks(101)), (file.len() as u64, 0));
+    assert_eq!(w.go(&mut u, &file, &at, NOW), Sent::NoRoom);
+    // every part there, and no room for the header
+    at[0].full.set(false);
+    let (gen, inbox) = w.inbox();
+    let to: Vec<(u64, &dyn DropBox)> = vec![(100, &at[0])];
+    let mut u = begin(&file);
+    for _ in 0..2 { u.go(&phone(), (gen, &inbox), &mut Cursor::new(&file), &to, NOW, &mut |_| Ok(false)).unwrap(); }
+    at[0].full.set(true);
+    assert_eq!((u.lacks(100), w.go(&mut u, &file, &at[..1], NOW)), (0, Sent::NoRoom));
+}
+
+#[test]
+fn an_upload_fits_by_its_grant_and_below_nine_tenths_of_two_disks() {
+    const ALL: u64 = 1 << 30;
+    let w = world(&[ALL; 3]);
+    let file = bytes(3 * PART);
+    let u = begin(&file);
+    let most = file.len() as u64;
+    let fits = |most| w.client.granting().fits(&u, &[100, 101, 102], most);
+    assert!(fits(most) && !fits(most - 1));
+    // what a disk of ten times as much still takes: one short of the file's length, and that
+    let used = |b: &MemStore| b.capacity.load(Ordering::SeqCst) - b.space().unwrap().0;
+    let over = |b: &MemStore, by: u64| b.capacity.store((used(b) + most - by).div_ceil(9) * 10, Ordering::SeqCst);
+    over(&w.boxes[0], 9);
+    assert!(fits(most), "two others have room");
+    over(&w.boxes[1], 9);
+    assert!(!fits(most));
+    over(&w.boxes[1], 0);
+    assert!(fits(most));
+    // one that does not answer says nothing against it
+    over(&w.boxes[1], 9);
+    w.boxes[1].offline.store(true, Ordering::SeqCst);
+    assert!(fits(most));
 }

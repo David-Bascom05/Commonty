@@ -227,7 +227,12 @@ pub fn fits(g: &Grant, r: &Room, len: u64) -> bool {
         && r.mine_parts < g.parts.min(MOST_PARTS)
         && up_to(r.mine, g.bytes.min(MOST_BYTES))
         && up_to(r.drops, r.half.min(g.half))
-        && up_to(r.used, r.total / 10 * 9)
+        && below_nine_tenths(r.used, r.total, len)
+}
+
+/// Whether a disk takes `len` bytes more from an adder
+pub fn below_nine_tenths(used: u64, total: u64, len: u64) -> bool {
+    used.checked_add(len).is_some_and(|n| n <= total / 10 * 9)
 }
 
 /// One part, against what lies under its name: a part is never changed

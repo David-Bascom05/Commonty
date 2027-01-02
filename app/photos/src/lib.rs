@@ -101,9 +101,8 @@ impl Service for Photos {
         }
     }
     // what a phone kept to send while locked, its key and its jobs
-    fn revoked(&self, _device: &Device) {
-        #[cfg(target_os = "android")]
-        photos_locked::PhotosLockedExt::phone_locked_left(_device, &photos_phone::ThisPhone::unlocked(&_device.dir));
+    fn revoked(&self, device: &Device) {
+        photos_phone::on_a_phone(&device.dir, |phone| device.phone_locked_left(phone));
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         photos_here::kept_files(device, id)

@@ -13,6 +13,7 @@ The camera's folder is chosen at first. Turn on the others you want under it, su
 - **Only on Wi-Fi** is on at first. **Only while charging** is off.
 - Photos go up by themselves, also while Commonty is locked or closed and after the phone restarts. One just taken may wait up to an hour or so.
 - They show in Photos once Commonty is unlocked on any of your devices.
+- A video too large for the room your boxes have for a locked phone goes up while Commonty is open. The page names it until it is in Photos.
 - While battery saver is on they wait until the phone charges. After a month without opening Commonty on the phone they wait until you open it.
 - When you turn backup off, nothing more goes up, except photos that were already in Photos and still had to be sent.
 - Nothing on the phone is changed or deleted. A photo you delete on the phone stays in Photos.

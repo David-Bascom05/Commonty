@@ -34,7 +34,7 @@ struct Filing {
     // which photo each upload became in this sitting: its own, or one whose
     // bytes were there already
     became: BTreeMap<(Key, [u8; 16]), [u8; 32]>,
-    // whether what was cut off for good was looked for
+    // whether what was cut off for good was looked for, and is gone
     looked: bool,
 }
 impl OfSitting for Filing {
@@ -98,14 +98,18 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
     if batch.is_empty() || !going() { Ok(()) } else { add(d, sitting, batch, &dir) }
 }
 
-// what no phone goes on with: once a sitting
+// what no phone goes on with: once a sitting, and again while a box is away or
+// keeps a part
 fn over(d: &Device, sitting: &Sitting, drops: &Drops) {
-    if sitting.memory(|f: &mut Filing| std::mem::replace(&mut f.looked, true)) != Some(false) { return; }
+    if sitting.memory(|f: &mut Filing| f.looked) != Some(false) { return; }
     let now = commonty_app_device::device::now();
-    for u in drops.unfinished().unwrap_or_default() {
+    let Some(all) = drops.unfinished() else { return };
+    let mut gone = true;
+    for u in all {
         if !sitting.now() || d.photos_unlocked().is_err() { return; }
-        drops.clear_over(&u, now);
+        gone &= !u.over(now) || drops.clear_over(&u, now);
     }
+    sitting.memory(|f: &mut Filing| f.looked = gone);
 }
 fn filed(d: &Device, adder: &Key) -> Result<Filed, String> { d.with_client(|c| c.filed(adder).map_err(|e| e.to_string())) }
 

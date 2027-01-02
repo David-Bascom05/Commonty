@@ -112,12 +112,20 @@ adder sends nothing: its budget is for urgent frames.
   one key never seals two contents as the same part.
 - The parts of an item given up have no header. Its own phone, unlocked, puts
   the item on the list as given up and clears them. Any other device of the
-  account clears parts with no header once every box of the account has
-  answered, none has the header, and the last grant of their add key ended two
+  account clears parts with no header, at the next look when a box was away,
+  once every box of the account has answered, none has the header, and the last grant of their add key ended two
   days ago: no box takes more of them then.
 - A large file that was cut off goes on across unlocks: with eight parts or
   more at a box it stays as it is while the grant holds, and the next run goes
-  on. One with fewer the unlocked phone sends itself, from its beginning.
+  on. It does so only while it gets further: no run since found the boxes
+  without room for it, a box took some of it within the last week, and its rest
+  fits the grant and the disks of two of its boxes. Any other, and one with
+  fewer parts, is given up, and the unlocked phone sends it from its beginning.
+  The backup's page names a large one given up, and why, until it is in Photos.
+  One the boxes had no room for is not begun again while locked for a week.
+- A locked phone does not begin a file larger than its grant lets it put down.
+  One the boxes turn out to have no room for holds back no other: a run tries
+  it last.
 
 Each part goes to three boxes, in different homes where there are that many,
 or to all the account can use when they are fewer. While unlocked the phone
@@ -232,12 +240,14 @@ given up is cleared like one filed in.
 - That job waits a random time of up to an hour before it sends, so a box does
   not see to the minute when a photo was taken. It takes no photo from after it
   was planned: when it was held up, by Wi-Fi or by Android, those wait a random
-  time of their own. While the phone is unlocked photos go up at once.
+  time of their own. One dated in the future goes as one of today. While the
+  phone is unlocked photos go up at once.
 - When the unlocked phone's own backup wants to begin, a run ends at its next
   part and lets it.
 - When this device is no longer the account's, or is set up anew, the records,
   the Keystore key and the jobs go. The grant at the boxes ends by itself; with
-  the key gone nothing on the phone can use it.
+  the key gone nothing on the phone can use it. Nor is anything made anew
+  before the app locks.
 - Android gives a job about 10 minutes at a time and may put it off for hours
   on a phone lying still. After "Force stop" nothing runs until the app is
   opened, and after a restart nothing until the phone is first unlocked.
