@@ -661,6 +661,8 @@ Decided with David, 2027-01-02, after using it on his phone.
 
 - A phone has an editor layout of its own, in a file and a style sheet of its own. It is never the
   desktop's page made narrow.
+- The phone's layouts are for a phone: a narrow screen used by finger. A computer keeps the desktop's
+  pages in a window of any width.
 - Both share the recipe, what each tool does, the drawing and the saving: the same edit gives the
   same picture on either.
 - On a phone the photo is above, centred, as large as the room allows, and no control ever covers
