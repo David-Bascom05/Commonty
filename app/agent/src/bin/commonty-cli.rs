@@ -3,7 +3,7 @@
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::commands;
-use commonty_agent::proto::{Request, Service};
+use commonty_agent::proto::{LookChange, PhotosEdit, Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -92,7 +92,11 @@ fn flags(args: &[String], of: &commands::Command) -> Result<(Vec<String>, Named)
         }
         let o = a.strip_prefix("--").and_then(|f| of.opt(f)).ok_or_else(|| format!("no option {a} here, so nothing was done: {}", of.line()))?;
         let value = if o.value.is_empty() { String::new() } else { it.next().cloned().ok_or(format!("{a} needs a value"))? };
-        named.insert(o.name.to_string(), value);
+        // one that may be said more than once keeps each, a line for each
+        match named.get_mut(o.name).filter(|_| o.value.ends_with("...")) {
+            Some(all) => { all.push('\n'); all.push_str(&value); }
+            None => { named.insert(o.name.to_string(), value); }
+        }
     }
     Ok((plain, named))
 }
@@ -804,6 +808,69 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// `photos edit`: each option that is a number, and the tool of photos.edit it
+// belongs to, with its name there
+const EDITS: &[(&str, &str, &str)] = &[
+    ("exposure", "adjust", "exposure"), ("vertical", "crop", "vertical"), ("horizontal", "crop", "horizontal"), ("turns", "crop", "turns"),
+    ("vignette", "vignette", "amount"), ("vignette-size", "vignette", "size"), ("vignette-soft", "vignette", "soft"), ("grain", "grain", "amount"), ("grain-size", "grain", "size"),
+];
+
+// numbers with commas between, as many as are wanted
+fn numbers<const N: usize>(s: &str) -> Option<[f64; N]> {
+    let v = s.split(',').map(|n| n.trim().parse().ok().filter(|n: &f64| n.is_finite())).collect::<Option<Vec<f64>>>()?;
+    v.try_into().ok()
+}
+
+// and what of Crop is no plain number (photos-render, crop.rs)
+fn crop_asked(named: &Named) -> Result<serde_json::Map<String, Value>, String> {
+    let (mut to, mut auto) = (serde_json::Map::new(), Vec::new());
+    match named.get("straighten").map(String::as_str) {
+        Some("auto") => auto.push("straighten"),
+        Some(v) => { let [n] = numbers(v).ok_or("--straighten takes degrees, or auto")?; to.insert("straighten".into(), n.into()); }
+        None => {}
+    }
+    if named.contains_key("perspective") { auto.push("perspective"); }
+    if !auto.is_empty() { to.insert("auto".into(), json!(auto)); }
+    if let Some(v) = named.get("flip") {
+        to.insert("flip".into(), match v.as_str() { "on" => true, "off" => false, _ => return Err("--flip takes on or off".into()) }.into());
+    }
+    if let Some(v) = named.get("shape") { to.insert("shape".into(), v.as_str().into()); }
+    if let Some(v) = named.get("frame") {
+        to.insert("frame".into(), if v == "off" { Value::Null } else { let [x, y, w, h] = numbers(v).ok_or("--frame takes x,y,width,height from 0 to 1, or off")?; json!({ "x": x, "y": y, "w": w, "h": h }) });
+    }
+    if let Some(all) = named.get("guide") {
+        let line = |s: &str| {
+            let (kind, at) = s.split_once(':').map_or((None, s), |(k, at)| (Some(k), at));
+            let [a, b, c, d] = numbers(at)?;
+            let mut g = json!({ "from": [a, b], "to": [c, d] });
+            if let Some(k) = kind { g["kind"] = k.into(); }
+            Some(g)
+        };
+        let list = if all == "off" { Vec::new() } else { all.lines().map(line).collect::<Option<Vec<_>>>().ok_or("--guide takes a line as x,y,x,y from 0 to 1, with upright: or level: before it, or off")? };
+        to.insert("guides".into(), list.into());
+    }
+    Ok(to)
+}
+
+// and Filters': a look or another photo's colours, at one strength
+fn filters_asked(named: &Named) -> Result<serde_json::Map<String, Value>, String> {
+    let mut to = serde_json::Map::new();
+    let mut set = |tool: &str, key: &str, v: &String| -> Result<(), String> {
+        let mut o = json!({ key: v });
+        if let Some(s) = named.get("strength") { let [s] = numbers(s).ok_or("--strength takes a number from 0 to 200")?; o["strength"] = s.into(); }
+        to.insert(tool.into(), o);
+        Ok(())
+    };
+    match (named.get("look"), named.get("match")) {
+        (Some(_), Some(_)) => return Err("--look or --match, not both".into()),
+        (Some(l), None) if l == "off" => { to.insert("look".into(), Value::Null); }
+        (Some(l), None) => set("look", "name", l)?,
+        (None, Some(id)) => set("match", "id", id)?,
+        (None, None) => if let Some(s) = named.get("strength") { let [s] = numbers(s).ok_or("--strength takes a number from 0 to 200")?; to.insert("look".into(), json!({ "strength": s })); }
+    }
+    Ok(to)
+}
+
 fn photos(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
     let (plain, named) = flags(&args[1..], row("photos", args)?)?;
@@ -929,11 +996,84 @@ fn photos(args: &[String]) -> Result<(), String> {
             Client::connect(Service::Photos)?.call(&req)?;
             Ok(())
         }
+        "edit" => {
+            if plain.is_empty() { return Err("which photo?".into()); }
+            if plain.len() > 1 && (named.contains_key("was") || named.contains_key("preview")) { return Err("--was and --preview are for one photo".into()); }
+            let mut tools = serde_json::Map::new();
+            for (option, tool, name) in EDITS {
+                let Some(v) = named.get(*option) else { continue };
+                let n: f64 = v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| format!("--{option} takes a number"))?;
+                // (a whole one as it is said: turns are counted)
+                tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*name] = v.parse::<i64>().map_or(n.into(), Value::from);
+            }
+            for (name, v) in crop_asked(&named)? { tools.entry("crop").or_insert_with(|| json!({}))[name] = v; }
+            for (name, v) in filters_asked(&named)? { tools.insert(name, v); }
+            let was = named.get("was").map(|n| n.parse().map_err(|_| "an edit is its number")).transpose()?;
+            let preview = named.get("preview");
+            let all: Vec<Request> = plain.iter().map(|id| Request::PhotosEdit(PhotosEdit { id: id.clone(), was, preview: preview.is_some(), to: named.get("to").map(|a| format!("album:{a}")), another: named.contains_key("another"), tools: tools.clone() })).collect();
+            for r in &all { r.check()?; }
+            if all.len() > 1 {
+                // one at a time, each said as it is done: one refused stops none of the others
+                let mut wrong = 0;
+                for (req, id) in all.iter().zip(&plain) {
+                    match Client::connect(Service::Photos).and_then(|mut c| c.call(req)) {
+                        Ok(mut v) => { v["of"] = id.as_str().into(); say!("{v}"); }
+                        Err(e) => { wrong += 1; eprintln!("{id}: {e}"); }
+                    }
+                }
+                return if wrong == 0 { Ok(()) } else { Err(format!("{wrong} of {} not edited", all.len())) };
+            }
+            let Some(req) = all.first() else { return Ok(()) };
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(req)?;
+            let Some(dest) = preview else { say!("{v}"); return Ok(()) };
+            eprintln!("{v}");
+            let size = v["size"].as_u64().unwrap_or(0);
+            if dest == "-" {
+                let mut out = Bytes::new();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(dest), named.contains_key("force"))
+        }
+        "looks" => {
+            let arg = |n: usize, what: &str| plain.get(n).cloned().ok_or_else(|| what.to_string());
+            let change = match plain.first().map(String::as_str) {
+                None | Some("list") => None,
+                Some("make") => Some(LookChange::Make { name: arg(1, "what is it called?")?, photo: arg(2, "the edit of which photo?")? }),
+                Some("import") => {
+                    let file = arg(1, "which preset?")?;
+                    // no larger than what is read of one
+                    let mut text = String::new();
+                    std::fs::File::open(&file).and_then(|f| f.take(commonty_agent::proto::MOST_BODY as u64 + 1).read_to_string(&mut text)).map_err(|e| format!("{file}: {e}"))?;
+                    Some(LookChange::Import { name: plain.get(2).cloned(), preset: text })
+                }
+                Some("rename") => Some(LookChange::Rename { look: arg(1, "which look?")?, name: arg(2, "what is it called now?")? }),
+                Some("delete") => Some(LookChange::Delete { look: arg(1, "which look?")? }),
+                Some(w) => return Err(format!("no {w}: make, import, rename or delete a look, or nothing to list them")),
+            };
+            let req = Request::PhotosLooks { change };
+            req.check()?;
+            say!("{}", Client::connect(Service::Photos)?.call(&req)?);
+            Ok(())
+        }
         "trash" => {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        "restore" | "favourite" | "hide" => {
+            let ids = plain.clone();
+            let (req, said) = match what {
+                "restore" => (Request::PhotosRestore { ids }, "restored"),
+                "hide" => (Request::PhotosHide { ids }, "hidden"),
+                _ => (Request::PhotosFavourite { ids, on: !named.contains_key("off") }, "changed"),
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            say!("{} {said}", v["changed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),
@@ -1277,6 +1417,26 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn crop_is_asked_as_the_protocol_has_it() {
+        let asked = |s: &str| flags(&words(s), row("photos", &words("edit"))?).and_then(|(_, n)| crop_asked(&n)).map(Value::Object);
+        assert_eq!(asked("x --straighten auto --perspective --shape 4:5 --flip on").unwrap(), json!({ "auto": ["straighten", "perspective"], "shape": "4:5", "flip": true }));
+        assert_eq!(asked("x --guide upright:0.21,0.90,0.24,0.10 --guide 0.1,0.2,0.9,0.2").unwrap(), json!({ "guides": [
+            { "kind": "upright", "from": [0.21, 0.9], "to": [0.24, 0.1] }, { "from": [0.1, 0.2], "to": [0.9, 0.2] }] }));
+        assert_eq!(asked("x --guide off --frame off --straighten -2.5").unwrap(), json!({ "guides": [], "frame": null, "straighten": -2.5 }));
+        for bad in ["--straighten left", "--guide 1,2,3", "--guide upright:a,b,c,d", "--frame 0,0,NaN,1", "--flip maybe"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_look_is_asked_for_by_its_name_and_strength() {
+        let asked = |s: &str| flags(&words(s), row("photos", &words("edit"))?).and_then(|(_, n)| filters_asked(&n)).map(Value::Object);
+        assert_eq!(asked("x --look Film --strength 80").unwrap(), json!({ "look": { "name": "Film", "strength": 80.0 } }));
+        assert_eq!(asked("x --match ab").unwrap(), json!({ "match": { "id": "ab" } }));
+        assert_eq!(asked("x --strength 30").unwrap(), json!({ "look": { "strength": 30.0 } }));
+        assert_eq!(asked("x --look off").unwrap(), json!({ "look": null }));
+        for bad in ["--look Film --match ab", "--strength much", "--look Film --strength 1,2"] { assert!(asked(&format!("x {bad}")).is_err(), "{bad}"); }
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

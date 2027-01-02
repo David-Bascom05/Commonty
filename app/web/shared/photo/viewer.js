@@ -15,7 +15,8 @@ const REST = 2000;
 // list). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
-export function viewer({ actions, step, close, again, original, letGo }) {
+// `keys`: the app's own, by their names, each once a press.
+export function viewer({ actions, step, close, again, original, letGo, keys: own = {} }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -128,7 +129,9 @@ export function viewer({ actions, step, close, again, original, letGo }) {
   const keys = (k) => {
     if (k.ctrlKey || k.metaKey || k.altKey || k.target.closest?.("input, textarea, select, [contenteditable], .c-veil")) return;
     const f = { ArrowRight: () => side(1), ArrowLeft: () => side(-1), i: toDetails, I: toDetails,
-      ...(shown ? { "+": () => eye.by(1.5), "=": () => eye.by(1.5), "-": () => eye.by(1 / 1.5), 0: () => eye.fit() } : {}) }[k.key];
+      ...(shown ? { "+": () => eye.by(1.5), "=": () => eye.by(1.5), "-": () => eye.by(1 / 1.5), 0: () => eye.fit() } : {}) }[k.key]
+      // held down it is one press: a held Delete is one photo
+      ?? (k.repeat ? undefined : own[k.key] ?? own[k.key.toLowerCase()]);
     if (!f || (k.target.closest?.("video") && k.key.startsWith("Arrow"))) return;
     k.preventDefault();
     wake();
