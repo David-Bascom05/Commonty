@@ -3,7 +3,9 @@
 //! cut into pieces the window draws beside each other, at its own size and at
 //! halves of it. The window never holds more than the pieces in sight.
 use commonty_photos_core::recipe::Recipe;
+use crate::stages::{self, Photo};
 use image::{imageops, RgbImage};
+use std::sync::{Arc, Mutex};
 
 /// A piece's side, in its level's pixels.
 pub const PIECE: u32 = 512;
@@ -16,6 +18,8 @@ pub const SQUARE: u32 = 64;
 pub struct Deep {
     // the original, then each half the one before
     levels: Vec<RgbImage>,
+    // the original through an edit's tools, for the eyedropper: the last edit's
+    looked: Mutex<Option<(Recipe, Arc<RgbImage>)>>,
 }
 
 impl Deep {
@@ -24,7 +28,7 @@ impl Deep {
 
     /// The same with its edits drawn, so that zoomed in it is the photo seen
     /// fitted.
-    pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> { Ok(Self::of(crate::edit::drawn(original, recipe)?)) }
+    pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> { Ok(Self::of(crate::edit::drawn(original, recipe, None)?)) }
 
     fn of(whole: RgbImage) -> Deep {
         let mut levels = vec![whole];
@@ -32,7 +36,7 @@ impl Deep {
             let half = halved(&levels[levels.len() - 1]);
             levels.push(half);
         }
-        Deep { levels }
+        Deep { levels, looked: Mutex::default() }
     }
 
     /// The upright original's size.
@@ -52,13 +56,25 @@ impl Deep {
     /// with the recipe's adjustments and no JPEG between: its width, height,
     /// and three bytes a pixel.
     pub fn pixels(&self, column: u32, row: u32, look: &Recipe) -> Result<(u32, u32, Vec<u8>), String> {
-        let img = &self.levels[0];
+        let looked = self.looked(look)?;
+        let img = looked.as_deref().unwrap_or(&self.levels[0]);
         let at = |n: u32, side: u32| n.checked_mul(SQUARE).filter(|p| *p < side).ok_or("no such pixels");
         let (x, y) = (at(column, img.width())?, at(row, img.height())?);
         let (w, h) = (SQUARE.min(img.width() - x), SQUARE.min(img.height() - y));
         let mut square = imageops::crop_imm(img, x, y, w, h).to_image();
         crate::edit::adjust(&mut square, look);
         Ok((w, h, square.into_raw()))
+    }
+
+    // whole, for a tool may look at what is round a place; kept for the next square
+    fn looked(&self, look: &Recipe) -> Result<Option<Arc<RgbImage>>, String> {
+        if !stages::any(look) { return Ok(None); }
+        let mut last = self.looked.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((r, img)) = last.as_ref() { if r.tools == look.tools { return Ok(Some(img.clone())); } }
+        *last = None;
+        let img = Arc::new(Photo::of(&self.levels[0], self.size()).draw(look)?);
+        *last = Some((look.clone(), img.clone()));
+        Ok(Some(img))
     }
 }
 
