@@ -44,6 +44,8 @@ A Live Photo or motion photo is one photo with a ring on its corner. Rest the mo
 
 To have them play only with **Play**, turn that off in Photos' **Settings**. One you have edited stays still.
 
+To save only a part of it, click **More** and **Save as**: the **Picture** with no film in it, the **Film**, or the **Film without sound**. **Download** gives the picture as your phone took it. Select photos and click **Download** to get both files of an iPhone's.
+
 ## Correct a date
 
 1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **More**, then **Change date**.

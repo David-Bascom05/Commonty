@@ -85,6 +85,7 @@ pub mod photos_draft;
 #[cfg(not(target_os = "android"))]
 pub mod photos_export;
 pub mod photos_filing;
+pub mod photos_live;
 pub mod photos_locked;
 pub mod photos_fit;
 pub mod photos_glance;

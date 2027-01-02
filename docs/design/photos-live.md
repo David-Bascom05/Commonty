@@ -45,5 +45,20 @@ picture's file, its index moved first so that it plays from its first bytes.
   left out. `film_range` refuses it, so no address gives it, until edits hold for the film too.
 - A film that can't be played is taken away, and the picture stays as it was.
 
-**Open:** another moment as the photo, effects, edits that hold for the film, saving and sharing,
+## Saving a part
+
+`core/photos/core/src/live_out.rs` takes a part out of a file and encodes nothing anew.
+
+- `still`: the picture with no film in it. In a JPEG the film is cut off and the words that
+  say there is one are written over; in a HEIC its box becomes an empty one of the same size.
+- `silent`: the film with its sound's bytes written over and its track made an empty box. The
+  file stays as long as it was, so nothing else in it moves.
+- Each looks at its result again. Where it isn't sure that the part is gone, there is no file, and
+  that is said.
+
+`app/photos/src/photos_live.rs` gives them to Save as in the open photo, and to programs:
+`photos.get` with `still`, `film` or `quiet`. Several photos downloaded at once take both files of
+an iPhone's, but never the film of one shown with edits.
+
+**Open:** a GIF, another moment as the photo, effects, edits that hold for the film, the choice where photos are shared,
 shared albums, collages and the TV.

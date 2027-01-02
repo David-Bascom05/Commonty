@@ -378,12 +378,19 @@ impl PhotosAgentExt for Device {
                 let i = id_of(&id)?;
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
-                if matches!(what.as_str(), "original" | "edited" | "corrected") {
+                let out = crate::photos_live::of(&what);
+                if out.is_some() || matches!(what.as_str(), "original" | "edited" | "corrected") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read();
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                let whole = if what == "edited" { crate::photos::whole_edit(self, &item)? } else { None };
+                if let Some(part) = out.map(|o| crate::photos_live::source(&lib, &item, o, false)).transpose()?.flatten() {
+                    drop(lib);
+                    let bytes = crate::photos_live::made(&part, commonty_photos_store::library::read_original(&b, &part.at)?)?;
+                    return Ok(Reply::Then(json!({ "size": bytes.len(), "name": part.name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]));
+                }
+                // the still of one with edits is how it shows
+                let whole = if what == "edited" || out.is_some() { crate::photos::whole_edit(self, &item)? } else { None };
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,

@@ -16,7 +16,7 @@ use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{joined, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
-use crate::{photos_dates, photos_draft};
+use crate::{photos_dates, photos_draft, photos_live};
 use crate::photos_search;
 use crate::{photos_many, photos_undo};
 use crate::photos_days as days;
@@ -838,7 +838,14 @@ impl PhotosExt for Device {
         if action["collage"].is_string() { return crate::photos_collage::file(self, action); }
         if action["what"] == "original" { return self.photos_original(action); }
         self.photos_unlocked()?;
-        let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
+        let p = photos(self)?;
+        let (item, part) = {
+            let (lib, shown) = (p.read(), self.hidden_open());
+            let item = lib.get(&id(action)?, shown).ok_or("no such photo")?.clone();
+            let part = action["what"].as_str().and_then(photos_live::of).map(|o| photos_live::source(&lib, &item, o, shown)).transpose()?.flatten();
+            (item, part)
+        };
+        if let Some(s) = part { let file = fetch_original()(self, &s.at)?; return Ok((s.name.clone(), photos_live::made(&s, file)?)); }
         let edits = whole_edit(self, &item)?;
         let (_, original) = self.photos_original(action)?;
         if action["what"] == "corrected" { return Ok((crate::photos_copy::name(&item), crate::photos_copy::copy(&item, &original)?)); }
@@ -853,6 +860,7 @@ impl PhotosExt for Device {
         let p = photos(self)?.read();
         let i = p.get(&id(action)?, self.hidden_open()).ok_or("no such photo")?;
         if action["what"] == "corrected" { return Ok(crate::photos_copy::name(i)); }
+        if let Some(s) = action["what"].as_str().and_then(photos_live::of).map(|o| photos_live::source(&p, i, o, self.hidden_open())).transpose()?.flatten() { return Ok(s.name); }
         if action["what"] != "original" && shown_as(i).is_some() { return Ok(edited_name(&i.name)); }
         if cfg!(target_os = "android") && i.bytes > MOST_ON_A_PHONE { return Err(TOO_LARGE_ON_A_PHONE.into()); }
         Ok(i.name.clone())
@@ -889,7 +897,12 @@ impl PhotosExt for Device {
     fn photos_download_from(&self, action: &Value, folder: PathBuf, fetch: Fetch) -> Result<usize, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let ids = checked(&p.read(), action, self.hidden_open())?;
+        let ids = {
+            // with its film, but of one with edits: that would show what they hide
+            let lib = p.read();
+            let with = |i: [u8; 32]| { let film = if lib.get(&i, true).is_some_and(|x| x.edits.is_none()) { lib.library().parts(&i) } else { Vec::new() }; std::iter::once(i).chain(film) };
+            checked(&lib, action, self.hidden_open())?.into_iter().flat_map(with).collect::<Vec<_>>()
+        };
         let total = ids.len();
         let slot = self.this_sitting().and_then(|s| s.memory(|d: &mut Downloads| d.0.clone())).ok_or("locked")?;
         let job = Arc::new(Mutex::new(Job { total, running: true, ..Job::default() }));
