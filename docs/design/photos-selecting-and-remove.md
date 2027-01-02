@@ -153,7 +153,22 @@ Measured with Meta's code; `core/ai/engine` gives the same answers in its tests.
 | reading a photo here, 4 cores | 2.4 s | not run | 5.0 s | 11.4 s |
 | memory for that | 0.6 GB | not run | 0.8 GB | 1.4 GB |
 
-So no size reaches nine in ten. A box drawn well does more in one go than any size does for a
+**By kind**, on 100 others, 20 of each kind, at least 0.9 alike, in % (one tap / within three touches):
+
+| | tiny | base+ | large |
+| --- | --- | --- | --- |
+| people | 30 / 75 | 40 / 80 | 70 / 85 |
+| cats and dogs | 75 / 90 | 70 / 85 | 85 / 85 |
+| cars | 60 / 70 | 55 / 90 | 70 / 90 |
+| signs | 50 / 85 | 40 / 90 | 55 / 95 |
+| horses and birds | 50 / 70 | 65 / 70 | 80 / 85 |
+| all | 53 / 78 | 54 / 83 | 72 / 88 |
+
+With 20 of a kind one thing is 5 %, so small differences say nothing. With a fourth touch the
+large one reaches 90 %, tiny 86 %.
+
+So nine in ten is not met with one tap by any size; the large one comes near it in three
+touches on everyday things. A box drawn well does more in one go than any size does for a
 tap. Looking a second time at the part of the photo round the tap gave nothing.
 Two sets of outlines drawn by people (COCO and LVIS) of the same things are 0.9 alike for only
 about half of them, so nine in ten is out of reach of this way of measuring; many of the
@@ -183,8 +198,8 @@ may be found as two halves: the selection is right and the count one too high.
 The ready ones were looked at on 12 photos, not measured; the sky and people
 behind too.
 
-The spec's bar for selecting (nine of ten) is not met by this model. It was not
-measured by kind (people, hair, cars, wires, signs, pets).
+The spec's bar for selecting (nine of ten) is not met by this model. The larger
+sizes and the kinds are below.
 
 **Colours.** The model of words hardly tells them apart, so a name that begins with one
 ("the red car") has its finds looked at pixel by pixel (`core/photos/look/src/colour.rs`),
