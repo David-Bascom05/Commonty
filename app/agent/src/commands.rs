@@ -325,6 +325,16 @@ pub const COMMANDS: &[Command] = &[
         ],
         does: Does::Asks, prints: NOTHING,
     },
+    // translate
+    Command {
+        group: "translate", verb: "", usage: "[--to <language>] [--from <language>]", note: "(the text on standard input)",
+        about: "Translates a text on this device. Nothing is sent anywhere. The text is read from standard input, at most 50,000 characters. A language is its code, such as `zh`, `es` or `zh-Hant`. The translation files must be here: press Translate in the app once.",
+        opts: &[
+            opt("to", "<language>", "The language to write. The one in Settings, This device, unless you say."),
+            opt("from", "<language>", "The language the text is in. Found by itself, unless you say."),
+        ],
+        does: Does::Reads, prints: "The translation, with the text's own lines.",
+    },
     // photos
     Command {
         group: "photos", verb: "list", usage: "[--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]", note: "", about: "Lists photos and videos, newest first.",
@@ -425,6 +435,6 @@ pub fn usage() -> String {
     format!(
         "{}\ncommonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)\n{}\n  dates are YYYY-MM-DD",
         help(&["git"]),
-        help(&["files", "mail", "photos", "computer"])
+        help(&["files", "mail", "photos", "computer", "translate"])
     )
 }

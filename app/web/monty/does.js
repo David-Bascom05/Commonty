@@ -12,7 +12,7 @@ const NEW = "new";
 // what of the list this window can do now. `on`: whether a screen is there and
 // its app on; an organisation's space has no pages, and a phone writes no issues
 export function able(on, inSpace = false, readOnly = false) {
-  return [Object.values(APPS).some(([, screen]) => on(screen)) && "search", on("pages") && !inSpace && "pages.new", on("git") && !readOnly && "git.new-issue", on("pages") && !inSpace && "pages.new-event"].filter(Boolean);
+  return [Object.values(APPS).some(([, screen]) => on(screen)) && "search", on("pages") && !inSpace && "pages.new", on("git") && !readOnly && "git.new-issue", on("pages") && !inSpace && "pages.new-event", here?.can && "translate"].filter(Boolean);
 }
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -54,12 +54,36 @@ export function card(action, a, on, now = new Date()) {
     const day = dayOf(a.day, now);
     return day ? { title: "Make an event", button: "Make it", lines: [a.title, said(day) + (a.time ? `, ${a.time}` : "")], day, pick: calendars } : null;
   }
+  if (action === "translate") {
+    const into = here?.tongues.find(([code]) => code.toLowerCase() === (a.into ?? here.to).toLowerCase());
+    return into ? { title: "Translate", button: "Translate", lines: [`Into ${into[1]}`], body: a.text, into: into[0] } : null;
+  }
   return null;
 }
 
 // the app's commands, as `mount` was given them
-let ask = null;
+let ask = null, here = null;
 export const asks = (invoke) => { ask = (command, action) => invoke(command, { action }); };
+// whether this device translates, and into what: asked before each message, as the person's own language may have changed
+export async function translates() { here = await ask("translation", { do: "able" }).catch(() => null /* not offered, then */); }
+
+// on this device, and what comes out is shown in the window alone
+async function translation(text, to) {
+  const lines = text.split("\n"), out = [];
+  // the files come where their size is said, at the press of the apps' own Translate
+  if (!(await ask("translation", { do: "able" })).files?.ready) throw new Error("The translation files aren't here yet. Press Translate in Mail, Pages or Files once.");
+  let s = await ask("translation", { do: "ask", lines, to });
+  const { id } = s;
+  for (;;) {
+    if (s.error) throw new Error(s.error);
+    s.lines.forEach((l, i) => { out[s.at + i] = l; });
+    if (!s.working) break;
+    await new Promise((done) => setTimeout(done, 150));
+    s = await ask("translation", { do: "more", id, at: Math.max(0, out.findLastIndex(Boolean)) });
+  }
+  await ask("translation", { do: "stop", id }).catch(() => { /* locked meanwhile: it is gone already */ });
+  return out.join("\n").trim();
+}
 
 async function repositories(named = "") {
   const all = (await ask("git", { do: "repos" })).map((r) => r.name);
@@ -111,6 +135,7 @@ export async function run(action, a, c, picked) {
     const { issue } = await import("../screens/git/inapp.js");
     return { text: `Made the issue “${a.title}” in ${picked}.`, open: ["git", { to: await issue(picked, a.title, a.text ?? "") }] };
   }
+  if (action === "translate") return { text: await translation(a.text, c.into) };
   const page = await event(a, c.day, picked);
   return { text: `Made the event “${a.title}”.`, open: ["pages", { page, month: `${c.day[0]}-${String(c.day[1]).padStart(2, "0")}` }] };
 }

@@ -58,6 +58,7 @@ impl Generate for Made {
         let does = match r.prompt.lines().last() {
             Some("make a page with a packing list") => r#"DO {"do":"pages.new","title":"Packing list","text":"- [ ] Towels\n- [ ] Sun cream"}"#,
             Some("dentist on friday at half past three") => r#"DO {"do":"pages.new-event","title":"Dentist","day":"friday","time":"15:30"}"#,
+            Some("translate into Spanish: The tap drips") => r#"DO {"do":"translate","text":"The tap drips\nCall Ann","into":"es"}"#,
             _ => "",
         };
         if away && !does.is_empty() && r.prompt.contains("\nDOING\n") {

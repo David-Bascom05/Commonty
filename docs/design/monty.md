@@ -602,7 +602,7 @@ followed then.
 
 A provider's or ChatGPT's model may offer to do one of a short list
 (`core/monty/src/does.rs`): a search in Files, Mail, Pages or Git, a new page,
-a new issue, a new event. It writes one line, `DO {...}`, since ChatGPT's way
+a new issue, a new event, a text in another language. It writes one line, `DO {...}`, since ChatGPT's way
 takes no tools; the code checks every name, field and length, and anything
 else in it makes the line nothing. The window tells which of them it can do
 now: the app is on, no organisation space for a page or an event, no phone
@@ -622,6 +622,10 @@ that only reads for an issue.
   stands before the name. The model is not told today's date, so it says "friday"
   or "+3", and the window works out the day. A date is written with its month as
   a word: as numbers, day and month were swapped.
+- **A text in another language** is translated on this device (translator-app.md,
+  Translating in every app), not by the company's model. The translation stands in
+  his window and the company does not get it. Where the files are not here yet
+  he says where they are fetched. It was not there when the measuring below was done.
 - **Measured** with Qwen3.5 4B standing in for a provider: of 20 things to do
   or not to do that the instructions were mended on, 3 and 4 went wrong in two
   runs; of 20 the instructions were not mended on, 4 and 6. Most often no card
