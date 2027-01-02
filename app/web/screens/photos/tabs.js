@@ -1,6 +1,8 @@
 // The editor's tabs, in their order (docs/design/photos.md, Editing). A tab of
 // its own file is a line here: `open(ed)` is called once an editor and gives
 //   tools()     what the strip under the photo shows, asked again after Undo
+//   phone()     the same on a phone (editorphone.js): rows, what the tool in hand
+//               has first and the tools to pick from last. Without it, `tools`
 //   let()       put down what is in hand: a step back, a save or another tab follows
 //   draw(g, b)  over the photo, on the page's pixels; `b` is where the photo stands
 //   idle(e)     whether a press there is for moving the photo (without it: yes)

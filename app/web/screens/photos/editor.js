@@ -494,7 +494,8 @@ export const photoEdit = {
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
-      flush() { if (p.handed) { if (src && unsaved()) p.handed.give(sendable(recipe)); } else draft(); return drafts; },
+      // (who was handed the edit may take a moment to keep it: a lock waits for that)
+      flush() { const given = p.handed && src && unsaved() ? p.handed.give(sendable(recipe)) : null; if (!p.handed) draft(); return Promise.all([drafts, given]); },
       async settle() {
         stepped();
         if (!unsaved()) return true;

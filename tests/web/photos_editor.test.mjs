@@ -639,6 +639,16 @@ test("a recipe handed to the editor goes back to who handed it, and the photo's 
   // a lock: it is with who handed it
   await photoEdit.flush();
   assert.deepEqual(given.map((r) => [r.turns, r.made]), [[2, "elsewhere"]]);
+  // and the lock waits until it is kept there
+  let keep, locked = false;
+  const give = handed.give;
+  handed.give = () => new Promise((done) => { keep = done; });
+  const lock = photoEdit.flush().then(() => { locked = true; });
+  await settled();
+  assert.equal(locked, false);
+  keep();
+  await lock;
+  handed.give = give;
   await e.press("Turn right");
   await e.press("Done");
   assert.deepEqual([given.map((r) => r.turns), went, question], [[2, 3], ["collage"], null]);
