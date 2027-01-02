@@ -143,7 +143,7 @@ pub(crate) fn turn(s: &Sitting, here: &Here) -> Result<bool, String> {
         if !more { videos(s, here)?; }
     }
     // (the person's own come first)
-    let family = if more { Ok(()) } else { crate::photos_family::pass(s, on(d)) };
+    let family = if more { Ok(()) } else { crate::photos_family_find::pass(s, on(d)) };
     people(s)?;
     family?;
     Ok(more)
@@ -209,7 +209,7 @@ pub(crate) fn forget(device: &Device) -> Result<(), String> {
     let here = parts(device)?.of::<Here>();
     *held(&here.shown) = None;
     looks::remove(device)?;
-    crate::photos_family::forget(device);
+    crate::photos_family_find::forget(device);
     let mut work = held(&here.work);
     *work = None;
     index::clear(&Store(device), AT)?;

@@ -105,7 +105,7 @@ three colours, in the real process.
 
 ## The family library
 
-A space's library is found in the one search beside the person's own photos, and from its own page (`app/photos/src/photos_family.rs`):
+A space's library is found in the one search beside the person's own photos, and from its own page (`app/photos/src/photos_family_find.rs`):
 by day, by who added a photo, and by what it shows. What is found opens in the library.
 
 - Every member's own device looks at it, after the person's own photos: the libraries of the spaces that give them Photos,
@@ -117,7 +117,7 @@ by day, by who added a photo, and by what it shows. What is found opens in the l
   look. The switch takes all of them, and so does the end of the device's membership of the account.
 - Shared albums are not looked at. A program is given nothing of a family library.
 
-| Threat | Test (`app/photos/src/e2e_family.rs`) |
+| Threat | Test (`app/photos/src/e2e_family_find.rs`) |
 |---|---|
 | Found or kept after it was taken out, the person left the family, the switch went off, or the device left the account; learned numbers in the person's storage; a program reads it | `photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else` |
 

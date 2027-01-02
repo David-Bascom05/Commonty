@@ -47,7 +47,7 @@ impl Finder for Photos {
     fn find(&self, ask: &Ask) -> Result<Found, String> {
         if !used_here(ask.device()) { return Ok(Found::default()); }
         // a space's library is the person's to look in, never a program's
-        if !ask.space.is_empty() { return if self.family { crate::photos_family::find(ask) } else { Ok(Found::default()) }; }
+        if !ask.space.is_empty() { return if self.family { crate::photos_family_find::find(ask) } else { Ok(Found::default()) }; }
         // before the library is held: it reads it too
         let named = if self.people { crate::photos_people::names(ask.device()) } else { HashMap::new() };
         // the words are read beside the names, which answer first

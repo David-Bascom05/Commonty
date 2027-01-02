@@ -179,8 +179,8 @@ crate::photos_draft: pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8
 crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
 crate::photos_draft: pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String>
 crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
-crate::photos_family: impl OfSitting for Read
-crate::photos_family: impl Shelved for Pictures
+crate::photos_family_find: impl OfSitting for Read
+crate::photos_family_find: impl Shelved for Pictures
 crate::photos_filing: impl Drop for Turn<'_>
 crate::photos_filing: impl OfSitting for Filing
 crate::photos_filing: impl PhotosFilingExt for Device

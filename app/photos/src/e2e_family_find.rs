@@ -1,7 +1,7 @@
 //! A family library in the one search, as two of its members have it: a users
 //! service, two boxes, and a device each.
 use crate::e2e_look::{add, ask, ids, looking, until, BLUE, GREEN, RED};
-use crate::photos_family::Pictures;
+use crate::photos_family_find::Pictures;
 use crate::photos::PhotosExt;
 use crate::photos_find::Photos;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};

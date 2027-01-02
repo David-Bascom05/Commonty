@@ -993,7 +993,7 @@ function duration(ms) {
 // A shared album's picture: its tile ("t") or its screen picture ("s"),
 // read by the device through the album (photos_albums.rs)
 const sharedUrl = (album, kind, id) => `${base}a/${album}/${kind}/${id}`;
-// one the search found in a space's library, as the device names it (photos_family.rs)
+// one the search found in a space's library, as the device names it (photos_family_find.rs)
 export const spaceUrl = (picture) => `${base}a/${picture}`;
 // an entry's tile (named by its hash, so a changed tile is a new picture),
 // else its screen picture
