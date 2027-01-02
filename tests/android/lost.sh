@@ -25,13 +25,6 @@ $adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
 set_pin
 
 open_app() { $adb shell am start -W -n $pkg/.MainActivity >&2; }
-# what is on screen under exactly these words, whatever it is
-place_of() {
-  dump | grep -F -e "text=\"$1" -e "content-desc=\"$1" | head -1 |
-    sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
-    awk '$3 > $1 && $4 > $2 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }'
-}
-on_screen() { spot=$(place_of "$1") && [ -n "$spot" ]; }
 failed() { dump >&2; log >&2; exit 1; }
 tap() {
   # shellcheck disable=SC2310 # tried until it is there
@@ -39,38 +32,14 @@ tap() {
   # shellcheck disable=SC2086
   $adb shell input tap $spot
 }
-# taps `${@:2}` until the screen it leads to says `$1`: a tap on a page that
-# is still coming up is lost
-onto() {
-  local next=$1 end; shift
-  end=$(( $(date +%s) + 120 * ${SLOW:-1} ))
-  "$@" || failed
-  # shellcheck disable=SC2310 # asked until it is there
-  until came "$next"; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "lost: not on screen after $*: $next"; why; failed; fi
-    # gone from the screen: it did lead on, and what comes is on its way
-    # shellcheck disable=SC2310
-    if on_screen "${@: -1}"; then say "lost: tapped again: $*"; "$@" || failed; fi
-  done
-}
-# within some ten seconds
-came() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if says "$1"; then return 0; fi
-    sleep 1
-  done
-  return 1
-}
 # Mail's button says how many are unread too, so it is not asked for
 at_home() { says '"Files"' && says '"Photos"' && says '"Projects"'; }
 
 open_app
 onto '"Use your recovery key"' button 'I have a username and password'
 onto '"Recovery key"' button 'Use your recovery key'
-field 1
-$adb shell input text ann
-field 2
-$adb shell input text "$(cat "$at/recovery-key")"
+fill 1 ann || failed
+fill 2 "$(cat "$at/recovery-key")" || failed
 onto '"Projects"' button 'Continue'
 most=120 until_ok "Home, with the recovery key" at_home || failed
 say "lost: signed in with the recovery key alone"

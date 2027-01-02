@@ -102,6 +102,40 @@ pub fn gallery_export(uri: &str, to: &Path) -> Result<(), String> {
     Ok(call("photos.export", asked.to_string().as_bytes()).map(|_| ())?)
 }
 
+/// iOS's background task for Photos (app/ios/Sources/Job.swift): iOS is told
+/// there is one. On the window's own thread, before the app has started
+pub fn job_ready() {
+    if let Err(e) = call("job.ready", &[]) {
+        eprintln!("phone: {e}");
+    }
+}
+
+/// Returns once iOS has started it: a thread of its own waits here
+pub fn job_wait() -> Result<(), String> {
+    Ok(call("job.wait", &[]).map(|_| ())?)
+}
+
+/// Whether iOS still lets it go on
+pub fn job_goes() -> bool {
+    call("job.goes", &[]).is_ok_and(|b| b == b"yes")
+}
+
+pub fn job_done(well: bool) {
+    let _ = call("job.done", if well { b"well" } else { b"" });
+}
+
+/// The next one, in `after` seconds at the earliest, in place of any asked for
+/// before; none: none
+pub fn job_plan(after: Option<u64>) -> Result<(), String> {
+    Ok(call("job.plan", after.map(|s| s.to_string()).unwrap_or_default().as_bytes()).map(|_| ())?)
+}
+
+/// As if iOS had started it: a simulator starts none by itself
+#[cfg(target_abi = "sim")]
+pub fn job_begin() -> Result<(), String> {
+    Ok(call("job.begin", &[]).map(|_| ())?)
+}
+
 /// Settings, at the app's own page: no app may open the one for the passcode
 pub fn lock_settings() -> Result<(), String> {
     Ok(call("phone.settings", &[]).map(|_| ())?)

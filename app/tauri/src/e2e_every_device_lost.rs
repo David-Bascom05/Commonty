@@ -6,7 +6,7 @@
 //! asked what its screen asks, before the loss and after it.
 //!
 //! What is shared among several people: `shared`. The new device an Android
-//! phone: `phone`.
+//! phone: `phone`. A phone that backs up while it is locked: `backup`.
 //!
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
@@ -19,6 +19,8 @@
 //! node with workers/mail, git
 #[cfg(target_os = "linux")]
 mod away;
+#[cfg(target_os = "linux")]
+mod backup;
 #[cfg(target_os = "linux")]
 mod phone;
 mod shared;
@@ -145,7 +147,8 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
     std::thread::spawn(move || commonty_storage::retention_rpc::serve_listener(listener, vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority, 0)))]));
     let store = Arc::new(DirStore::remote(dir, &socket, 0));
     let shared = Arc::new(commonty_app_device::testing::box_gate(key.verifying_key().to_bytes(), owner, names, url));
-    let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared));
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared)
+        .uploads_on_a_disk_of(50 << 30, 100 << 30));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));

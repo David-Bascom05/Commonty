@@ -6,9 +6,9 @@ import PhotosUI
 import UIKit
 
 enum Library {
-    /// {"allowed": "all" | "some" | "none", "charging", "mark"}
+    /// {"allowed": "all" | "some" | "none", "charging", "saver", "mark"}
     static func now() throws -> Data {
-        var said: [String: Any] = ["allowed": allowed, "charging": charging]
+        var said: [String: Any] = ["allowed": allowed, "charging": charging, "saver": ProcessInfo.processInfo.isLowPowerModeEnabled]
         // photos picked one by one change no mark: listed anew each time
         if allowed == "all", let mark = try? NSKeyedArchiver.archivedData(withRootObject: PHPhotoLibrary.shared().currentChangeToken, requiringSecureCoding: true) {
             said["mark"] = mark.base64EncodedString()

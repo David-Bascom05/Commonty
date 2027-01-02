@@ -34,6 +34,8 @@ mod android;
 pub use android::{kept_in, AndroidStore};
 #[cfg(any(target_os = "ios", test))]
 mod enclave;
+#[cfg(target_os = "ios")]
+pub use enclave::{for_photos, forget_photos};
 
 pub type Secret = Zeroizing<Vec<u8>>;
 

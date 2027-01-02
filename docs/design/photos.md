@@ -103,18 +103,22 @@ lost to a bug.
 
 ## Backup
 
-Version one backs up from Android and from computers. iPhone comes later.
-Uploading while the phone's Commonty is locked is designed, not built
-([add-key.md](add-key.md)).
+Version one backs up from Android, iPhone and computers.
+While the phone's Commonty is locked or closed, new photos go up with a key
+that can only add ([add-key.md](add-key.md)), and an unlocked device files
+them in.
 
 - Android: the app watches the phone's photos and uploads new ones in the
   background, with the background service the app already has, while it is
   unlocked: after each unlock, every five minutes, and at once when the
-  Backup page sees something new. A photo just taken needs no minute to
+  Backup page sees something new. Locked, Android's own jobs send
+  (`app/android`, `PhotosJob.kt`; `app/photos/src/photos_locked.rs`), within about an
+  hour of the phone being free to. An iPhone sends when iOS gives it time
+  (add-key.md, On an iPhone). A photo just taken needs no minute to
   settle on Android 10 and later, which lists none before it is whole. On
   Wi-Fi only is on by
-  default, while charging only is off (both settings): while a locked app
-  sends nothing, both at once would seldom let a photo up. Which folders are
+  default, while charging only is off (both settings). With the battery saver
+  on nothing goes up until the phone charges. Which folders are
   backed up is chosen per folder; the camera is on by default. A file is
   known by its place, size, time and bytes; after the app is installed anew,
   one whose bytes the library already holds, compared byte for byte, gets no
@@ -1670,8 +1674,6 @@ Not yet, set against what people have in other photo apps (2026-12-26):
 
 | Gap | Today | State |
 | --- | --- | --- |
-| A phone's new photos upload by themselves (Backup) | On a phone, photos are picked by hand. Only a computer watches folders. | Next |
-| The same while the app is locked | A locked device can seal a save for itself but reach no box: the key it signs in with is only there while it is unlocked. | Needs a key that can only add; its design is written and agreed first |
 | Free up space on the phone (Backup) | Nothing. Photos never deletes a phone's own copy. | After uploads; only for photos read back whole from storage |
 | A family library (Sharing) | Shared albums only: each is made and filled by hand. | After the phone |
 | Faces (Search) | Nothing. | After the family library |

@@ -28,6 +28,17 @@ enum Enclave {
         guard let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: blob) else { throw Refusal.gone }
         return try key.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
     }
+
+    static func makeForSending() throws -> Data {
+        let key = P256.KeyAgreement.PrivateKey()
+        return key.publicKey.x963Representation + key.rawRepresentation
+    }
+
+    static func agreeForSending(_ asked: Data) throws -> Data {
+        let (peer, blob) = try split(asked)
+        guard let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: blob) else { throw Refusal.gone }
+        return try key.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
+    }
     #else
     static let place = "the Secure Enclave"
 
@@ -48,6 +59,26 @@ enum Enclave {
         let (peer, blob) = try split(asked)
         let person = try Person.recent("Unlock Commonty")
         guard let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: person) else { throw Refusal.gone }
+        return try key.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
+    }
+
+    /// For what a locked phone needs to send its photos, and nothing else
+    /// (docs/design/add-key.md): another key of the Enclave's, which works with
+    /// nobody there once the phone was unlocked after a restart. On this phone
+    /// alone, as the other
+    static func makeForSending() throws -> Data {
+        guard SecureEnclave.isAvailable else { throw Refusal.failed("this phone has no Secure Enclave") }
+        var why: Unmanaged<CFError>?
+        guard let rules = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [.privateKeyUsage], &why) else {
+            throw Refusal.failed("the Secure Enclave's rules: \(why.map { "\($0.takeRetainedValue())" } ?? "")")
+        }
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: rules)
+        return key.publicKey.x963Representation + key.dataRepresentation
+    }
+
+    static func agreeForSending(_ asked: Data) throws -> Data {
+        let (peer, blob) = try split(asked)
+        guard let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob) else { throw Refusal.gone }
         return try key.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
     }
     #endif

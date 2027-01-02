@@ -369,6 +369,9 @@ const TEST_MODES: [&str; 6] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // iOS takes the word of a background task only before the app has started
+    #[cfg(target_os = "ios")]
+    commonty_app_device::ios::job_ready();
     // before a thread or a process of the window's begins
     commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
@@ -701,6 +704,8 @@ pub fn run() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     commonty_app_device::ios::watch();
+                    // new photos while the app is locked, when iOS has time for them
+                    this_phone::jobs(&handle.state::<Device>().dir);
                     let mut off = OffScreen::default();
                     loop {
                         std::thread::sleep(Duration::from_secs(1));
@@ -713,9 +718,12 @@ pub fn run() {
                                 leaving::lock(&handle, why);
                                 eprintln!("lock: {why:?}, done in {} ms", began.elapsed().as_millis());
                             }
-                        } else {
+                        }
+                        // at once, not a second later: iOS runs an app off the
+                        // screen so slowly that the second can be its last
+                        if !device.is_unlocked() {
                             off = Default::default();
-                            if !front {
+                            if !commonty_app_device::ios::in_front() {
                                 commonty_app_device::ios::rest();
                             }
                         }

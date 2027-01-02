@@ -54,6 +54,7 @@ crate::photos: impl OfSitting for NoAnswer
 crate::photos: impl OfSitting for Open
 crate::photos: impl PhotosExt for Device
 crate::photos: impl Store<'_>
+crate::photos: impl std::io::Read for While<'_>
 crate::photos: impl<'a> Sending<'a>
 crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub const MOST_ON_A_PHONE: u64
@@ -90,6 +91,7 @@ crate::photos: pub trait PhotosExt :: fn photos_add_picked(&self, files: Vec<Pic
 crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
 crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String>
+crate::photos: pub trait PhotosExt :: fn photos_bring_while(&self, files: Vec<Bring>, once: bool, here: bool, goes: Goes) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>
@@ -104,6 +106,7 @@ crate::photos: pub trait PhotosExt :: fn photos_weekly(&self)
 crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>
 crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool)
 crate::photos: pub type Fetch = Box<dyn Fn(&Device, &str) -> Result<Vec<u8>, String> + Send>
+crate::photos: pub type Goes = Arc<dyn Fn() -> bool + Send + Sync>
 crate::photos: pub type Parts = Box<dyn Fn() -> std::io::Result<Box<dyn store::ReadSeek>> + Send + Sync>
 crate::photos: pub use commonty_app_device::played::Played
 crate::photos_adding: impl Adding
@@ -218,14 +221,45 @@ crate::photos_iphone: #[cfg(target_os = "ios")] pub use here::
 crate::photos_iphone: impl Copy
 crate::photos_iphone: pub fn shared_in(device: &Device, inbox: &Path)
 crate::photos_iphone::here: impl Phone for ThisPhone
+crate::photos_iphone::here: impl ThisPhone
+crate::photos_iphone::here: impl ThisPhone :: pub fn locked(dir: &Path) -> ThisPhone
+crate::photos_iphone::here: impl ThisPhone :: pub fn unlocked(dir: &Path) -> ThisPhone
+crate::photos_iphone::here: pub fn jobs(dir: &Path)
+crate::photos_iphone::here: pub fn one(at: &Path, before: i64, going: &dyn Fn() -> bool) -> Result<Ran, String>
 crate::photos_iphone::here: pub fn send(device: &Device)
 crate::photos_iphone::here: pub struct ThisPhone
+crate::photos_job: pub extern "system" fn Java_org_commonty_app_PhotosJob_begin<'a>(_env: JNIEnv<'a>, _class: JClass<'a>, job: jint)
+crate::photos_job: pub extern "system" fn Java_org_commonty_app_PhotosJob_left<'a>(_env: JNIEnv<'a>, _class: JClass<'a>, job: jint) -> jint
+crate::photos_job: pub extern "system" fn Java_org_commonty_app_PhotosJob_send<'a>(mut env: JNIEnv<'a>, _class: JClass<'a>, context: JObject<'a>, dir: JString<'a>, job: jint, before: jlong) -> jstring
+crate::photos_job: pub extern "system" fn Java_org_commonty_app_PhotosJob_stop<'a>(_env: JNIEnv<'a>, _class: JClass<'a>, job: jint)
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: All
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Busy
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Ended
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Later
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: NoBox
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Off
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Stopped
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Ran :: Waits
+crate::photos_locked: impl Drop for Held
+crate::photos_locked: impl GaveUp
+crate::photos_locked: impl Held
 crate::photos_locked: impl Its
+crate::photos_locked: impl Keys for Sealing
+crate::photos_locked: impl Known
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
 crate::photos_locked: impl Place<'_>
-crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
-crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
+crate::photos_locked: impl Sealing
+crate::photos_locked: impl<R: std::io::Read> std::io::Read for Asking<'_, R>
+crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, how: &Run) -> Result<Ran, String>
+crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, how: &Run) -> Result<Ran, String>
+crate::photos_locked: pub struct Run<'a>
+crate::photos_locked: pub struct Run<'a> :: pub before: Option<i64>
+crate::photos_locked: pub struct Run<'a> :: pub going: &'a dyn Fn() -> bool
+crate::photos_locked: pub struct Run<'a> :: pub left: &'a dyn Fn(usize)
+crate::photos_locked: pub struct Run<'a> :: pub now: u64
+crate::photos_locked: pub struct Sealing(pub Zeroizing<[u8; 32]>)
 crate::photos_locked: pub struct To<'a>
 crate::photos_locked: pub struct To<'a> :: pub adder: &'a SigningKey
 crate::photos_locked: pub struct To<'a> :: pub boxes: &'a[(u64, String)]
@@ -233,10 +267,11 @@ crate::photos_locked: pub struct To<'a> :: pub owner: Key
 crate::photos_locked: pub struct To<'a> :: pub relays: &'a Relays
 crate::photos_locked: pub struct To<'a> :: pub shows: &'a str
 crate::photos_locked: pub trait Keys
-crate::photos_locked: pub trait Keys :: fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String>
-crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String>
+crate::photos_locked: pub trait Keys :: fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>
+crate::photos_locked: pub trait Keys :: fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, String>
 crate::photos_locked: pub trait PhotosLockedExt
-crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
+crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_left(&self, phone: &dyn Phone)
+crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, phone: &dyn Phone, keys: &dyn Keys, now: u64) -> bool
 crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
@@ -250,6 +285,7 @@ crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
 crate::photos_on_tv: impl TvApp for TvPhotos
 crate::photos_on_tv: impl TvPhotos
 crate::photos_phone: #[cfg(target_os = "android")] impl Phone for ThisPhone
+crate::photos_phone: #[cfg(target_os = "android")] impl ThisPhone
 crate::photos_phone: #[cfg(target_os = "android")] pub fn send(device: &Device)
 crate::photos_phone: #[cfg(target_os = "android")] pub struct ThisPhone
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Listed
@@ -262,22 +298,34 @@ crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub allowed: String
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub charging: bool
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub mark: String
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub saver: bool
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub unmetered: bool
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub whole: bool
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan :: pub bytes: u64
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan :: pub charging: bool
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan :: pub files: usize
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan :: pub on: bool
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Plan :: pub wifi: bool
 crate::photos_phone: impl Backup<'_>
 crate::photos_phone: impl Default for Settings
 crate::photos_phone: impl Drop for Passing<'_>
 crate::photos_phone: impl From for InGallery<'_>
+crate::photos_phone: impl OfSitting for Changes
 crate::photos_phone: impl OfSitting for Gallery
 crate::photos_phone: impl OfSitting for Pass
 crate::photos_phone: impl Passing<'_>
 crate::photos_phone: impl PhotosPhoneExt for Device
 crate::photos_phone: impl Take for Backup<'_>
+crate::photos_phone: impl ThisPhone :: pub fn locked(dir: &Path) -> ThisPhone
+crate::photos_phone: impl ThisPhone :: pub fn unlocked(dir: &Path) -> ThisPhone
 crate::photos_phone: pub trait Phone
-crate::photos_phone: pub trait Phone :: fn keys(&self) -> Option<&dyn crate::photos_locked::Keys>
+crate::photos_phone: pub trait Phone :: fn forget_key(&self) -> Result<(), String>
+crate::photos_phone: pub trait Phone :: fn keys(&self) -> Result<Option<&dyn crate::photos_locked::Keys>, String>
 crate::photos_phone: pub trait Phone :: fn list(&self) -> Result<Vec<Listed>, String>
 crate::photos_phone: pub trait Phone :: fn now(&self) -> Result<Now, String>
 crate::photos_phone: pub trait Phone :: fn open(&self, uri: &str) -> Picking
+crate::photos_phone: pub trait Phone :: fn plan(&self, _: &Plan) -> Result<(), String>
 crate::photos_phone: pub trait PhotosPhoneExt
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, phone: &dyn Phone, now: i64)
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>

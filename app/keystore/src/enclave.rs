@@ -196,6 +196,44 @@ impl Enclave for Phone {
     }
 }
 
+/// This phone's Enclave with a key that needs nobody there, once the phone was
+/// unlocked after a restart
+#[cfg(target_os = "ios")]
+pub struct Sending;
+
+#[cfg(target_os = "ios")]
+impl Enclave for Sending {
+    fn place(&self) -> &'static str {
+        Phone.place()
+    }
+    fn ready(&self) -> Result<()> {
+        Ok(())
+    }
+    fn make(&self) -> Result<Vec<u8>> {
+        Ok(commonty_app_ios::call("sending.make", &[])?)
+    }
+    fn agree(&self, peer: &[u8], kept: &[u8]) -> Result<Secret> {
+        Ok(Zeroizing::new(commonty_app_ios::call("sending.agree", &[peer, kept].concat())?))
+    }
+    fn person(&self, _: &str) -> Result<()> {
+        Err(Error::Refused)
+    }
+}
+
+/// For Photos on a locked phone (docs/design/add-key.md, On an iPhone), and for
+/// nothing else. `Gone` when the Enclave no longer has the key that sealed it.
+/// It and its key lie in `dir`: who removes them has let go of both
+#[cfg(target_os = "ios")]
+pub fn for_photos(dir: PathBuf) -> impl KeyStore {
+    EnclaveStore::with(dir, Sending)
+}
+
+/// The key `for_photos` has in `dir` goes: what it sealed is `Gone`
+#[cfg(target_os = "ios")]
+pub fn forget_photos(dir: &std::path::Path) -> Result<()> {
+    remove_private(&dir.join(KEY))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

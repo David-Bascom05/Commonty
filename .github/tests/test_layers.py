@@ -76,6 +76,7 @@ THREADS = {
     "app/tauri/src/copying.rs": (1, "yes: the 90 seconds after which a copied password leaves the clipboard; a lock that ended it would leave the password there"),
     # none of a person's things is in them, locked or not
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
+    "app/photos/src/photos_iphone.rs": (1, "no: it waits for iOS to start a run of a locked phone, which is given the app's folder and no way to the device (docs/design/add-key.md, On an iPhone)"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
     "core/backup/src/running.rs": (1, "no: it reads which sectors of a disk were written, and ends with the backup"),
@@ -117,6 +118,8 @@ KEEPS = {
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_phone.rs": (["KEEPING"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_locked.rs": (["CHOOSING"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_job.rs": (["JOBS"], "no: the numbers of the phone's jobs, whether each is to stop and how many files it has left, in their own process"),
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),

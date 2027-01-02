@@ -34,6 +34,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+# the key of a phone that sends while it is locked (photos_phone.rs)
+commonty-app-keystore = { path = "../keystore" }
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }

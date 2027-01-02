@@ -22,10 +22,15 @@ enum Phone {
 
     /// From now on the phone's news are kept for `state`. Called once, at the start
     static func watch() {
-        network.pathUpdateHandler = { path in keep { metered = path.isExpensive || path.isConstrained } }
+        let heard = DispatchSemaphore(value: 0)
+        network.pathUpdateHandler = { path in keep { metered = path.isExpensive || path.isConstrained }; heard.signal() }
         network.start(queue: .global(qos: .utility))
+        // what network it is, known before anything asks
+        _ = heard.wait(timeout: .now() + 2)
         DispatchQueue.main.sync {
             let app = UIApplication.shared
+            // iOS can start the app with no screen, for a background task (Job.swift)
+            if app.applicationState == .background { keep { front = false } }
             locked = !app.isProtectedDataAvailable
             on(UIApplication.didEnterBackgroundNotification) { left() }
             on(UIApplication.willEnterForegroundNotification) { back() }
