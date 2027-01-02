@@ -216,7 +216,7 @@ async function trimmer(width, height) {
   const room = await at(`document.querySelector(".ph-ed-stage")`), bar = await at(`document.querySelector(".pe-tools")`), save = await at(`document.querySelector(".ph-edit c-button")`), x = await at(`document.querySelector('.ph-edit [aria-label="Cancel"]')`);
   held(room.b <= bar.t && bar.b <= height && save.t >= 0 && save.r <= width && x.l >= 0 && room.b - room.t > height * 0.6, `${name}: ${q({ room, bar, save, x })}`);
   if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `trim-${width}.png`), await p.shot()); }
-  await p.tap(save.x, save.y); await wait(200);
+  await p.tap(save.x, save.y); await p.until("window.__dev.asked.some((a) => a.do === 'trim' && a.to !== undefined)", `${name}: Save asks the device`);
   const made = await p.run("window.__dev.asked.filter((a) => a.do === 'trim' && a.to !== undefined).at(-1)");
   held(made?.from === 3000 && Math.abs(made.to - 8000) < 250, `${name}: cut at ${q(made)}`);
   await p.close();
@@ -232,9 +232,11 @@ async function computer(width) {
   await p.close();
 }
 
-const rest = [...[1280, 900, 600, 412].map((w) => computer(w)), trimmer(412, 867), trimmer(360, 740)].map((x) => x.catch((e) => failed.push(e.message)));
+const rest = [...[1280, 900, 600, 412].map((w) => computer(w))].map((x) => x.catch((e) => failed.push(e.message)));
 const seen = await Promise.all([[412, 867], [360, 740], [412, 867, true], [360, 740, true]].map((a) => editor(...a).catch((e) => { failed.push(`${a.join(" ")}: ${e.message}`); return 0; })));
 await Promise.all(rest);
+// (one after another: a tap in a window behind another's touch makes no click)
+for (const [w, h] of [[412, 867], [360, 740]]) await trimmer(w, h).catch((e) => failed.push(e.message));
 await b.close?.();
 site.close();
 console.log(failed.length ? `\n${failed.length} not as they should be:\n${failed.join("\n")}` : `the editor on a phone is as it should be (looked at ${seen.join(", ")} times)`);
