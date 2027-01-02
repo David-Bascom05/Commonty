@@ -99,6 +99,11 @@ pub trait Translator: Send {
 
     /// A translation of a piece of written text, whatever language it is in
     fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>;
+
+    /// `write`, where the person said what language it is in
+    fn write_from(&mut self, _from: &Tongue, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        self.write(to, source, made)
+    }
 }
 
 pub(crate) struct Models {
@@ -177,6 +182,20 @@ impl Shared {
 pub struct Engine {
     shared: Arc<Shared>,
     free_mb: fn() -> Option<u64>,
+    /// it has a recogniser too, so it can run a talk
+    hears: bool,
+}
+
+/// In the place of a recogniser, in an engine for written text
+struct Deaf;
+
+impl Recogniser for Deaf {
+    fn hear(&mut self, _: &[i16]) -> Result<String, Error> {
+        Err(Error::NotLoaded)
+    }
+    fn finish(&mut self) -> Result<String, Error> {
+        Err(Error::NotLoaded)
+    }
 }
 
 impl Engine {
@@ -193,8 +212,29 @@ impl Engine {
         Ok(Engine::of(models(folder)?))
     }
 
+    /// For written text alone (`write`), by whatever runs the model on this device: a talk needs `load`
+    pub fn text(translator: Box<dyn Translator>) -> Engine {
+        let mut engine = Engine::of(Models { recogniser: Box::new(Deaf), translator });
+        engine.hears = false;
+        engine
+    }
+
+    /// `text` with this library's own way to run the model at `folder`, on a phone's graphics card
+    #[cfg(target_os = "android")]
+    pub fn load_text(folder: &Path) -> Result<Engine, Error> {
+        let pack = pack::text();
+        pack.present(folder)?;
+        fits(free_mb, pack.memory_mb())?;
+        Ok(Engine::text(Box::new(crate::native::Native::open(&folder.join("translate.gguf"), Some(&folder.join("translate.cache")))?)))
+    }
+
+    /// Whether a talk can run on it
+    pub fn hears(&self) -> bool {
+        self.hears
+    }
+
     pub(crate) fn of(models: Models) -> Engine {
-        Engine { shared: Arc::new(Shared { state: Mutex::new(State::Idle(models)), back: Mutex::default(), stopped: Condvar::new() }), free_mb }
+        Engine { shared: Arc::new(Shared { state: Mutex::new(State::Idle(models)), back: Mutex::default(), stopped: Condvar::new() }), free_mb, hears: true }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -206,6 +246,9 @@ impl Engine {
     pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error> {
         if talk.theirs == talk.mine {
             return Err(Error::Languages);
+        }
+        if !self.hears {
+            return Err(Error::NotLoaded);
         }
         let mut state = self.shared.ended(self.state());
         match &*state {
@@ -230,6 +273,11 @@ impl Engine {
     /// gives the models back.
     /// Waits for a talk that is ending, and the next `start` for this.
     pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+        self.write_from(None, to, piece, made)
+    }
+
+    /// `write`. `from`: the person said what language it is in
+    pub fn write_from(&self, from: Option<&Tongue>, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         let mut state = self.shared.ended(self.state());
         match &*state {
             State::Talking(_) | State::Stopping => return Err(Error::Busy),
@@ -238,7 +286,10 @@ impl Engine {
         }
         let State::Idle(mut models) = std::mem::replace(&mut *state, State::Stopping) else { return Err(Error::NotLoaded) };
         drop(state);
-        let written = caught(|| models.translator.write(to, piece, made));
+        let written = caught(|| match from {
+            Some(from) => models.translator.write_from(from, to, piece, made),
+            None => models.translator.write(to, piece, made),
+        });
         // a model that broke is not worth keeping
         *self.state() = if written.is_ok() { State::Idle(models) } else { State::Unloaded };
         self.shared.stopped.notify_all();
@@ -334,6 +385,11 @@ fn fits(free_mb: fn() -> Option<u64>, need: u64) -> Result<(), Error> {
         Some(free_mb) if free_mb < need_mb => Err(Error::Memory { need_mb, free_mb }),
         _ => Ok(()),
     }
+}
+
+/// Whether `need` MB can be had now, with what stays free for the rest of the device
+pub fn room(need: u64) -> Result<(), Error> {
+    fits(free_mb, need)
 }
 
 /// What the system could give without ending other programs; `None` where it

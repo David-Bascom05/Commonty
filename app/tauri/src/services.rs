@@ -34,6 +34,7 @@ pub fn register() {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     commonty_app_dictation::layout_with(crate::keymap::read);
     commonty_app_dictation::register();
+    commonty_app_translation::register();
     commonty_app_translate::register();
     commonty_app_updater::register();
     commonty_app_projects::register();

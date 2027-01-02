@@ -1,0 +1,111 @@
+# commonty-app-translation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Drop for Done
+crate: impl Drop for Mine
+crate: impl OfSitting for Mine
+crate: impl Service for Translating
+crate: impl Translation
+crate: impl Translation :: pub fn can(&self) -> bool
+crate: impl Translation :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
+crate: impl Translation :: pub fn lines(self: &Arc<Self>, lines: &[String], to: Option<&str>, from: Option<&str>) -> Result<Vec<String>, String>
+crate: impl Translation :: pub fn new(dir: PathBuf, pack: Option<Pack>, host: Box<dyn Host>, idle: Duration) -> Translation
+crate: impl Translation :: pub fn over(&self)
+crate: impl Translation :: pub fn ready(&self) -> bool
+crate: impl Translation :: pub fn shared(&self) -> (Arc<One>, Arc<Download>)
+crate: impl Translation :: pub fn translate(self: &Arc<Self>, text: &str, to: Option<&str>, from: Option<&str>, told: &mut dyn FnMut(&str) -> bool) -> Result<String, String>
+crate: impl std::ops::Deref for Done
+crate: pub const APP: &str
+crate: pub const IDLE: Duration
+crate: pub const MOST: usize
+crate: pub fn made(sitting: &Sitting, make: impl FnOnce() -> Arc<Translation>) -> Option<Arc<Translation>>
+crate: pub fn of(device: &Device) -> Result<Arc<Translation>, String>
+crate: pub fn other(lang: Lang) -> Lang
+crate: pub fn register()
+crate: pub fn work(typed: &Mutex<Typed>, engine: &dyn Fn() -> Result<Arc<Engine>, String>, broke: &dyn Fn())
+crate: pub mod files
+crate: pub mod one
+crate: pub mod typed
+crate: pub struct Pack
+crate: pub struct Pack :: pub load: Load
+crate: pub struct Pack :: pub manifest: Manifest
+crate: pub struct Translation
+crate: pub trait Host: Send + Sync
+crate: pub trait Host: Send + Sync :: fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool
+crate: pub trait Host: Send + Sync :: fn free(&self) -> Option<u64>
+crate: pub trait Host: Send + Sync :: fn language(&self) -> String
+crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
+crate: pub type Load = Box<dyn Fn(&Path) -> Result<Fresh, Error> + Send + Sync>
+crate::computer: impl Computer
+crate::computer: impl Translator for Computer
+crate::computer: pub fn open(folder: &Path, file: &File) -> Result<Fresh, Error>
+crate::files: #[derive(Clone, Debug, Default)] pub struct Manifest
+crate::files: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub address: String
+crate::files: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub files: Vec<File>
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Asked
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Failed(String)
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Full(u64)
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Metered
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Offline
+crate::files: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Wrong
+crate::files: #[derive(Default)] pub struct Download
+crate::files: #[derive(Default)] pub struct Download :: pub adding: AtomicBool
+crate::files: #[derive(Default)] pub struct Download :: pub cancel: AtomicBool
+crate::files: #[derive(Default)] pub struct Download :: pub got: AtomicU64
+crate::files: #[derive(Default)] pub struct Download :: pub problem: Mutex<Option<String>>
+crate::files: #[derive(Default)] pub struct Download :: pub running: AtomicBool
+crate::files: #[derive(Default)] pub struct Download :: pub stuck: AtomicU64
+crate::files: impl Download
+crate::files: impl Download :: pub fn run(&self, manifest: &Manifest, dir: &Path, metered: &dyn Fn() -> bool)
+crate::files: impl Fetch<'_>
+crate::files: impl Fetch<'_> :: pub fn run(&self) -> Result<(), Stopped>
+crate::files: impl Manifest
+crate::files: impl Manifest :: pub fn here(&self, dir: &Path) -> u64
+crate::files: impl Manifest :: pub fn listed(&self) -> bool
+crate::files: impl Manifest :: pub fn published(&self) -> bool
+crate::files: impl Manifest :: pub fn ready(&self, dir: &Path) -> bool
+crate::files: impl Manifest :: pub fn remove(&self, dir: &Path) -> Result<(), String>
+crate::files: impl Manifest :: pub fn size(&self) -> u64
+crate::files: impl Stopped
+crate::files: impl Stopped :: pub fn waits(&self) -> bool
+crate::files: impl Stopped :: pub fn words(&self) -> Option<String>
+crate::files: pub const ADDRESS: &str
+crate::files: pub fn shipped() -> Manifest
+crate::files: pub fn take(manifest: &Manifest, dir: &Path) -> Result<(), String>
+crate::files: pub fn text() -> Manifest
+crate::files: pub struct Fetch<'a>
+crate::files: pub struct Fetch<'a> :: pub cancel: &'a AtomicBool
+crate::files: pub struct Fetch<'a> :: pub dir: &'a Path
+crate::files: pub struct Fetch<'a> :: pub got: &'a AtomicU64
+crate::files: pub struct Fetch<'a> :: pub manifest: &'a Manifest
+crate::files: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
+crate::host: impl Host for Here
+crate::host: pub fn this_device(device: &Device) -> Translation
+crate::one: #[derive(Default)] pub struct One
+crate::one: impl From<Engine> for Fresh
+crate::one: impl One
+crate::one: impl One :: pub fn engine(&self) -> Option<Arc<Engine>>
+crate::one: impl One :: pub fn load(&self, talk: bool, read: &dyn Fn() -> Result<Fresh, Error>, begin: Begin) -> Result<Arc<Engine>, String>
+crate::one: impl One :: pub fn lost(&self, of: &Weak<Engine>)
+crate::one: impl One :: pub fn unload(&self)
+crate::one: pub struct Fresh
+crate::one: pub struct Fresh :: pub end: Option<End>
+crate::one: pub struct Fresh :: pub engine: Engine
+crate::one: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
+crate::one: pub type End = Arc<dyn Fn() + Send + Sync>
+crate::typed: #[derive(Default)] pub struct Typed
+crate::typed: #[derive(Default)] pub struct Typed :: pub error: Option<String>
+crate::typed: #[derive(Default)] pub struct Typed :: pub working: bool
+crate::typed: impl Drop for Next
+crate::typed: impl Typed
+crate::typed: impl Typed :: pub fn ask(&mut self, text: &str, to: &'static Tongue, from: Option<&'static Tongue>) -> bool
+crate::typed: impl Typed :: pub fn clear(&mut self)
+crate::typed: impl Typed :: pub fn drafted(&mut self, of: u64, made: &str) -> bool
+crate::typed: impl Typed :: pub fn failed(&mut self, of: u64, why: String)
+crate::typed: impl Typed :: pub fn from(&self) -> Option<&'static Tongue>
+crate::typed: impl Typed :: pub fn lines(&self) -> Vec<String>
+crate::typed: impl Typed :: pub fn of(&self) -> u64
+crate::typed: impl Typed :: pub fn said(&self) -> (String, String)
+crate::typed: impl Typed :: pub fn set(&mut self, text: &str, into: Option<&'static Tongue>, yours: Lang) -> bool
+crate::typed: impl Typed :: pub fn text(&self) -> &str
+crate::typed: impl Typed :: pub fn to(&self) -> Option<&'static Tongue>
+crate::typed: pub const MOST: usize

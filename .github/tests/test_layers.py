@@ -301,7 +301,6 @@ WRITES = {
     "app/dictation/src/known.rs": (1, 0, "no: a test's, a desktop file that is not the app's"),
     "app/dictation/src/lib.rs": (0, 1, "no: a transcript, made from its recording again"),
     "app/translate/src/lib.rs": (2, 0, "yes: the languages chosen, on this device alone; the mark of a download: no"),
-    "app/translate/src/models.rs": (3, 0, "no: models, fetched again"),
     "app/translate/src/mic.rs": (1, 0, "no: the phone test's made-up model"),
     "core/voice/src/models.rs": (1, 0, "yes: which of two models hears, on this device alone; chosen again if lost"),
     "app/tauri/src/files_pictures.rs": (1, 0, "no: small pictures, sealed, made again"),
