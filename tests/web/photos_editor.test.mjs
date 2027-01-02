@@ -36,16 +36,19 @@ globalThis.window = globalThis;
 globalThis.devicePixelRatio = 1;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.document = new Node("document");
+document.querySelector = () => null; // no popup is up
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
 let question = null, refuse = false, slow = null, there = null, kept = null, told = [];
 globalThis.page = {
+  pen: (c) => c.getContext("2d"),
   ...frame, ...crop, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
     if (action?.do === "details") return { width: 400, height: 300 };
-    if (action?.do === "edits") return { edits: null, made: null, ...kept };
+    if (action?.do === "edits") return { edits: null, made: null, of: "first", ...kept }; // a copy, changed again, when not said
+    if (action?.do === "copy") { if (slow) await new Promise((done) => slow.push(done)); if (refuse) throw new Error("no"); return { id: "b", edit: 7 }; }
     if (action?.do === "edit" && slow) await new Promise((done) => slow.push(done));
     if (action?.do === "edit" && refuse) throw new Error("no");
     if (action?.do === "edit" && there) {
@@ -57,34 +60,45 @@ globalThis.page = {
     return {};
   },
   // as app.js: a screen with something not saved is asked first
-  go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); },
+  go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); page.at = params; },
+  menu: (button, items, { onclose }) => { page.choices = items; page.close = onclose; },
   fail(e) { failed.push(e); }, toast(text) { told.push(text); }, ready: async () => {}, screenUrl: (id) => id, noted() {}, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
   deepUrl() {}, forgetMonths() {}, nowIn() {}, hiddenView: () => false, leftHidden() {}, tell() {}, hold() {},
   iconButton: (label, icon, onclick) => el("button", { label, onclick }),
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
   look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
   fitted: () => ({ w: 400, h: 300 }), deep() {},
+  TABS: [{ name: "Crop" }, { name: "Adjust" }, { name: "Filters" }, { name: "Markup" }, { name: "Test", open: (ed) => (page.ed = ed, { tools: () => [el("div", { className: "test-tools" })], let: () => page.lets++, leave: () => page.gone++ }) }],
+  lets: 0, gone: 0, lookUrl: (id, n) => `${id}/${n}`, looked: (ask, show) => ({ want: (tools) => { page.wanted = tools; }, on: false, leave() {}, ask, show }),
   filters: () => [el("div")], lookOf: () => "none",
-  cropper: () => ({ cut: el("div"), tools: el("div"), show() {}, by() {}, let() {}, forget() {} }),
-  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
+  cropper: () => ({ cut: el("div"), tools: el("div"), swap: el("button"), show() {}, by() {}, let() {}, forget() {} }),
+  corrector: () => ({ button: el("button"), tools: el("div"), open: false, show() {}, draw() {}, auto() {}, close() {}, let() {}, rest: () => null }),
+  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), picks: [], idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
+// both layouts as they are, and a window that is made narrow
+const swaps = new Set();
+page.phonePages = { matches: false, addEventListener: (_, f) => swaps.add(f), removeEventListener: (_, f) => swaps.delete(f) };
+for (const name of ["editordesk", "editorphone"]) {
+  const code = readFileSync(new URL(`../../app/web/screens/photos/${name}.js`, import.meta.url), "utf8").replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+  Object.assign(page, await import(`data:text/javascript,${encodeURIComponent(code)}`));
+}
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
-  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;").replaceAll('import("../../kit/menu.js")', "Promise.resolve(globalThis.page)");
 assert.ok(!/^import /m.test(code));
 const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 page.photoEdit = photoEdit;
 const settled = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
-async function opened() {
+async function opened(more = {}) {
   said.length = went.length = failed.length = 0;
   question = null; refuse = false;
-  const screen = photoEdit.render({ id: "a", view: "timeline", month: "2026-12" });
+  const screen = photoEdit.render({ id: "a", view: "timeline", month: "2026-12", ...more });
   await settled();
   assert.deepEqual(failed, []);
   const press = async (label) => { screen.all().find((n) => n.label === label).onclick(); await settled(); };
   const answer = async (label) => { question.foot.find((n) => n.label === label).onclick(); await settled(); };
   const dial = () => screen.all().find((n) => n.className === "ph-dial");
   const key = (k, more = {}) => document.fire("keydown", { key: k, ...more, target: screen });
-  return { press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
+  return { screen, press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
 }
 
 test("Cancel asks before unsaved work goes: Save, Discard or Keep editing", async () => {
@@ -489,4 +503,192 @@ test("another device's edits that lie beside the stored ones are asked about too
   assert.equal(e.edits().at(-1).recipe.turns, 3);
   photoEdit.leave();
   kept = there = null;
+});
+
+test("a tab of its own file sets a tool of the edit, a step like any other", async () => {
+  const e = await opened();
+  const { ed } = page;
+  page.lets = page.gone = 0;
+  const strip = () => e.screen.all().some((n) => n.className === "test-tools");
+  assert.equal(strip(), false);
+  e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
+  assert.ok(strip(), "its tools are in the strip");
+  ed.use("exposure", { amount: 0.5 });
+  assert.deepEqual([ed.tool("exposure"), page.wanted], [{ v: 1, amount: 0.5 }, { tools: { exposure: { v: 1, amount: 0.5 } } }], "drawn while it moves");
+  ed.done();
+  ed.use("exposure", null);
+  assert.equal(ed.tool("exposure"), null);
+  ed.done();
+  await e.press("Undo");
+  assert.equal(ed.tool("exposure").amount, 0.5);
+  assert.ok(page.lets > 0, "put down before a step back");
+  await e.press("Save");
+  assert.deepEqual(e.edits()[0].recipe.tools, { exposure: { v: 1, amount: 0.5 } });
+  photoEdit.leave();
+  assert.equal(page.gone, 1);
+});
+
+test("an edit is saved as a copy, into the albums picked alone; a copy is changed itself", async () => {
+  const waited = () => new Promise((done) => setTimeout(done, 5));
+  const copies = () => said.filter((a) => a.do === "copy");
+  kept = { of: undefined };
+  // in no album: Save just saves, and the copy is what is shown after
+  let e = await opened();
+  assert.ok(e.screen.all().find((n) => n.label === "Save as another").hidden);
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns, a.albums]), e.edits(), went, page.at.id, page.at.view], [[["a", 1, []]], [], ["photo"], "b", "timeline"]);
+  // in an album: asked, and closing the question saves nothing
+  kept = { of: undefined, albums: [{ id: "x", name: "Trip" }, { id: "y", name: "Sea" }] };
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual(page.choices.slice(1).map((i) => i.label), ["In all its albums", "In Trip", "In Sea", "Only in my library"]);
+  page.close();
+  await waited();
+  assert.deepEqual([copies(), went, photoEdit.holds()], [[], [], true]);
+  await e.press("Save");
+  page.choices.at(-1).onpick(); page.close();
+  await settled();
+  assert.deepEqual([copies().map((a) => a.albums), went], [[[]], ["photo"]]);
+  // a save that fails keeps what was done, and the photo as it was
+  e = await opened();
+  await e.press("Turn right");
+  refuse = true;
+  await e.press("Save");
+  page.choices[1].onpick();
+  await settled();
+  assert.deepEqual([copies().map((a) => a.albums), went, photoEdit.holds(), failed.length], [[["x", "y"]], [], true, 1]);
+  // what is done while the copy is made is the copy's
+  kept = { of: undefined };
+  e = await opened();
+  await e.press("Turn right");
+  slow = [];
+  e.press("Save");
+  await settled();
+  await e.press("Turn right");
+  const going = slow; slow = null;
+  going.forEach((f) => f());
+  await settled();
+  assert.deepEqual([went, photoEdit.holds()], [[], true]);
+  assert.deepEqual(said.filter((a) => a.do === "draft").slice(-2).map((a) => [a.id, a.recipe?.turns ?? null]), [["a", null], ["b", 2]]);
+  await e.press("Save");
+  assert.deepEqual([e.edits().map((a) => [a.id, a.recipe.turns, a.over.turns]), copies().length], [[["b", 2, 1]], 1]);
+  // one more of a copy, which stays as it was saved
+  kept = { edits: { turns: 1 } };
+  e = await opened();
+  await e.press("Save as another");
+  assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns]), e.edits(), page.at.id], [[["a", 1]], [], "b"]);
+  // a copy in an album is asked about as the first time, and stays there as it is
+  kept = { edits: { turns: 1 }, albums: [{ id: "x", name: "Trip" }] };
+  for (const [pick, albums] of [[1, ["x"]], [-1, []]]) {
+    e = await opened();
+    await e.press("Turn right");
+    await e.press("Save");
+    assert.deepEqual(page.choices.slice(1).map((i) => i.label), ["In Trip", "Only in my library"]);
+    page.choices.at(pick).onpick(); page.close();
+    await settled();
+    assert.deepEqual([copies().map((a) => [a.id, a.recipe.turns, a.albums]), e.edits(), page.at.id], [[["a", 2, albums]], [], "b"]);
+  }
+  // its edits gone there is nothing to save, and it keeps them
+  e = await opened();
+  await e.press("Reset");
+  assert.deepEqual([photoEdit.holds(), e.screen.all().find((n) => n.label === "Save").disabled], [false, true]);
+  // in none it is changed itself, and nothing is asked
+  kept = { edits: { turns: 1 }, albums: [] };
+  e = await opened();
+  page.choices = null;
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual([copies(), e.edits().map((a) => [a.id, a.recipe.turns]), page.choices], [[], [["a", 2]], null]);
+  kept = null;
+});
+
+test("held, the photo is as it was taken; let go, as it is edited, and no step is made of it", async () => {
+  const e = await opened();
+  const compare = e.screen.all().find((n) => n.label === "Hold to compare");
+  e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
+  page.ed.paint();
+  assert.ok(compare.hidden, "nothing to compare");
+  page.ed.use("exposure", { amount: 0.5 });
+  page.ed.done();
+  assert.ok(!compare.hidden);
+  compare.fire("pointerdown", { button: 0, stopPropagation() {} });
+  assert.deepEqual([page.wanted, compare.ariaPressed], [null, "true"]);
+  compare.fire("lostpointercapture");
+  assert.deepEqual([page.wanted, compare.ariaPressed], [{ tools: { exposure: { v: 1, amount: 0.5 } } }, "false"]);
+  compare.fire("keydown", { key: " ", stopPropagation() {} });
+  assert.equal(page.wanted, null);
+  compare.fire("blur");
+  await e.press("Undo");
+  assert.ok(Object.keys(page.wanted).length === 0 && compare.hidden, "one step");
+  photoEdit.leave();
+});
+
+test("a recipe handed to the editor goes back to who handed it, and the photo's own is not touched", async () => {
+  // (the editors of the tests before this one have kept their drafts)
+  await new Promise((d) => setTimeout(d, 600));
+  const given = [];
+  const handed = { recipe: { turns: 1, made: "elsewhere" }, give: (r) => given.push(r), back: () => page.go("collage") };
+  const own = () => said.filter((a) => ["edit", "copy", "draft", "edits"].includes(a.do));
+  kept = { edits: { turns: 3 } };
+  let e = await opened({ handed });
+  assert.ok(!photoEdit.holds(), "nothing done yet");
+  await e.press("Turn right");
+  assert.ok(photoEdit.holds());
+  // a lock: it is with who handed it
+  await photoEdit.flush();
+  assert.deepEqual(given.map((r) => [r.turns, r.made]), [[2, "elsewhere"]]);
+  // and the lock waits until it is kept there
+  let keep, locked = false;
+  const give = handed.give;
+  handed.give = () => new Promise((done) => { keep = done; });
+  const lock = photoEdit.flush().then(() => { locked = true; });
+  await settled();
+  assert.equal(locked, false);
+  keep();
+  await lock;
+  handed.give = give;
+  await e.press("Turn right");
+  await e.press("Done");
+  assert.deepEqual([given.map((r) => r.turns), went, question], [[2, 3], ["collage"], null]);
+  await new Promise((d) => setTimeout(d, 600));
+  assert.deepEqual(own(), [], "no draft either");
+  photoEdit.leave();
+  // left without Done it asks, and Discard gives nothing
+  given.length = 0;
+  e = await opened({ handed: { ...handed, recipe: null } });
+  await e.press("Turn right");
+  await e.press("Cancel");
+  assert.deepEqual([question?.title, went], ["Save this photo's edits?", []]);
+  await e.answer("Discard");
+  assert.deepEqual([went, given, own()], [["collage"], [], []]);
+  photoEdit.leave();
+  // all taken away is none
+  e = await opened({ handed });
+  await e.press("Reset");
+  await e.press("Done");
+  assert.deepEqual([given, own()], [[null], []]);
+  photoEdit.leave();
+  kept = null;
+});
+
+test("a phone turned, or a window made one, keeps the edit in the other layout", async () => {
+  const before = swaps.size, e = await opened();
+  await e.press("Turn right");
+  const has = (name) => e.screen.all().some((n) => n.className === name);
+  assert.ok(has("ph-ed-strip") && !has("pe-tools"));
+  page.phonePages.matches = true;
+  for (const f of swaps) f();
+  await settled();
+  assert.ok(has("pe-tools") && has("pe-bar") && !has("ph-ed-strip"));
+  await e.press("Turn right");
+  page.phonePages.matches = false;
+  for (const f of swaps) f();
+  await settled();
+  assert.ok(has("ph-ed-strip") && !has("pe-tools"));
+  await e.press("Save");
+  assert.equal(e.edits().at(-1).recipe.turns, 2);
+  photoEdit.leave();
+  assert.equal(swaps.size, before, "it no longer listens");
 });

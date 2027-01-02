@@ -3,10 +3,14 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { HANDHELD } from "../../kit/handheld.js";
 import "../../kit/button.js";
 import "../../kit/toggle.js";
 
 export const onPhone = () => /Android/.test(navigator.userAgent);
+
+// whether the editor has its phone's layout, and told when that changes
+export const phonePages = matchMedia(HANDHELD);
 
 // `ask(what, more)` asks the device's part; the parts of the card, `start`
 // when the app is ready, `leave` when the page is left
