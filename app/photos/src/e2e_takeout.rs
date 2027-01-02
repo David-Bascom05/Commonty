@@ -316,3 +316,42 @@ fn a_video_that_came_before_its_picture_goes_with_it_then() {
     import(&d, vec![src.path().to_path_buf()]);
     assert_eq!(names(&d), ["IMG_1.HEIC"]);
 }
+
+// when they were taken, as Google said and as the person did
+fn item(d: &Device, name: &str) -> commonty_photos_core::library::Item { crate::photos::library_of(d).unwrap().read().library().items.values().find(|i| i.name == name).unwrap().clone() }
+fn say(d: &Device, name: &str, change: Value) { assert_eq!(d.photos(&json!({ "do": "datesSet", "ids": [hex::encode(item(d, name).id)], "change": change })).unwrap()["done"], 1); }
+
+#[test]
+fn a_date_is_the_files_own_only_where_neither_google_nor_the_file_says_one() {
+    let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = device(tmp.path());
+    import(&d, vec![first(src.path()), second(src.path())]);
+    let (one, three) = (item(&d, "IMG_1.JPG"), item(&d, "IMG_3.JPG"));
+    assert_eq!((one.taken, one.dates().file_only, one.facts().people), (1_688_501_712, false, vec!["Ana".to_string()]));
+    assert!(three.dates().file_only && three.facts().import.is_some(), "its facts are there beside it");
+}
+
+#[test]
+fn what_a_person_said_of_date_and_place_stays_over_an_import_and_counts_as_their_change() {
+    let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = device(tmp.path());
+    // its details have not come yet
+    let (a, b) = (first(src.path()), second(src.path()));
+    import(&d, vec![a.clone()]);
+    for n in ["IMG_1.JPG", "IMG_2.HEIC"] { let i = item(&d, n); assert!(i.untouched() && i.dates().file_only, "{n}"); }
+    say(&d, "IMG_1.JPG", json!({ "date": "June 1968" }));
+    say(&d, "IMG_2.HEIC", json!({ "place": { "lat": 47.5, "lon": 13.6 } }));
+    for n in ["IMG_1.JPG", "IMG_2.HEIC"] { assert!(!item(&d, n).untouched(), "{n}"); }
+    // they come, and the same again
+    for _ in 0..2 {
+        import(&d, vec![a.clone(), b.clone()]);
+        let (one, two) = (item(&d, "IMG_1.JPG"), item(&d, "IMG_2.HEIC"));
+        assert_eq!((commonty_photos_core::dates::words(&commonty_photos_core::dates::date(&one)), one.facts().people, one.dates().file_only), ("June 1968".into(), vec!["Ana".to_string()], false));
+        assert_eq!((two.taken, two.place.as_ref().map(|p| p.lat)), (1_688_501_800, Some(47.5)));
+        for i in [&one, &two] { assert!(!i.untouched(), "{}", i.name); }
+    }
+    // back to the source's date is back to Google's
+    say(&d, "IMG_1.JPG", json!({ "fileDate": true }));
+    assert_eq!(item(&d, "IMG_1.JPG").taken, 1_688_501_712);
+    assert!(!item(&d, "IMG_1.JPG").untouched());
+}
