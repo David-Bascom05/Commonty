@@ -388,12 +388,17 @@ pub fn rebuild(stripe: &Stripe, read: &dyn Fn(&str) -> Vec<Vec<u8>>) -> Result<V
     for (i, slot) in pieces.iter_mut().enumerate() {
         let name = piece_name(&stripe.bundle, stripe.k, stripe.m, i as u32);
         for bytes in read(&name) {
-            if let Ok(data) = verified_piece(stripe, i, &bytes) { *slot = Some(data.to_vec()); good += 1; break; }
+            // what a piece holds is the end of its file: kept in place
+            let Ok(head) = verified_piece(stripe, i, &bytes).map(|data| bytes.len() - data.len()) else { continue };
+            let mut data = bytes;
+            data.drain(..head);
+            *slot = Some(data);
+            good += 1;
+            break;
         }
         if good >= stripe.k { break; }
     }
-    let data = erasure::restore_data(&pieces, stripe.k as usize, stripe.m as usize, stripe.piece_len as usize)?;
-    Ok(erasure::join(&data, stripe.k as usize, stripe.len as usize))
+    erasure::into_bundle(pieces, stripe.k as usize, stripe.m as usize, stripe.piece_len as usize, stripe.len as usize)
 }
 
 impl Snapshot {

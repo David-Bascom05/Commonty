@@ -36,6 +36,23 @@ pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>),
     Ok((len, pieces))
 }
 
+/// What `split` makes of a bundle, seen in the bundle's own room: each piece in
+/// turn, and the parity alone is held beside it.
+pub fn each_piece(mut bundle: Vec<u8>, k: usize, m: usize, see: &mut dyn FnMut(usize, &[u8])) -> Result<(), Error> {
+    if !valid_ratio(k as u64, m as u64) {
+        return Err(Error::BadRatio);
+    }
+    let len = piece_len(bundle.len() as u64, k as u64).ok_or(Error::BadRatio)? as usize;
+    work_budget(k, m, len)?;
+    bundle.reserve_exact((k * len).saturating_sub(bundle.len()));
+    bundle.resize(k * len, 0);
+    let data = |i: usize| &bundle[i * len..(i + 1) * len];
+    let parity = if m > 0 { reed_solomon_simd::encode(k, m, (0..k).map(data)).map_err(|_| Error::BadRatio)? } else { Vec::new() };
+    (0..k).for_each(|i| see(i, data(i)));
+    parity.iter().enumerate().for_each(|(i, p)| see(k + i, p));
+    Ok(())
+}
+
 // Every piece from any k of them. `pieces[i]` is piece i if it is at hand.
 pub fn restore(
     pieces: &[Option<Vec<u8>>],
@@ -66,6 +83,27 @@ pub fn restore_data(
     m: usize,
     len: usize,
 ) -> Result<Vec<Vec<u8>>, Error> {
+    enough(pieces, k, m, len)?;
+    data_from(pieces[..k].to_vec(), &pieces[k..], k, m)
+}
+
+/// The bundle from any k pieces, in the room of the pieces themselves: they
+/// are as large as it is.
+pub fn into_bundle(mut pieces: Vec<Option<Vec<u8>>>, k: usize, m: usize, len: usize, bundle_len: usize) -> Result<Vec<u8>, Error> {
+    enough(&pieces, k, m, len)?;
+    let parity = pieces.split_off(k);
+    let mut data = data_from(pieces, &parity, k, m)?.into_iter();
+    drop(parity);
+    let mut out = data.next().unwrap_or_default();
+    out.reserve_exact(bundle_len.saturating_sub(out.len()));
+    for p in data {
+        out.extend_from_slice(&p[..p.len().min(bundle_len.saturating_sub(out.len()))]);
+    }
+    out.truncate(bundle_len);
+    Ok(out)
+}
+
+fn enough(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<(), Error> {
     if pieces.len() != k + m || !valid_ratio(k as u64, m as u64) {
         return Err(Error::BadRatio);
     }
@@ -79,13 +117,16 @@ pub fn restore_data(
     if pieces.iter().flatten().any(|p| p.len() != len) {
         return Err(Error::Tampered("piece of the wrong length"));
     }
-    let mut data: Vec<Option<Vec<u8>>> = pieces[..k].to_vec();
+    Ok(())
+}
+
+fn data_from(mut data: Vec<Option<Vec<u8>>>, parity: &[Option<Vec<u8>>], k: usize, m: usize) -> Result<Vec<Vec<u8>>, Error> {
     if data.iter().any(|p| p.is_none()) {
         let original = data
             .iter()
             .enumerate()
             .filter_map(|(i, p)| p.as_ref().map(|p| (i, p)));
-        let recovery = pieces[k..]
+        let recovery = parity
             .iter()
             .enumerate()
             .filter_map(|(i, p)| p.as_ref().map(|p| (i, p)));
@@ -119,6 +160,9 @@ mod tests {
         fn any_k_pieces_rebuild_the_bundle(len in 0usize..5000, k in 1usize..6, m in 0usize..4, drop_mask in any::<u16>(), seed in any::<u8>()) {
             let bundle: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect();
             let (plen, pieces) = split(&bundle, k, m).unwrap();
+            let mut seen = Vec::new();
+            each_piece(bundle.clone(), k, m, &mut |i, p| { assert_eq!(i, seen.len()); seen.push(p.to_vec()); }).unwrap();
+            prop_assert_eq!(&seen, &pieces);
             let mut held: Vec<Option<Vec<u8>>> = pieces.iter().cloned().map(Some).collect();
             let mut dropped = 0;
             for (i, slot) in held.iter_mut().enumerate() {
@@ -129,6 +173,7 @@ mod tests {
             }
             let all = restore(&held, k, m, plen).unwrap();
             prop_assert_eq!(&all, &pieces);
+            prop_assert_eq!(into_bundle(held.clone(), k, m, plen, len).unwrap(), bundle.clone());
             prop_assert_eq!(join(&all, k, len), bundle);
         }
 
