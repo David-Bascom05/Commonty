@@ -545,3 +545,19 @@ fn an_answer_names_the_conversation_it_is_in() {
     let kept = after(long.as_bytes());
     assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "0@x", "last@x"));
 }
+
+// CSS within CSS, thousands deep, where a mail can put it: none of it is
+// taken, and the words round it are shown
+#[test]
+fn css_nested_thousands_deep_stops_nothing() {
+    for (open, close) in [("a:is(", ")"), ("width:calc(", ")"), ("@media x{", "}"), ("a[", "]"), ("{", "}"), ("x:(", "")] {
+        for deep in [76, 20_000] {
+            let css = format!("color:red;{}1{}", open.repeat(deep), close.repeat(deep));
+            let html = format!("<style>{css}</style><p style=\"{css}\">before</p><a href=\"https://a.example/\" style='{css}'>link</a><p>after</p>");
+            let c = clean_html(&html, &HashMap::new());
+            assert!(c.html.contains("before") && c.html.contains("link") && c.html.contains("after"), "{open} {deep}");
+            assert!(!c.html.contains("style") && !c.html.contains("color:red"), "{open} {deep}");
+            assert_eq!(c.links, ["https://a.example/"]);
+        }
+    }
+}
