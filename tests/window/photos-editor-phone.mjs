@@ -216,7 +216,10 @@ async function trimmer(width, height) {
   const room = await at(`document.querySelector(".ph-ed-stage")`), bar = await at(`document.querySelector(".pe-tools")`), save = await at(`document.querySelector(".ph-edit c-button")`), x = await at(`document.querySelector('.ph-edit [aria-label="Cancel"]')`);
   held(room.b <= bar.t && bar.b <= height && save.t >= 0 && save.r <= width && x.l >= 0 && room.b - room.t > height * 0.6, `${name}: ${q({ room, bar, save, x })}`);
   if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `trim-${width}.png`), await p.shot()); }
-  await p.tap(save.x, save.y); await p.until("window.__dev.asked.some((a) => a.do === 'trim' && a.to !== undefined)", `${name}: Save asks the device`);
+  // as long as a hand takes from the bar to Save: Chromium makes no click of a tap
+  // within a tenth of a second of a finger's drag
+  await wait(300);
+  await p.tap(save.x, save.y); await p.until("window.__dev.asked.some((a) => a.do === 'trim' && a.to !== undefined)", `${name}: Save pressed`);
   const made = await p.run("window.__dev.asked.filter((a) => a.do === 'trim' && a.to !== undefined).at(-1)");
   held(made?.from === 3000 && Math.abs(made.to - 8000) < 250, `${name}: cut at ${q(made)}`);
   await p.close();
