@@ -162,6 +162,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       return new Response(b);
     }
     if (kind === "gs") return new Response(await (sheet ??= jpeg(drawn(768, 1920, 3))));
+    if (dev.fail === "tiles") return new Response("", { status: 503 });
     return new Response(await tile(of(rest.at(-1))));
   };
 }

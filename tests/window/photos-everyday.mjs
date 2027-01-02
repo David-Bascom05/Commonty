@@ -885,6 +885,14 @@ parts.trouble = async () => {
   const n = await p.run("document.querySelectorAll('.ph-trouble').length");
   await p.run(`${inView}[0].querySelector('.c-again').click()`);
   await p.settles(`document.querySelectorAll('.ph-trouble').length < ${n} && document.querySelectorAll('.ph-tile canvas').length > 3`, "Try again reads it");
+  // its photos are known and their pictures do not come: said too, and no wall
+  // of empty tiles
+  await p.run("window.__dev.fail = 'tiles'; document.querySelector('.ph-scroll').scrollTop = 1e7; 0");
+  await p.settles(`${inView}.length > 0 && ![...document.querySelectorAll('.ph-row')].some((r) => r.querySelector('.ph-tile.none'))`, "a month without its pictures says so");
+  await p.picture("trouble-tiles");
+  await p.run("window.__dev.fail = null");
+  await p.run(`${inView}[0].querySelector('.c-again').click()`);
+  await p.settles(`document.querySelectorAll('.ph-tile canvas:not(.glance, .rough)').length > 3 && ${inView}.length === 0`, "and has them after Try again");
   // the library itself
   await p.run("window.__dev.fail = 'open'; dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['photos'] } }))");
   await p.settles("document.querySelector('.ph-note').firstChild?.data === 'Not up to date' && document.querySelector('.ph-note .c-again')", "what is shown is old: said, with Try again");
