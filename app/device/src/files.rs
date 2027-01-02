@@ -1172,6 +1172,24 @@ mod tests {
         assert!(all().len() == 2 && all().iter().all(|x| x.1), "{:?}", all());
         assert!(ask(&d, json!({ "do": "list" })).unwrap()["keptBack"].as_array().unwrap().contains(&json!(second)));
         assert!(ask(&d, json!({ "do": "keepBack", "names": [second], "on": false })).is_err());
+        // the second under a name of its own, the first still there
+        let r = ask(&d, json!({ "do": "rename", "name": second, "to": "a/mine.txt" })).unwrap();
+        assert_eq!(r["stillBack"], json!(["a/mine.txt"]));
+        assert_eq!(all(), [("a/mine.txt".into(), true), ("a/plan.txt".into(), true)]);
+    }
+
+    #[test]
+    fn a_second_version_left_behind_stays_kept_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+        d.save_file("a/plan.txt", b"ours").unwrap();
+        ask(&d, json!({ "do": "keepBack", "names": ["a/plan.txt"], "on": true })).unwrap();
+        b.put("a/plan.txt", b"theirs, longer").unwrap();
+        for _ in 0..3 {
+            d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            b.sync().unwrap();
+        }
+        let all = || kept_back(&d.read_copy().unwrap()).into_iter().filter(|x| x.0.name.starts_with("a/") || x.0.name.starts_with("b")).map(|x| (x.0.name, x.1)).collect::<Vec<_>>();
         // the first goes elsewhere, and then the second
         ask(&d, json!({ "do": "rename", "name": "a/plan.txt", "to": "b1.txt" })).unwrap();
         assert!(all().len() == 2 && all().iter().all(|x| x.1), "{:?}", all());
