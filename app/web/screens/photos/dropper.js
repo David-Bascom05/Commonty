@@ -45,7 +45,8 @@ export function dropper(ed, done) {
     const ly = e.pointerType === "touch" ? y - low - 24 : y + 20 + low > r.height ? y - 20 - low : y + 20;
     lens.style.left = `${Math.max(4, Math.min(r.width - side - 4, lx))}px`;
     lens.style.top = `${Math.max(4, ly)}px`;
-    const g = glass.getContext("2d"), half = (SEEN - 1) / 2;
+    // (one the GPU keeps is not painted in Android's web view)
+    const g = glass.getContext("2d", { willReadFrequently: true }), half = (SEEN - 1) / 2;
     let missing = false;
     for (let j = 0; j < SEEN; j++) for (let i = 0; i < SEEN; i++) {
       // the glass is turned as the picture is, by quarters

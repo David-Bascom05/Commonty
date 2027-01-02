@@ -1,5 +1,6 @@
 // A collage in a real window, narrow and wide (docs/design/photos.md,
-// Collages): with 2, 9, 30 and 100 photos all of it is seen above its tools; a line
+// Collages): with 2, 9, 30 and 100 photos all of it is seen above its tools, on a phone
+// with every tool in hand too; a line
 // between photos is dragged, quickly enough to follow the hand; words are
 // typed into a field that keeps them, also once the collage was kept.
 //   node collage.mjs <app/web> <chromium> [folder for pictures]
@@ -41,6 +42,30 @@ const hold = (ok, what) => { if (!ok) { failed.push(what); console.error(`NOT SO
 const go = (p, name, params) => p.run(`window.__went = import("./app.js").then((m) => m.go(${JSON.stringify(name)}, ${JSON.stringify(params)}))`);
 const box = (p, sel) => p.run(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; })()`);
 const site = await serve(web), b = await browser(chromium);
+// on a phone, whatever tool is in hand, the whole page is between the bar and it
+async function roomy(p, where) {
+  await p.rest();
+  const [top, sheet, strip] = [await box(p, ".ph-ed-top"), await box(p, ".co-page"), await box(p, ".ph-ed-strip")];
+  hold(sheet.w >= 340 && sheet.x >= 0 && sheet.r <= 412 && sheet.y >= top.b - 1 && sheet.b <= strip.y && strip.b <= 870, `${where}: the page is seen whole: ${JSON.stringify([top, sheet, strip])}`);
+}
+{
+  const p = await page(b, { width: 412, height: 870, coarse: true, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoCollage", { ids: Array.from({ length: 9 }, (_, i) => String(i)) });
+  await p.until('document.querySelectorAll(".co-tile img[src]").length === 9', "on a phone: its photos");
+  const tabs = ["Layout", "Shape", "Look", "Text", "Stickers", "Photos"];
+  for (const t of tabs) {
+    await p.run(`[...document.querySelectorAll(".ph-ed-parts button")].find((x) => x.textContent === ${JSON.stringify(t)}).click()`);
+    await roomy(p, `on a phone, ${t}`);
+  }
+  await p.run("[...document.querySelectorAll('.ph-ed-parts button')].find((x) => x.textContent === 'Text').click()");
+  await p.until("[...document.querySelectorAll('.ph-ed-strip c-button')].some((x) => x.label === 'Add text')", "Add text");
+  await p.run("[...document.querySelectorAll('.ph-ed-strip c-button')].find((x) => x.label === 'Add text').click()");
+  await p.until("document.querySelector('.ph-ed-strip .pc-text')", "on a phone: the words' tools");
+  await roomy(p, "on a phone, words in hand");
+  await p.close();
+}
 for (const [width, height, n] of [[390, 844, 2], [390, 844, 30], [1000, 700, 9], [1000, 700, 100]]) {
   const p = await page(b, { width, height, coarse: width < 500, script: APP }), where = `${n} photos at ${width}x${height}`;
   await p.open(site.url);
