@@ -1254,7 +1254,10 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
-record of what passed. A derivation's name is a hash of all it is made from, so
+record of what passed. Two machines do it side by side (`PARTS`): the Workers
+with buckets, Projects and the app's states; and all others, every new check
+among them. They share next to nothing: each builds our crates with features of
+its own. A derivation's name is a hash of all it is made from, so
 no list says which files a check reads. A green run leaves the names of what it
 built itself as an artifact. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
