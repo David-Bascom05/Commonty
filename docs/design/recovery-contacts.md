@@ -189,13 +189,24 @@ very thing. No answer, an error, or an app that doesn't know: out.
 
 `app/photos/src/photos_contact.rs`. A thing is one original, by what is in it: two entries of the same bytes are one.
 
-- Out: what is in Hidden or Trash, in an album the person keeps back, or whose record doesn't read; and so is
+- Out: what is in Hidden or Trash, what is kept back or in an album that is, or whose record doesn't read; and so is
   its double elsewhere in the library. If an album kept back can't be read, nothing is settled that time.
-- In with it: the original without edits, a screen-size picture, its name, date, place in time and caption.
+- **A contact gets what the person would show.** A photo with edits goes in as a picture drawn with them, a file of
+  its own (`photos/contact/<id>-<edit>`), full size, a JPEG with its date and nothing else of the original. The
+  original, the small pictures of it as taken and the recipe stay out, for every entry of the same bytes.
+  - One switch under Photos', *Originals of edited photos*, off: on, the originals go in beside the pictures.
+  - The person's device draws them, half a minute at a time, and until then the photo is out. Each costs about what the
+    photo does. One whose edits don't read, can't be drawn, or were made apart on two devices is out. So are a video's.
+  - Another edit is another file under another name: the older picture leaves with the space's key, as what is hidden
+    does. When Photos is switched off or the contact ends, the pictures are deleted.
+  - An edit by a tool this version doesn't know must count as one that doesn't read, once edits keep such tools.
+- In with it: a screen-size picture (of one without edits), its name, date, place in time and caption.
   Never its albums or where it was taken beside what the file itself says.
-- The albums kept back are one small record of their own (`photos/kept-back`, `store/src/kept_back.rs`): the later
-  word counts, and of two at the same second the one that keeps back. Deleting such an album lets its photos in
-  again, and the line with Undo says so.
+- What is kept back is one small record (`photos/kept-back`, `store/src/kept_back.rs`): the later word counts, and of
+  two at the same second the one that keeps back.
+- **What leaves an album kept back stays kept back**, by itself: marked before it is taken out or the album deleted,
+  and said in one line. What an older app took out was marked when the space was last kept. The person lets it in from
+  the photo, or with an album kept back that it is in when that album is let in.
 
 ## Files
 
@@ -227,6 +238,8 @@ in the same storage (files.md, Names), nor a shared space's.
 | A contact leaves or is removed | membership is checked at each ask, part and read |
 | An old step, list or share is sent again | running numbers; a box never takes a lower one |
 | An app that doesn't know, or fails to say | out |
+| What was cropped away or covered is in what a contact gets | an edited photo goes in as drawn; its original only by a switch that is off |
+| Something is taken out of a kept-back album or folder, or the album is deleted | it is marked first, and stays kept back |
 | An app's entry names another person's file, or a pack | refused by the one function |
 
 ## Sentences that stop being true once it is on

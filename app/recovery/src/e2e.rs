@@ -58,7 +58,11 @@ static FRIENDS: Mutex<BTreeSet<[u8; 32]>> = Mutex::new(BTreeSet::new());
 // pictures of each device's person, by the device's folder, and which are hidden
 static HIDDEN: Mutex<BTreeMap<PathBuf, BTreeMap<String, bool>>> = Mutex::new(BTreeMap::new());
 struct Pictures;
-struct Library(BTreeMap<String, bool>);
+struct Library(BTreeMap<String, bool>, PathBuf);
+// what the app makes for a contact, a part each time it is asked: picture 9 is
+// there once it was asked twice
+static MADE: Mutex<BTreeMap<PathBuf, u8>> = Mutex::new(BTreeMap::new());
+fn made(d: &Device) -> Option<u8> { MADE.lock().unwrap().get(&d.dir).copied() }
 // done once, as the app named is asked for its things
 type Meanwhile = (PathBuf, std::boxed::Box<dyn FnOnce() + Send>);
 static MEANWHILE: Mutex<Vec<Meanwhile>> = Mutex::new(vec![]);
@@ -66,7 +70,20 @@ impl App for Library {
     fn name(&self) -> &str { "photos" }
     fn answers(&self) -> bool { true }
     fn folders(&self) -> Vec<String> { vec!["photos/o".into()] }
-    fn things(&self) -> Result<Vec<String>, String> { Ok(self.0.keys().cloned().collect()) }
+    fn prepare(&self) -> Result<bool, String> {
+        let mut all = MADE.lock().unwrap();
+        let n = all.entry(self.1.clone()).or_default();
+        *n = n.saturating_add(1);
+        Ok(*n < 2)
+    }
+    fn nobody(&self) -> Result<(), String> {
+        MADE.lock().unwrap().remove(&self.1);
+        Ok(())
+    }
+    fn things(&self) -> Result<Vec<String>, String> {
+        let there = MADE.lock().unwrap().get(&self.1).is_some_and(|n| *n >= 2);
+        Ok(self.0.keys().filter(|k| there || **k != name(9)).cloned().collect())
+    }
     fn says(&self, t: &str) -> Result<Answer, String> { Ok(if self.0[t] { Answer::Out } else { Answer::In }) }
     fn thing(&self, t: &str) -> Result<Thing, String> {
         let facts = Facts { title: format!("{}.jpg", &t[..2]), kind: "image/jpeg".into(), ..Default::default() };
@@ -84,7 +101,7 @@ impl Service for Pictures {
         if let Some(f) = then {
             f();
         }
-        Some(std::boxed::Box::new(Library(all)))
+        Some(std::boxed::Box::new(Library(all, d.dir.clone())))
     }
 }
 
@@ -344,6 +361,25 @@ fn what_is_hidden_while_the_space_is_kept_is_seen_to_after() {
     w.round(&ann);
     assert!(!MEANWHILE.lock().unwrap().iter().any(|m| m.0 == ann.dir), "it was asked");
     w.until(&[&ann], "picture 2 out again", || photos(&ann)["inside"] == 1 && photos(&ann)["state"] == "kept");
+}
+
+// what an app makes for a contact comes in as it is made, with nothing else
+// changed; out again, or with no contact any more, none of it stays
+#[test]
+fn what_an_app_makes_for_a_contact_comes_in_by_itself_and_goes_with_it() {
+    let (w, ann, bob) = World::new(true);
+    ann.save_file(&format!("photos/o/{}", name(9)), &picture(9)).unwrap();
+    hide(&ann, 9, false);
+    ann.recovery(&Ask::Name { person: id(&bob), days: 30, pin: pin() }).unwrap();
+    ann.recovery(&Ask::App { app: "photos".into(), on: true }).unwrap();
+    w.until(&[&ann, &bob], "what was made is in", || photos(&ann)["inside"] == 1 && photos(&ann)["state"] == "kept");
+    assert!(made(&ann) >= Some(2));
+    ann.recovery(&Ask::App { app: "photos".into(), on: false }).unwrap();
+    w.until(&[&ann], "gone with the switch", || made(&ann).is_none());
+    ann.recovery(&Ask::App { app: "photos".into(), on: true }).unwrap();
+    w.until(&[&ann], "made again", || made(&ann) >= Some(2));
+    ann.recovery(&Ask::End).unwrap();
+    w.until(&[&ann], "gone with the contact", || made(&ann).is_none());
 }
 
 #[test]

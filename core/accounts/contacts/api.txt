@@ -58,6 +58,8 @@ crate::decide: pub trait App
 crate::decide: pub trait App :: fn answers(&self) -> bool
 crate::decide: pub trait App :: fn folders(&self) -> Vec<String>
 crate::decide: pub trait App :: fn name(&self) -> &str
+crate::decide: pub trait App :: fn nobody(&self) -> Result<(), String>
+crate::decide: pub trait App :: fn prepare(&self) -> Result<bool, String>
 crate::decide: pub trait App :: fn says(&self, thing: &str) -> Result<Answer, String>
 crate::decide: pub trait App :: fn thing(&self, thing: &str) -> Result<Thing, String>
 crate::decide: pub trait App :: fn things(&self) -> Result<Vec<String>, String>

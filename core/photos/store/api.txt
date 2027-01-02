@@ -77,8 +77,15 @@ crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<V
 crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn pack(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
-crate::kept_back: pub fn albums(b: &dyn Blobs) -> Result<BTreeSet<String>, String>
-crate::kept_back: pub fn set(b: &dyn Blobs, album: &str, out: bool, now: i64) -> Result<(), String>
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub albums: BTreeSet<String>
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub originals: bool
+crate::kept_back: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct KeptBack :: pub photos: BTreeSet<String>
+crate::kept_back: pub fn album(b: &dyn Blobs, album: &str, holds: &[[u8; 32]], out: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn hold(b: &dyn Blobs, album: &str, holds: &[[u8; 32]], leaving: Option<&[[u8; 32]]>, now: i64) -> Result<bool, String>
+crate::kept_back: pub fn originals(b: &dyn Blobs, on: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn photos(b: &dyn Blobs, ids: &[[u8; 32]], out: bool, now: i64) -> Result<(), String>
+crate::kept_back: pub fn read(b: &dyn Blobs) -> Result<KeptBack, String>
 crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>

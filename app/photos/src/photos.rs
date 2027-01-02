@@ -1104,6 +1104,8 @@ impl PhotosExt for Device {
                 if let Some(asked) = lib.edit_over(&b, &i, now, r.clone(), recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
                 // saved: its draft that cannot be taken away now is offered again, no more
                 if let Err(e) = photos_draft::saved(&lib, &i, r.as_ref()) { eprintln!("photos: a saved draft stays: {e}"); }
+                // a contact gets it as it shows now
+                hooks::contact_things_changed(self, "photos");
                 // which edits it shows with now (`entry`)
                 Ok(json!({ "ok": true, "edit": lib.library().get(&i).and_then(shown_as) }))
             }
@@ -1126,13 +1128,32 @@ impl PhotosExt for Device {
             // whether a recovery contact never sees what is in it
             "albumKeepBack" => {
                 let album = album_id(action)?;
-                lib.library().albums.get(&album).ok_or("no such album")?;
+                let holds = lib.library().albums.get(&album).ok_or("no such album")?.items.clone();
                 drop(lib);
                 if let Some(on) = action["on"].as_bool() {
-                    kept_back::set(&b, &album, on, commonty_app_device::device::now() as i64)?;
+                    kept_back::album(&b, &album, &holds, on, commonty_app_device::device::now() as i64)?;
                     hooks::contact_things_changed(self, "photos");
                 }
-                Ok(json!({ "on": kept_back::albums(&b)?.contains(&album) }))
+                Ok(json!({ "on": kept_back::read(&b)?.albums.contains(&album) }))
+            }
+            // the same of one photo by itself, as it is once it left such an album
+            "keepBack" => {
+                let i = id(action)?;
+                drop(lib);
+                if let Some(on) = action["on"].as_bool() {
+                    kept_back::photos(&b, &[i], on, commonty_app_device::device::now() as i64)?;
+                    hooks::contact_things_changed(self, "photos");
+                }
+                Ok(json!({ "on": kept_back::read(&b)?.photos.contains(&hex::encode(i)) }))
+            }
+            // whether a contact gets the originals of edited photos too
+            "contactOriginals" => {
+                drop(lib);
+                if let Some(on) = action["on"].as_bool() {
+                    kept_back::originals(&b, on, commonty_app_device::device::now() as i64)?;
+                    hooks::contact_things_changed(self, "photos");
+                }
+                Ok(json!({ "on": kept_back::read(&b)?.originals }))
             }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" | "albumDiscard" => {
                 let album = album_id(action)?;
@@ -1155,6 +1176,13 @@ impl PhotosExt for Device {
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
                 let now = commonty_app_device::device::now() as i64;
+                // what leaves an album kept back stays so, and is said before it goes
+                let holds = lib.library().albums.get(&album).map(|a| a.items.clone()).unwrap_or_default();
+                let kept_back = match what {
+                    "albumRemove" => kept_back::hold(&b, &album, &holds, Some(&entries), now)?,
+                    "albumDelete" => kept_back::hold(&b, &album, &holds, None, now)?,
+                    _ => false,
+                };
                 let wrote = lib.album(&b, &album, |l| match what {
                     "albumNew" => l.album_new(&album, &name, now),
                     "albumAdd" => l.album_add(&album, &entries),
@@ -1167,7 +1195,7 @@ impl PhotosExt for Device {
                 wrote?;
                 if what == "albumOrder" { lib.album_details(&b, &album, |d| d.by_hand = true)?; }
                 hooks::contact_things_changed(self, "photos");
-                Ok(json!({ "ok": true }))
+                Ok(json!({ "ok": true, "keptBack": kept_back }))
             }
             // its name, description, cover and kind of order: what is given
             "albumEdit" => {
