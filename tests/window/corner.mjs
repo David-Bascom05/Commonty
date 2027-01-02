@@ -557,7 +557,9 @@ async function main(web, chromium, pictures) {
       await put(p, ALBUMS);
       await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
       hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the albums scroll");
-      await clear(p, `the last album at ${w}x${h}`);
+      // on a phone Photos goes down to the window's end, and he is in its list
+      if (w > 720) await clear(p, `the last album at ${w}x${h}`);
+      else hold(await p.run("!document.querySelector('#monty .m-btn').offsetParent && Math.round(document.querySelector('#it').getBoundingClientRect().bottom) <= innerHeight"), `no Monty over the albums at ${w}x${h}, and the last is whole`);
     }
     await p.close();
 
