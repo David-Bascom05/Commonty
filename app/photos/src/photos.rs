@@ -425,7 +425,7 @@ pub fn session_token(device: &Device) -> Result<String, String> { opened(device)
 /// The one photo zoomed into now, the library's or a shared album's
 pub(crate) fn zoomed(device: &Device) -> Result<Arc<Zoomed<commonty_photos_render::Deep>>, String> { opened(device).map(|o| o.deep) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
-pub(crate) fn with_looks(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<(), String>) -> Result<(), String> { opened(device).and_then(|o| f(&o.lib, &o.parts.of::<crate::photos_similar::Looks>())) }
+pub(crate) fn with_looks<T>(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<T, String>) -> Result<T, String> { opened(device).and_then(|o| f(&o.lib, &o.parts.of::<crate::photos_similar::Looks>())) }
 pub(crate) fn words_of(device: &Device) -> Result<Arc<crate::photos_words::Held>, String> { opened(device).map(|o| o.parts.of()) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }

@@ -200,6 +200,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, 
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
 crate::photos_backup: pub use commonty_shared_take::watched::EVERY
+crate::photos_clean: impl<'a> Offer<'a>
 crate::photos_clean: pub fn asked(device: &Device, lib: &Photos, looks: &Looks, what: &str, action: &Value) -> Result<Value, String>
 crate::photos_collage: #[cfg(not(target_os = "android"))] pub fn pages_to(d: &Device, a: &Value, folder: &std::path::Path) -> Result<usize, String>
 crate::photos_collage: impl Kept for From<'_>

@@ -18,8 +18,8 @@ Your device picks the photos itself. Screenshots, receipts, hidden photos and ph
 1. Open the memory and click **More**.
 2. Under **Never again**, pick the days or the place.
 
-It is gone on all your devices. To take it back, open the menu at the top right, then **Photos settings**. Under **Never in memories**, click **Take back**.
+It is gone on all your devices. To take it back, open the menu at the top right, then Photos settings. Under **Never in memories**, click **Take back**.
 
 ## Turn them off
 
-Open the menu at the top right, then **Photos settings**, and turn off **Memories**, or only one kind of them.
+Open the menu at the top right, then Photos settings, and turn off **Memories**, or only one kind of them.

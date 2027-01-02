@@ -627,6 +627,14 @@ fn steps(t: &T) {
         fail(format!("photos: {out}"));
     }
     exports_photos(t);
+    // similar photos for programs (photos-similar.md): a proposal moves nothing
+    std::fs::write(t.work.join("second.jpg"), commonty_photos_render::sample(800, 480, 90)).unwrap_or_else(|e| fail(e.to_string()));
+    let p = t.sh("set -e; commonty photos import second.jpg; commonty photos similar --limit 5; ids=$(commonty photos list | cut -c1-64); commonty photos compare $ids;\
+         set -- $ids; commonty photos propose --keep $1 $2; echo \"$(commonty photos list | wc -l) still there\"");
+    let out = t.finish("photos compared, and one proposed to go", p, true);
+    if !out.contains("640x480") || !out.contains("800x480") || !out.contains("1 may go, once you approve it") || !out.contains("2 still there") {
+        fail(format!("photos, proposed: {out}"));
+    }
 
     // account actions are not on the list; another service's request is refused
     let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.label()).unwrap_or_default();

@@ -118,6 +118,9 @@ fn asked(group: &str, verb: &str) -> Value {
         ("photos", "restore" | "hide") => json!({ "do": format!("photos.{verb}"), "ids": [photo] }),
         ("photos", "archive") => json!({ "do": "photos.archive", "ids": [photo], "on": true }),
         ("photos", "favourite") => json!({ "do": "photos.favourite", "ids": [photo], "on": true }),
+        ("photos", "similar") => json!({ "do": "photos.similar" }),
+        ("photos", "compare") => json!({ "do": "photos.compare", "ids": [photo] }),
+        ("photos", "propose") => json!({ "do": "photos.propose", "keep": [photo], "go": ["1".repeat(64)] }),
         ("computer", "list") => json!({ "do": "computers.list" }),
         // the login ssh asks the app to sign
         ("computer", "ssh") => json!({ "do": "computers.sign", "data": "00" }),

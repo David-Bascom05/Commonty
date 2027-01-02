@@ -31,6 +31,7 @@ const APP = `(() => {
   const spared = (i) => i % 11 === 4 || i % 13 === 6;
   const some = (from, n) => Array.from({ length: n }, (_, i) => from + i);
   const kinds = {
+    proposed: () => [{ ids: [400, 401, 402].map(id), best: id(400), go: [401, 402].map(id), sure: false }, { ids: [410, 411].map(id), best: id(410), go: [], sure: false }].map(there).filter(offered),
     copies: () => [], videos: () => [], edited: () => [{ ids: [0, 1].map(id), best: null, go: [], sure: true }].map(there).filter(offered),
     series: () => some(0, 48).map((g) => ({ ids: some(g * 5, 5).map(id), best: id(g * 5), go: some(g * 5 + 1, 4).filter((i) => !spared(i)).map(id), sure: g !== 3 && g !== 7 })).map(there).filter(offered),
     blurred: () => [{ ids: some(300, 7).map(id), best: null, go: [], sure: true }].map(there).filter((s) => s.ids.length),
@@ -50,7 +51,7 @@ const APP = `(() => {
       return { at: 5, went, changed: a.groups.map((g, n) => [g, n]).filter(([g]) => !g.go.some((x) => went.includes(x))).map(([, n]) => n), stopped: null };
     },
     compareUndo: (a) => { a.ids.forEach((x) => trash.delete(x)); return { back: a.ids.length }; },
-    clean: () => ({ left: 120, kinds: ["copies", "series", "edited", "blurred", "clutter", "videos"].map((key) => { const s = kinds[key](), go = s.flatMap((x) => x.go), ids = s.flatMap((x) => x.ids); return { key, sets: s.length, photos: ids.length, go: go.length, space: (go.length || ids.length) * 2700000 }; }) }),
+    clean: () => ({ left: 120, kinds: ["proposed", "copies", "series", "edited", "blurred", "clutter", "videos"].map((key) => { const s = kinds[key](), go = s.flatMap((x) => x.go), ids = s.flatMap((x) => x.ids); return { key, sets: s.length, photos: ids.length, go: go.length, space: (go.length || ids.length) * 2700000 }; }) }),
     cleanSets: (a) => ({ sets: kinds[a.kind](), more: 0 }),
     many: (a) => { a.ids.forEach((x) => away.add(x)); return { changed: a.ids, undo: "w" }; },
     undo: () => { const changed = [...away]; away.clear(); return { changed }; },
@@ -293,7 +294,7 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   const sized = () => p.run("window.__trash.size");
   const says = (label) => p.until(`${main(label)} && !${main(label)}.disabled && Boolean(document.querySelector(".ph-cmp-thumb"))`, label);
   await go(p, "photoClean", "{}");
-  await p.until("document.querySelectorAll('.ph-kind').length === 6", "the kinds");
+  await p.until("document.querySelectorAll('.ph-kind').length === 7", "the kinds");
   hold(await p.run(`document.querySelector('[data-kind="series"]').textContent.includes("48 groups · 240 photos")`), "a kind says how much there is of it");
   await shot(p, "clean");
   await p.run(`document.querySelector('[data-kind="series"]').click()`);
@@ -343,6 +344,19 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   await p.until(SHOWN, "that group again");
   await p.key("a", 65, "a");
   await p.until(`window.__asked.some((a) => a.do === "cleanSeen" && a.groups.length === 1 && a.groups[0].length === 5)`, "said to the device");
+
+  // what a program proposed is in no approval before the person looked at it
+  await go(p, "photoClean", `{ kind: "proposed" }`);
+  await p.until("document.querySelectorAll('.ph-cmp-thumb img').length === 5", "what was proposed");
+  hold(await p.run(`document.querySelector(".ph-cmp-over").textContent.startsWith("Proposed by") && ${main("Approve")}.disabled && document.querySelectorAll(".ph-cmp-thumb.go").length === 2`), "a proposal is marked, and not approved");
+  await p.rest();
+  await shot(p, "clean-proposed");
+  await p.run(`document.querySelector(".ph-cmp-group input").click()`);
+  await says("Approve 1 group");
+  await p.run(`${main("Approve")}.querySelector("button").click()`);
+  await p.until(`[...window.__trash].map(window.__num).join() === "401,402"`, "approved by the person");
+  await p.run(`[...document.querySelectorAll("button")].find((x) => x.textContent === "Undo" && !x.closest(".ph-head")).click()`);
+  await p.until("!window.__trash.size", "and back");
 
   // clutter to the archive, in one press and back
   await go(p, "photoClean", `{ kind: "clutter" }`);
@@ -421,7 +435,7 @@ const open = async (p, groups) => { await go(p, "photoCompare", `{ groups: ${gro
   hold(!(await p.run(STATE)).trash.length, "nothing before the approval");
   for (const [name, params] of [["clean", "{}"], ["clean-series", `{ kind: "series" }`], ["clean-clutter", `{ kind: "clutter" }`]]) {
     await go(p, "photoClean", params);
-    await p.until(name === "clean" ? "document.querySelectorAll('.ph-kind').length === 6" : "document.querySelector('.ph-cmp-thumb img') && [...document.querySelectorAll('.ph-clean-head c-button')].some((x) => /^(Approve|Archive) [0-9]/.test(x.label))", name);
+    await p.until(name === "clean" ? "document.querySelectorAll('.ph-kind').length === 7" : "document.querySelector('.ph-cmp-thumb img') && [...document.querySelectorAll('.ph-clean-head c-button')].some((x) => /^(Approve|Archive) [0-9]/.test(x.label))", name);
     await p.rest();
     await shot(p, `phone-${name}`);
     hold(await p.run(`document.querySelector(".ph-main").scrollWidth <= innerWidth && [...document.querySelectorAll(".ph-clean-head c-button:not([hidden])")].every((x) => x.getBoundingClientRect().right <= innerWidth)`), `${name} fits a phone`);

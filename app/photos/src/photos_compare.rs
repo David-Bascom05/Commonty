@@ -141,7 +141,7 @@ fn deep(device: &Device, p: &Shared, held: &Compared, action: &Value) -> Result<
 const MEASURED: u32 = 1280;
 // How sharp each is beside the others of its group, and where what the first
 // shows is in it. One whose picture cannot be read now is left out
-fn measure(device: &Device, p: &Shared, ids: &[Id]) -> Result<Value, String> {
+pub(crate) fn measure(device: &Device, p: &Shared, ids: &[Id]) -> Result<Value, String> {
     let mut first = None;
     let mut out = Vec::new();
     for id in ids {

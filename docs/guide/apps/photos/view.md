@@ -66,7 +66,7 @@ Shots of one moment show as one photo with a small number: how many there are. S
 
 What you do to such a photo in the timeline is done to all of its shots. To put photos together yourself, [select them](select.md), then click **More** and **Show as one**.
 
-To see every photo by itself, open the menu at the top right, then **Photos settings**, and turn off "Similar photos as one".
+To see every photo by itself, open the menu at the top right, then Photos settings, and turn off "Similar photos as one".
 
 ## Mark a favourite
 

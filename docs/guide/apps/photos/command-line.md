@@ -48,6 +48,9 @@ commonty photos restore <id>
 commonty photos favourite <id> <id>
 commonty photos archive <id> <id>
 commonty photos hide <id>
+commonty photos similar --kind series
+commonty photos compare <id> <id>
+commonty photos propose --keep <id> <id> <id>
 ```
 
 - `list` also takes `--album`, `--from`, `--until`, `--search`, `--photos`, `--videos` and `--favourites`.
@@ -71,6 +74,8 @@ commonty photos hide <id>
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
+- `similar` lists what [Clean up](clean-up.md) found, group by group.
+- `propose` moves nothing. What it proposes waits in **Photos**, **Clean up**, **Proposed**, for you to approve.
 - `favourite --off` takes photos out of Favourites.
 - `edit --cover 0.1,0.2,0.3,0.05` hides a part: how far from the left and the top it starts, how wide and how high it is, each from 0 to 1. `--text` and `--sticker` put something on, `--at` says where.
 - `collage` arranges the photos for you. `--of <collage>` changes one you have. `collages --templates` and `collages --sizes` list what you can choose, and `stickers` lists the stickers.
