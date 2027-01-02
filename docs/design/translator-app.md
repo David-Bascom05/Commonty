@@ -294,12 +294,69 @@ knows no app.
   as it is. A mail's subject is not translated yet.
 - **The person's language** is one setting, Settings, This device, Translate
   into. It is kept on this device and is English until changed.
+- **From a terminal or a program:** `commonty translate --to zh`, the text on
+  standard input (cli.md; `translate.text` in agent.md). Its service, Translate,
+  is off to start with and asked for as the others are. Nothing of the person's is
+  read for it, and it fetches no file.
+- **Monty** may offer it where a company's model answers as him (monty.md, He does
+  things): the card shows the whole text and the language, and after the press
+  the device translates. The translation is shown in his window alone; the
+  company does not get it. His models on a box or a device offer nothing to do.
 - **Which devices.** A computer with 6 GB of memory: the engine was measured at
   1.9 GB while it works, half of it the file itself. A phone as for a talk, 11 GB.
+  A smaller device shows no Translate: no smaller model passed (below).
 
-Measured on 4 cores of a rented Intel Xeon at 2.1 GHz, with no graphics card: the model is
-read in 0.9 s, with its file in the system's cache. The first words of a short sentence came after 0.4 to 1.9 s
-with other work on the machine, so the half second is not reached there yet.
+Measured on 4 cores of a rented Intel Xeon at 2.3 GHz, with no graphics card: the model is
+read in 0.9 s, with its file in the system's cache. Once it is read, the first word of a
+sentence of 6 to 14 words came after 0.4 to 0.8 s, and the whole after 2 to 5 s, with other
+work on the machine. So half a second is near and not kept there. In a
+language not written since the model was read it is 2 to 3 s the first time, reading it included.
+
+**The quality test, after the move** (2027-01-02, this engine, the same file): 24
+sentences of FLEURS each way in each of the 15 languages, scored by COMET-22 as above.
+Every language has 87.1 or more both ways. All are at or above their numbers in the table
+above but Vietnamese from English, 88.4 where it had 89.0. Those were other sentences
+of the same set, so a point more or less says nothing. Of the 360 everyday translations, 291 are word for word those of
+[translator-sentences.md](translator-sentences.md). The engines cut the text alike and
+both take the likeliest word, so the rest is rounding on another processor. It goes both ways. Read again, Korean has 4 mistakes
+where it had 2: "washing machine" became a dishwasher, "not my wife" became not my girlfriend.
+
+### A smaller model
+
+None passed, so there is none. What a smaller device would have to run was
+looked for among models whose licence lets everyone use and pass on the weights, and
+which the engine the app has can read:
+
+| Model | Licence, code and weights | What it was trained on | Size | Memory | Result |
+| --- | --- | --- | --- | --- | --- |
+| Hy-MT2-1.8B at 4 bits, in use | Apache-2.0 both | Its makers name no corpus: text in one language, texts with translations, and business data; what taught it in the end were their own models and the data's own translations, not all made by people (arXiv 2605.22064). Nothing found that forbids a use, and nothing to check it by | 1.01 GB | 1.9 GB | in use |
+| Hy-MT2-1.8B at 1.25 bits | the same | the same | 462 MB fetched, 607 MB as the engine reads it | 0.7 GB | Falls in five languages, below |
+| Hy-MT2-1.8B at 2 bits | the same | the same | 601 MB fetched, 1.0 GB as the engine reads it | 2.0 GB | Saves nothing: its steps are -3, -1, 1, 3, and the engine's own 2 bits have -1, 0, 1, 2, so it has to become 4 bits |
+| opus-mt (Helsinki) | Apache-2.0 both, by its card for English to Chinese | the OPUS collection | one model for each pair | not measured | Needs an engine of its own, and there is to be no second one |
+| gemma-3-1b, translategemma-4b | Gemma's own terms, asked for before the download | not looked up | not measured | not measured | Terms with forbidden uses, which whoever passes it on must pass on too |
+
+The one at 1.25 bits does well by the score: 86.0 to 91.9 in all 15 languages, both ways. The first
+word came after 0.2 to 0.9 s. (How long a language takes beside Chinese was not
+measured: other work on the machine came and went.) The everyday sentences tell
+another story, read by the same rule, at most 2 mistakes:
+
+| | Mistakes | The worst |
+| --- | --- | --- |
+| French | 4 | 8: "turn left" became a U-turn to the left; 17: "appointment" became a call |
+| Arabic | 3 | 4: "never more than four" tablets became four times |
+| Indonesian | 3 | 18: became its opposite, the bottle is not to be out of the reach of children |
+| Korean | 3 | 4: "three times a day" became once a day, three times; 16: "the bill" became a loan |
+| Malay | 3 | 18: "out of the reach" became no phrase that says it |
+| Chinese | 2 | 4: three tablets a day became one a day, and up to four each time |
+| Dutch | 2 | 6: "peanuts" became potatoes |
+| Portuguese, Turkish, Japanese | 2 | Turkish 4: "after meals" is missing |
+| Czech | 1 | 2: became its opposite, take this medicine only if you are allergic to penicillin |
+| Spanish, Russian, Vietnamese | 1 | Spanish 16: "the bill" became the receipt |
+| Ukrainian | 0 | none |
+
+Five languages fall. Of those that stay, four have a dose, an allergy or a
+"not" wrong, which is what a traveller or a patient would ask of it. As before, no
+native speaker judged this.
 
 Threats of its own, beside those below:
 
@@ -314,7 +371,10 @@ Threats of its own, beside those below:
 | A picture's lines shown at each other's places | As many lines come back as went in, whatever the model writes | `a_list_of_lines_has_one_translation_for_each`, `typed::tests::as_many_lines_come_out_as_went_in` |
 | Markup in a translation runs in the page | It is set as text, never as HTML | `tests/window/translate.mjs`, "no mark-up in a translation is drawn or runs" |
 | A translation saved in the original's place | The original is not touched, and the copy has no field and no button | the same, "nothing is saved, and its words go", "and is as it was" |
-| A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates` |
+| A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates`; for Monty `app/web/monty/does.test.mjs`, "a text is translated here, after the press, and is only a text" |
+| A program's text is taken for more than a text, or its language for an order to the model | One field of plain text, and a language is a code | `a_text_to_translate_is_checked_at_the_edge` (`app/agent/src/proto.rs`) |
+| A program translates unasked, or uses the grant of another service | Its own switch, off, and its own Allow | `service_switches` (`app/core/src/settings.rs`), `an_allow_holds_for_the_same_bytes_until_the_lock` (`app/agent/tests/contract.rs`) |
+| Orders in a text make Monty do something | His line is one thing with known fields, done after a press, and what comes back is shown and never read for a line | `what_is_not_in_the_list_is_nothing` (`core/monty/src/does.rs`), and the same test of `does.test.mjs` |
 
 ## On the phone
 

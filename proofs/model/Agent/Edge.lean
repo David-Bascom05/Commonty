@@ -30,7 +30,7 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 namespace Agent.Edge
 
 inductive Service where
-  | git | files | mail | photos | computers | passwords
+  | git | files | mail | photos | computers | passwords | translate
   deriving DecidableEq, Repr
 
 /-- The normalized service operations (`proto::Request`). `git.at` validates
@@ -43,6 +43,7 @@ inductive Req where
   | photosList | photosGet | photosImport | photosExport | photosAlbums
   | photosAlbumAdd | photosAlbumRemove | photosTrash
   | computersList | computersReach | computersConnect | computersKey | computersSign
+  | translateText
   | passwordsFits | passwordsFind | passwordsFill | passwordsCode | passwordsMake | passwordsUsed | passwordsKnown | passwordsKeep | passwordsOpen
   deriving DecidableEq, Repr
 
@@ -54,6 +55,7 @@ def Req.service : Req → Service
   | .photosList | .photosGet | .photosImport | .photosExport | .photosAlbums
   | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => .photos
   | .computersList | .computersReach | .computersConnect | .computersKey | .computersSign => .computers
+  | .translateText => .translate
   | .passwordsFits | .passwordsFind | .passwordsFill | .passwordsCode | .passwordsMake | .passwordsUsed | .passwordsKnown | .passwordsKeep | .passwordsOpen => .passwords
 
 /-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
@@ -78,6 +80,7 @@ def Req.name : Req → String
   | .computersList => "computers.list" | .computersReach => "computers.reach"
   | .computersConnect => "computers.connect"
   | .computersKey => "computers.key" | .computersSign => "computers.sign"
+  | .translateText => "translate.text"
   | .passwordsFits => "passwords.fits" | .passwordsFind => "passwords.find" | .passwordsFill => "passwords.fill"
   | .passwordsCode => "passwords.code" | .passwordsMake => "passwords.make" | .passwordsUsed => "passwords.used" | .passwordsKnown => "passwords.known" | .passwordsKeep => "passwords.keep"
   | .passwordsOpen => "passwords.open"
@@ -87,7 +90,7 @@ def listed : List Req :=
    .gitPrivate, .gitDescribe, .gitDelete, .filesList, .filesGet, .filesPut, .filesDelete,
    .mailList, .mailRead, .mailSend, .photosList, .photosGet, .photosImport, .photosExport,
    .photosAlbums, .photosAlbumAdd, .photosAlbumRemove, .photosTrash,
-   .computersList, .computersReach, .computersConnect, .computersKey, .computersSign,
+   .computersList, .computersReach, .computersConnect, .computersKey, .computersSign, .translateText,
    .passwordsFits, .passwordsFind, .passwordsFill, .passwordsCode, .passwordsMake, .passwordsUsed, .passwordsKnown, .passwordsKeep,
    .passwordsOpen]
 

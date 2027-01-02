@@ -45,6 +45,7 @@ impl RequestSet {
             ("photos.restore", Change),
             ("photos.favourite", Change),
             ("photos.hide", Risky),
+            ("translate.text", Read),
             ("computers.list", Read),
             ("computers.reach", Read),
             ("computers.connect", Change),

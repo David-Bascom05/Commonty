@@ -99,6 +99,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("find", "") => json!({ "do": "find", "app": "files", "words": "dog" }),
         ("photos", "find") => json!({ "do": "find", "app": "photos", "words": "dog" }),
         ("photos", "list" | "albums" | "people") => json!({ "do": format!("photos.{verb}") }),
+        ("translate", "") => json!({ "do": "translate.text", "text": "Good morning", "to": "zh" }),
         ("photos", "get") => json!({ "do": "photos.get", "id": photo, "what": "original" }),
         ("photos", "text") => json!({ "do": "photos.text", "id": photo }),
         ("photos", "import") => json!({ "do": "photos.import", "name": "a.jpg", "size": 1 }),

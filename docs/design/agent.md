@@ -97,6 +97,7 @@ photos.trash  { ids }                        asks every time
 photos.restore { ids }                       only what this program itself moved to Trash since the unlock
 photos.favourite { ids, on }
 photos.hide   { ids }                        asks every time
+translate.text { text, to?, from? }          the text in another language, made on this device
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port
