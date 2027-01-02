@@ -28,6 +28,7 @@ crate::attach: pub trait PageFilesExt :: fn page_file_to(&self, path: &str, to: 
 crate::attach: pub trait PageFilesExt :: fn page_files_dropped(&self, paths: Vec<PathBuf>)
 crate::attach: pub trait PageFilesExt :: fn page_files_take_dropped(&self) -> Vec<PathBuf>
 crate::attach: pub trait PageFilesExt :: fn page_loose(&self, page: &str) -> Result<Vec<Value>, String>
+crate::find: impl Finder for Finds
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub icons: Vec<String>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>

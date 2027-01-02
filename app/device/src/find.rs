@@ -100,6 +100,18 @@ impl Ask {
     }
 }
 
+/// Whether every word of `words` is somewhere in `text`, in large or small letters
+pub fn says(words: &str, text: &str) -> bool {
+    let text = text.to_lowercase();
+    words.split_whitespace().all(|w| text.contains(&w.to_lowercase()))
+}
+
+/// How near a name is to what is typed, the nearest first: it, what begins so, the rest
+pub fn near(words: &str, name: &str) -> u8 {
+    let (w, n) = (words.to_lowercase(), name.to_lowercase());
+    if n == w { 0 } else if n.starts_with(&w) { 1 } else { 2 }
+}
+
 /// How a result came to be one, the best first
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

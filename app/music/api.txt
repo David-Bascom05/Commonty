@@ -59,6 +59,7 @@ crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp:
 crate::catalogue::suggest: impl Index
 crate::catalogue::suggest: impl Index :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Name>
 crate::catalogue::suggest: impl Index :: pub fn new(names: impl IntoIterator<Item = Name>) -> Index
+crate::find: impl Finder for Finds
 crate::music: impl Backend for DeviceBackend
 crate::music: impl Backend for NoStorage
 crate::music: impl Blobs for Store<'_>
