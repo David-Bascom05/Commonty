@@ -2,6 +2,7 @@
 //! on this device, Import, the player on the system's output, and the covers
 //! the window's `photo:` scheme serves
 mod catalogue;
+mod find;
 pub mod music;
 mod music_archive;
 mod music_cast;
@@ -45,6 +46,9 @@ pub mod prelude {
 struct Music;
 
 impl Service for Music {
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
+    }
     // locked: the library is let go, a queue kept whole plays on, any other stops
     fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);

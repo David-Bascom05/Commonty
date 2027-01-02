@@ -2155,8 +2155,8 @@ fn desktop() -> Vec<Step> {
         s("SearchOneApp", "__w.type('c-header .search input', 'lake'); setTimeout(() => __w.click('.offers button', 'Photos'), 400)", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Photos' && document.querySelector('c-header .search input').value === 'lake'"),
         // an app's name and a space is its chip, the words beside it kept
         s("SearchNamed", "(() => { const f = document.querySelector('c-header .search input'); f.value = 'files plan'; f.dispatchEvent(new InputEvent('input', { data: ' ', bubbles: true })); })()", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos,Files' && document.querySelector('c-header .search input').value === 'plan' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files'"),
-        // nothing in this app: how many there are in the others
-        s("SearchElsewhere", "import('./app.js').then((a) => { a.go('photos'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'plan'); }, 500); })", "=document.querySelector('.ph-sizer .elsewhere:not([hidden])')?.textContent === '1 in other apps'"),
+        // nothing in this app: how many there are in the others, a file and a page
+        s("SearchElsewhere", "import('./app.js').then((a) => { a.go('photos'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'plan'); }, 500); })", "=document.querySelector('.ph-sizer .elsewhere:not([hidden])')?.textContent === '2 in other apps'"),
         s("SearchLeft", "__w.click('c-header .home')", "=!!document.querySelector('.home-page .apps') && !document.querySelector('c-header .chip')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // all mail kept on this device, and let go of
@@ -3130,7 +3130,7 @@ fn desktop() -> Vec<Step> {
         s("PhotosSearchSuggested", "document.querySelector('.ph-suggest button').click()", "=document.querySelector('.ph-head h1').textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.activeElement === document.querySelector('c-header .search input') && !document.querySelector('.ph-suggest button')"),
         s("PhotosSearchPhoto", "document.querySelector('.ph-tile').click()", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0"),
         s("PhotosSearchBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.ph-head h1')?.textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.querySelectorAll('.ph-tile').length >= 20"),
-        s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
+        s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.firstChild.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
         s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // the person's own album: its page, and back
