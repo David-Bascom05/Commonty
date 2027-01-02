@@ -171,6 +171,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("emoji", json!({ "action": { "do": "add", "name": "party", "base64": "" } })),
         ("emoji", json!({ "action": { "do": "rename", "id": id, "name": "party" } })),
         ("emoji", json!({ "action": { "do": "remove", "id": id } })),
+        ("fonts", json!({ "action": { "do": "list" } })),
+        ("fonts", json!({ "action": { "do": "get", "id": "noto-sans-sc" } })),
+        ("fonts", json!({ "action": { "do": "add", "base64": "" } })),
+        ("fonts", json!({ "action": { "do": "remove", "id": "own-0" } })),
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),
@@ -243,6 +247,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("here", json!({ "action": { "do": "keep", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
         ("here", json!({ "action": { "do": "letGo", "things": [{ "app": "files", "id": format!("{MARKER}.txt"), "title": "x" }] } })),
         ("files", json!({ "action": { "do": "seen" } })),
+        ("find", json!({ "asked": { "app": "files", "words": MARKER } })),
+        ("findable", json!({})),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -267,6 +273,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("scan_code", json!({})),
         ("opened_code", json!({})),
         ("opened_note", json!({})),
+        ("open_fit", json!({ "asked": { "kind": "link", "value": "https://example.org" } })),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -457,11 +464,15 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("games", &["servers", "server", "create", "configure", "schedule", "console", "command", "say", "modSearch", "modInstall", "modAdd", "modCode", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep", "agree"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
-            "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
-            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashKept", "trashDays", "emptyTrash", "albums",
+            "collages", "collageParts", "collagesWith", "collageNew", "collageOpen", "collageChange", "collageSave", "collageShow", "collageRemove", "collageGround", "collagePhoto", "collagePiece", "collagePreview",
+            "stickers", "stickerKeep", "stickerForget", "stickerStyle", "stickerCut", "collageMoves", "collagePlay", "collageMend", "collageEdited", "collagesTogether", "markCovers",
+            "session", "open", "looked", "month", "named", "ahead", "deep", "deepDone", "look", "graph", "auto", "like", "trim", "filters", "compare", "compareWant", "compareDeep", "compareMeasure", "compareApprove", "compareUndo", "clean", "cleanSets", "cleanSeen", "similar", "series", "stand", "shot", "pixels", "crop", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
+            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "many", "undo", "caption", "edit", "motion", "moment", "datesPlan", "datesSet", "datesUndo", "datesDoubted", "towns", "dayTowns", "trashKept", "trashDays", "switches", "switch", "people", "peopleIn", "peopleModel", "peopleModelChoose", "peopleModelGive", "peopleSame", "person", "personName", "personHide", "personCover", "personNot", "personSame", "personUnjoin", "memories", "memorySeen", "memoryAway", "memoryBack", "memoriesAway", "memoryVideo", "memoryVideoState", "memoryVideoStop", "emptyTrash", "albums",
             "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "downloadState", "downloadStop", "albumDiscard", "backupView", "backupRemove", "backupAdd", "backupNow", "backupSet", "importState", "addedLater",
-            "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
+            "importClear", "importPick", "importStart", "importStop", "importAgain", "exportLook", "exportPick", "exportStart", "exportState", "exportStop", "exportAgain", "exportForget", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
+            "sharedTalk", "sharedTalkDo", "sharedTalkCounts", "sharedLooked", "sharedGiving", "sharedGivingWould", "sharedGivingSet", "sharedDetails", "sharedDeep", "sharedDeepDone", "sharedSave", "sharedFresh", "sharedNews", "sharedNewsSet",
+            "select", "selecting", "asked", "selectModel", "selectGet", "selectChoose", "selectCut",
         ]),
         ("music", &[
             "open", "named", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
@@ -480,6 +491,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
         ("translate", &["state", "set", "start", "stop", "clear", "leave", "voiceSettings", "micSettings", "download", "add", "cancel", "delete", "save", "write"]),
+        ("reading", &["able", "picture", "page", "stop"]),
+        ("translation", &["able", "ask", "more", "stop", "cancel", "mobile", "remove"]),
     ];
     for (command, dos) in by_do {
         for d in *dos {

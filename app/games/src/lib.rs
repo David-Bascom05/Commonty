@@ -3,6 +3,7 @@
 //! the library's covers, and guests at a server
 #[cfg(all(test, unix))]
 mod e2e_guests;
+mod find;
 pub mod games;
 pub mod games_covers;
 pub mod games_mods;
@@ -20,6 +21,9 @@ pub mod prelude {
 struct Games;
 
 impl Service for Games {
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
+    }
     fn keep_keys(&self, sitting: &commonty_app_device::sitting::Sitting, client: &commonty_storage::client::Client) {
         if let Err(e) = games::seal_before(&sitting.device().dir, client.device_key().as_ref()) {
             eprintln!("games: the earlier list is not taken over yet: {e}");

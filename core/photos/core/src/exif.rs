@@ -87,7 +87,7 @@ pub fn read_own(file: &[u8]) -> Details {
 
 // the EXIF TIFF block: a JPEG's APP1 "Exif", a HEIC's Exif item, or the
 // file itself if a TIFF (or a raw file built as one: ORF, RW2)
-fn tiff_of(b: &[u8]) -> Option<&[u8]> {
+pub(crate) fn tiff_of(b: &[u8]) -> Option<&[u8]> {
     if matches!(crate::raw::form(b), Some(crate::raw::Form::Tiff { .. })) { return Some(b); }
     if b.get(4..8) == Some(b"ftyp") { return heic_exif(b); }
     if !b.starts_with(&[0xff, 0xd8]) { return None; }
@@ -105,7 +105,7 @@ fn tiff_of(b: &[u8]) -> Option<&[u8]> {
 }
 
 // ISO base media boxes in `b`: (type, body)
-fn bmff(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(crate) fn bmff(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while out.len() < 4096 {
@@ -178,21 +178,21 @@ fn heic_exif(b: &[u8]) -> Option<&[u8]> {
     None
 }
 
-struct T<'a> { b: &'a [u8], le: bool }
+pub(crate) struct T<'a> { pub b: &'a [u8], pub le: bool }
 impl<'a> T<'a> {
-    fn of(b: &'a [u8]) -> Option<T<'a>> {
+    pub fn of(b: &'a [u8]) -> Option<T<'a>> {
         Some(T { b, le: match b.get(..2)? { b"II" => true, b"MM" => false, _ => return None } })
     }
     fn u16(&self, i: usize) -> Option<u16> {
         let x: [u8; 2] = self.b.get(i..i + 2)?.try_into().ok()?;
         Some(if self.le { u16::from_le_bytes(x) } else { u16::from_be_bytes(x) })
     }
-    fn u32(&self, i: usize) -> Option<u32> {
+    pub fn u32(&self, i: usize) -> Option<u32> {
         let x: [u8; 4] = self.b.get(i..i + 4)?.try_into().ok()?;
         Some(if self.le { u32::from_le_bytes(x) } else { u32::from_be_bytes(x) })
     }
     // an IFD's entries: (tag, type, count, value offset or inline value's place)
-    fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)> {
+    pub fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)> {
         let Some(n) = self.u16(at) else { return Vec::new() };
         (0..usize::from(n).min(512)).filter_map(|k| {
             let e = at + 2 + k * 12;
@@ -202,12 +202,12 @@ impl<'a> T<'a> {
             Some((tag, kind, count, place))
         }).collect()
     }
-    fn text(&self, place: usize, count: u32) -> Option<String> {
+    pub fn text(&self, place: usize, count: u32) -> Option<String> {
         let raw = self.b.get(place..place + count as usize)?;
         let s = String::from_utf8_lossy(raw.split(|c| *c == 0).next()?).trim().to_string();
         (!s.is_empty()).then_some(s)
     }
-    fn number(&self, kind: u16, place: usize) -> Option<u32> {
+    pub fn number(&self, kind: u16, place: usize) -> Option<u32> {
         match kind { 3 => self.u16(place).map(u32::from), 4 => self.u32(place), _ => None }
     }
     fn rational(&self, place: usize) -> Option<f64> {
@@ -309,31 +309,94 @@ fn cr3(b: &[u8]) -> Option<Details> {
 pub fn raw_preview(file: &[u8]) -> Option<&[u8]> { crate::raw::preview(file) }
 
 /// A JPEG made from a photo, saying when that was taken and nothing else of
-/// it: programs that sort by it put the two side by side. `offset`, the
-/// minutes from UTC, 0 where the photo said none.
+/// it: what others get. Programs that sort by it put the two side by side.
+/// `offset`, the minutes from UTC, 0 where the photo said none.
 pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8> {
-    let local = taken.saturating_add(i64::from(offset) * 60);
-    let (y, m, d) = crate::index::civil(local.div_euclid(86_400));
-    if !jpeg.starts_with(&[0xff, 0xd8]) || !(1..=9999).contains(&y) { return jpeg.to_vec(); }
-    let s = local.rem_euclid(86_400);
-    let time = format!("{y:04}:{m:02}:{d:02} {:02}:{:02}:{:02}\0", s / 3600, s / 60 % 60, s % 60);
-    let zone = format!("{}{:02}:{:02}\0", if offset < 0 { '-' } else { '+' }, offset.unsigned_abs() / 60, offset.unsigned_abs() % 60);
-    // one IFD that points at the Exif IFD, that one's tags, and their words
-    let tags: Vec<(u16, &str)> = [(0x9003, time.as_str()), (0x9011, zone.as_str())].into_iter().take(if offset == 0 { 1 } else { 2 }).collect();
-    let (exif, mut words) = (26u32, 26 + 2 + 12 * tags.len() as u32 + 4);
-    let mut t = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01".to_vec();
-    t.extend(exif.to_be_bytes());
-    t.extend([0; 4]);
-    t.extend((tags.len() as u16).to_be_bytes());
-    for (tag, word) in &tags {
-        t.extend(tag.to_be_bytes());
-        t.extend(2u16.to_be_bytes());
-        t.extend((word.len() as u32).to_be_bytes());
-        t.extend(words.to_be_bytes());
-        words += word.len() as u32;
+    with_details(jpeg, &Known { taken, offset_minutes: offset, ..Known::default() })
+}
+
+/// What is known of a photo, for a file its owner saves for themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Known<'a> {
+    pub taken: i64,
+    pub offset_minutes: i16,
+    // latitude and longitude, in degrees
+    pub place: Option<(f64, f64)>,
+    pub camera: Option<&'a str>,
+    pub caption: Option<&'a str>,
+}
+
+// one tag of an IFD: its number, kind, count and bytes
+type Tag = (u16, u16, u32, Vec<u8>);
+
+fn words(tag: u16, text: &str) -> Tag {
+    // (no longer than one part of a JPEG takes beside the others)
+    let mut end = text.len().min(30_000);
+    while !text.is_char_boundary(end) { end -= 1; }
+    let b = [&text.as_bytes()[..end], b"\0"].concat();
+    (tag, 2, b.len() as u32, b)
+}
+
+// an IFD that stands at `at`, what does not fit its entries after them
+fn ifd(at: u32, tags: &[Tag]) -> Vec<u8> {
+    let (mut out, mut after) = ((tags.len() as u16).to_be_bytes().to_vec(), Vec::new());
+    let from = at + 2 + 12 * tags.len() as u32 + 4;
+    for (tag, kind, count, bytes) in tags {
+        out.extend(tag.to_be_bytes());
+        out.extend(kind.to_be_bytes());
+        out.extend(count.to_be_bytes());
+        if bytes.len() <= 4 {
+            out.extend(bytes.iter().copied().chain([0; 4]).take(4));
+        } else {
+            out.extend((from + after.len() as u32).to_be_bytes());
+            after.extend(bytes);
+            if after.len() % 2 == 1 { after.push(0); }
+        }
     }
-    t.extend([0; 4]);
-    for (_, word) in &tags { t.extend(word.as_bytes()); }
+    out.extend([0; 4]);
+    out.extend(after);
+    out
+}
+
+/// A JPEG made from a photo, with what is known of that one.
+pub fn with_details(jpeg: &[u8], k: &Known) -> Vec<u8> {
+    if !jpeg.starts_with(&[0xff, 0xd8]) { return jpeg.to_vec(); }
+    let local = k.taken.saturating_add(i64::from(k.offset_minutes) * 60);
+    let (y, m, d) = crate::index::civil(local.div_euclid(86_400));
+    let mut when = Vec::new();
+    // (no year a file can say: its date is left out)
+    if (1..=9999).contains(&y) {
+        let (s, o) = (local.rem_euclid(86_400), k.offset_minutes);
+        when.push(words(0x9003, &format!("{y:04}:{m:02}:{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)));
+        if o != 0 { when.push(words(0x9011, &format!("{}{:02}:{:02}", if o < 0 { '-' } else { '+' }, o.unsigned_abs() / 60, o.unsigned_abs() % 60))); }
+    }
+    let gps: Vec<Tag> = k.place.filter(|(lat, lon)| lat.abs() <= 90.0 && lon.abs() <= 180.0).map(|(lat, lon)| {
+        // degrees, minutes, and seconds to a ten-thousandth: 3 mm
+        let dms = |v: f64| {
+            let n = (v.abs() * 36_000_000.0).round() as u64;
+            [(n / 36_000_000, 1u32), (n / 600_000 % 60, 1), (n % 600_000, 10_000)].iter().flat_map(|(a, b)| [(*a as u32).to_be_bytes(), b.to_be_bytes()].concat()).collect::<Vec<u8>>()
+        };
+        vec![words(1, if lat < 0.0 { "S" } else { "N" }), (2, 5, 3, dms(lat)), words(3, if lon < 0.0 { "W" } else { "E" }), (4, 5, 3, dms(lon))]
+    }).unwrap_or_default();
+    let mut top: Vec<Tag> = Vec::new();
+    let said = |t: Option<&str>| t.map(|t| t.replace('\0', " ")).filter(|t| !t.trim().is_empty());
+    if let Some(c) = said(k.caption) { top.push(words(0x010e, &c)); }
+    if let Some(c) = said(k.camera) { top.push(words(0x0110, &c)); }
+    // the two IFDs this one points at stand after it, at places known once it is laid out
+    let point = |tag: u16, at: u32| (tag, 4, 1, at.to_be_bytes().to_vec());
+    let after = top.len();
+    if !when.is_empty() { top.push(point(0x8769, 0)); }
+    if !gps.is_empty() { top.push(point(0x8825, 0)); }
+    if top.is_empty() { return jpeg.to_vec(); }
+    let mut at = 8 + ifd(8, &top).len() as u32;
+    let mut rest = Vec::new();
+    for (i, part) in [when, gps].iter().filter(|p| !p.is_empty()).enumerate() {
+        top[after + i].3 = at.to_be_bytes().to_vec();
+        let part = ifd(at, part);
+        at += part.len() as u32;
+        rest.extend(part);
+    }
+    let t = [&b"Exif\0\0MM\0\x2a\0\0\0\x08"[..], &ifd(8, &top), &rest].concat();
     [&jpeg[..2], &[0xff, 0xe1], &(t.len() as u16 + 2).to_be_bytes(), &t, &jpeg[2..]].concat()
 }
 
@@ -433,6 +496,24 @@ pub(crate) mod tests {
         }
         assert_eq!(with_taken(&plain, i64::MAX, 0), plain, "no year a file can say");
         assert_eq!(with_taken(b"GIF89a", 0, 0), b"GIF89a");
+    }
+
+    #[test]
+    fn a_file_saved_for_oneself_says_all_that_is_known() {
+        let plain = [&[0xff, 0xd8][..], &[0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]].concat();
+        for (lat, lon) in [(42.360_08, -71.058_9), (-33.856_784, 151.215_297), (0.5, 0.0), (-90.0, 180.0), (89.999_999_9, -179.999_999_9)] {
+            let k = Known { taken: 1_796_094_000, offset_minutes: -300, place: Some((lat, lon)), camera: Some("Nikon Z 50"), caption: Some("Am See, \u{2600} früh") };
+            let made = with_details(&plain, &k);
+            let d = read(&made);
+            assert_eq!((d.taken, d.offset_minutes, d.camera.as_deref()), (Some(k.taken), Some(-300), k.camera));
+            assert!((d.lat.unwrap() - lat).abs() < 1e-7 && (d.lon.unwrap() - lon).abs() < 1e-7, "{d:?}");
+            assert!(made.windows(k.caption.unwrap().len()).any(|w| w == k.caption.unwrap().as_bytes()) && made.ends_with(&plain[2..]));
+        }
+        // each by itself, and words as long as they come
+        let long = "ä".repeat(40_000);
+        let d = read(&with_details(&plain, &Known { camera: Some(&long), caption: Some(&long), place: Some((1.0, 2.0)), ..Known::default() }));
+        assert!(d.camera.is_some() && d.lat.is_some() && d.taken == Some(0), "{:?}", d.taken);
+        assert_eq!(with_details(&plain, &Known { taken: i64::MAX, place: Some((95.0, f64::NAN)), caption: Some(" \0"), ..Known::default() }), plain);
     }
 
     #[test]

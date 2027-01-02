@@ -18,7 +18,8 @@ use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
-use commonty_photos_core::{exif, fingerprint, mp4, raw};
+use commonty_photos_core::facts::Facts;
+use commonty_photos_core::{exif, fingerprint, live, mp4, raw, takeout};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
+pub mod beside;
+pub mod collages;
 mod here;
 pub use here::Kept;
 
@@ -83,6 +86,12 @@ pub struct Given {
     /// the entry's id, where the source gives the same one each time: brought
     /// in twice, or by two devices, it is one photo
     pub id: Option<[u8; 32]>,
+    /// minutes from UTC where it was taken, where the file does not say it
+    pub offset: Option<i16>,
+    /// it begins hidden, or in Trash since then
+    pub hidden: bool,
+    pub trashed: Option<i64>,
+    pub facts: Facts,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -100,6 +109,11 @@ struct Packs {
     #[serde(default)]
     stamps: BTreeMap<String, String>,
 }
+
+// What INDEX holds. The stamps are the account's own, so a reader knows which
+// entries have changed since; anything else of this device stays out
+#[derive(Serialize, Deserialize)]
+struct Index { lib: Shared<Library>, packs: Packs, stamps: Shared<BTreeMap<String, String>> }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Local {
@@ -121,9 +135,9 @@ struct Local {
     #[serde(default)]
     form: u32,
 }
-// 1: an edit's filter. One more with each field an older version would leave
+// 2: an edit's tools. One more with each field an older version would leave
 // out, and `Local::doubted` names the entries that may have had it
-const FORM: u32 = 1;
+const FORM: u32 = 2;
 
 /// One of the library's parts, handed out in a moment to be read or written
 /// down while the library goes on: changed meanwhile, it is copied first.
@@ -270,6 +284,8 @@ pub struct Photos {
     gone: Arc<RwLock<HashMap<String, u64>>>,
     fp_key: [u8; 32],
     locals: Arc<Locals>,
+    // what shows as one in the timeline (closed.rs)
+    pub(crate) closed: crate::closed::Held,
     lib: Shared<Library>,
     packs: Shared<Packs>,
     stamps: Shared<BTreeMap<String, String>>,
@@ -294,7 +310,13 @@ const STATE: &str = "photos/state";
 const SINCE: &str = "photos/state-since";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
-fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
+// the whole library as one device last read it, for a device that has none of it
+pub(crate) const INDEX: &str = "photos/i/1";
+// what a name left for the refresh's next portion answers (shared.rs)
+pub(crate) const LATER: &str = "left for the next portion";
+// fewer entries are read as fast one by one
+const INDEX_FROM: usize = 50;
+pub(crate) fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 /// Where an album is kept, and where its details are (the app saves both
 /// through core's saves)
 pub const ALBUMS: &str = "photos/a/";
@@ -303,7 +325,7 @@ fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
-fn mark(content: &str) -> String { format!("photos/gone/{content}") }
+pub(crate) fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
@@ -324,6 +346,8 @@ const MOST_HEADS: usize = 32 << 20;
 const PACK_HEAD: u64 = 64 << 10;
 // what of a big file is looked at to tell what it is
 const BIG_HEAD: u64 = 64 << 10;
+// the largest TIFF drawn: one is held whole for it
+const MOST_TIFF: u64 = 512 << 20;
 
 // a video's opening seconds, on this device only: where its playable file
 // starts in the kept form (8 bytes), then its first bytes
@@ -342,7 +366,7 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
 // "photos/p/<size>/<month>-<n>": the month a pack holds
 fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
-fn month_of(i: &Item) -> u32 { core::entry(i).month() }
+pub(crate) fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
 /// on: a quarter of the machine, so an import never takes it from the
 /// window.
@@ -372,6 +396,8 @@ pub struct Made<'a> {
     duration_ms: u32,
     // a video's own record of when it was made (its mvhd)
     created: Option<i64>,
+    // what a picture and the film of its moment have in common
+    moment: live::Moment,
 }
 
 enum Body<'a> {
@@ -390,6 +416,8 @@ impl Made<'_> {
     /// Stored as a new copy, compared with none already there: a comparison
     /// reads those, which may be on the boxes only
     pub fn compared_with_none(&mut self) { self.original = None; }
+    /// Its pictures, for a file that none could be made of (trimmed.rs).
+    pub(crate) fn pictured(&mut self, r: commonty_photos_render::Renditions) { self.renditions = Some(r); }
     /// The original's hash, as its kept form records it: what an import
     /// checks its source against when it goes on later.
     pub fn hash(&self) -> [u8; 32] {
@@ -423,10 +451,10 @@ pub struct Placed {
 
 /// A made upload stored: what its entry needs, and its grid tiles.
 pub struct Ready {
-    name: String,
-    shared: bool,
-    item: Item,
-    grid: Option<(Vec<u8>, Vec<u8>)>,
+    pub(crate) name: String,
+    pub(crate) shared: bool,
+    pub(crate) item: Item,
+    pub(crate) grid: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Ready {
@@ -450,6 +478,7 @@ pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static> {
     let duration_ms = if kind == Kind::Video { mp4::duration_ms(&bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 };
     let created = if kind == Kind::Video { mp4::created(&bytes) } else { None };
     Made {
+        moment: live::moment(&bytes, kind == Kind::Video),
         fp: fingerprint::of(fp_key, &bytes), renditions: commonty_photos_render::make(&bytes).ok(), details: exif::read(&bytes),
         len: bytes.len() as u64, kind, body: Body::Kept(kept), duration_ms, created, original: Some(bytes), up,
     }
@@ -501,6 +530,12 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
         let d = raw::details(&head, preview.as_deref());
         let r = preview.and_then(|p| commonty_photos_render::picture(&p, d.orientation.unwrap_or(1)).ok());
         (r, d)
+    } else if kind == Kind::Tiff && len <= MOST_TIFF {
+        // a TIFF is large as a rule (16 bits a colour, hardly packed), so one
+        // is read whole for its pictures
+        let mut all = Vec::new();
+        open().map_err(io)?.take(len).read_to_end(&mut all).map_err(io)?;
+        (commonty_photos_render::make(&all).ok(), exif::read(&all))
     } else {
         (None, exif::read(&first))
     };
@@ -539,6 +574,8 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     // its index moved (the plan's), or at its start already (the first bytes)
     let created = if kind == Kind::Video { plan.as_ref().and_then(|p| mp4::moov_created(&p.moov)).or_else(|| mp4::created_head(&first)) } else { None };
     Ok(Made {
+        // no moving half is this large
+        moment: if kind == Kind::Video { Default::default() } else { live::moment(&first, false) },
         fp: fp.finish(), renditions, details, len, kind, duration_ms, created, original: None,
         body: Body::Streamed { open, head, plan, rest: *rest.finalize().as_bytes() }, up,
     })
@@ -578,26 +615,69 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     }
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
-    let item = Item {
-        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
+    let given = &up.given;
+    let offset = d.offset_minutes.or(given.offset).or_else(|| takeout::zone(given.taken?, d)).unwrap_or(0);
+    let mut item = Item {
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: offset,
         bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
             _ => None,
         },
-        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: given.favourite, hidden: given.hidden, trashed: given.trashed, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
-        dated: true, other: Default::default(),
+        dated: true,
+        other: Default::default(),
     };
+    // a video longer than any moving half is one of its own
+    let with = given.facts.with.filter(|_| item.may_move());
+    let dates = commonty_photos_core::dates::Dates { file_only: given.taken.or(d.taken).or(m.created).is_none(), ..given.facts.dates.clone() };
+    item.set_facts(&Facts { with, dates, ..given.facts.clone() });
+    item.set_moment(&m.moment);
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
+fn lacks(stamps: &BTreeMap<String, String>, b: &dyn Blobs) -> Result<usize, String> {
+    Ok(b.list("photos/e/")?.iter().filter(|(n, s)| stamps.get(n) != Some(s)).count())
+}
+
 impl Look {
+    // what INDEX holds as it stands in storage now, where this device is behind
+    // false when there is one and it did not come
+    fn take_index(&mut self, b: &dyn Blobs) -> bool {
+        let i: Index = match b.list(INDEX).map(|l| !l.is_empty()) {
+            Ok(true) => match read_json(b, INDEX) {
+                Ok(i) => i,
+                Err(e) => { eprintln!("photos: the library's index not read: {e}"); return false; }
+            },
+            _ => return true,
+        };
+        for (name, stamp) in b.list("photos/e/").unwrap_or_default() {
+            if self.stamps.get(&name) == Some(&stamp) || i.stamps.get(&name) != Some(&stamp) { continue; }
+            let id: String = name.trim_start_matches("photos/e/").chars().take(64).collect();
+            if let Some(item) = i.lib.items.get(&id) {
+                self.lib.take(item.clone());
+                self.stamps.insert(name, stamp);
+            }
+        }
+        for (at, name) in i.packs.at {
+            if !self.packs.stamps.contains_key(&name) { self.packs.at.insert(at, name); }
+        }
+        for (name, stamp) in i.packs.stamps { self.packs.stamps.entry(name).or_insert(stamp); }
+        true
+    }
+
     /// Storage as it is now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
+        // much of it not here: from one file, then only what changed since
+        // (each entry is a file of its own, asked of a box one by one)
+        let behind = lacks(&self.stamps, b)? >= INDEX_FROM;
+        let index = !behind || self.take_index(b);
+        let mut read = 0;
         let mut unread = BTreeSet::new();
+        let mut failed = 0;
         let listed = Photos::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -613,8 +693,18 @@ impl Look {
             for (name, stamp) in &copies {
                 let item: Item = match read_json(b, name) {
                     Ok(item) => item,
-                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread.insert(name.clone()); continue; }
+                    Err(e) if e == LATER => { unread.insert(name.clone()); continue; }
+                    Err(e) => {
+                        // neither the index nor the first few: the boxes are
+                        // out of reach, and so are the thousand after them
+                        if !index && read == 0 && failed >= 2 { return Err(format!("not read yet: {e}")); }
+                        eprintln!("photos: {name} not read: {e}");
+                        failed += 1;
+                        unread.insert(name.clone());
+                        continue;
+                    }
                 };
+                read += 1;
                 if best.as_ref().is_none_or(|(old, _)| item.changed > old.changed) { best = Some((item, stamp)); }
                 self.stamps.insert(name.clone(), stamp.clone());
             }
@@ -673,7 +763,8 @@ impl Look {
         // which pictures each pack holds, from its table alone: a pack's
         // pictures are read when they are looked at (photos.md, Browsing)
         let mut listed = Photos::folded(b, "photos/p/", joined::pack)?;
-        if listed.len() == self.packs.stamps.len() && listed.iter().all(|(n, s)| self.packs.stamps.get(n) == Some(s)) {
+        // (the index says what a pack holds; which packs a month has is made here)
+        if !behind && listed.len() == self.packs.stamps.len() && listed.iter().all(|(n, s)| self.packs.stamps.get(n) == Some(s)) {
             self.unread = unread;
             return Ok(self);
         }
@@ -692,7 +783,7 @@ impl Look {
                 let ids = match Photos::pack_ids(b, name) {
                     Ok(ids) => ids,
                     Err(e) => {
-                        eprintln!("photos: {name} not read: {e}");
+                        if e != LATER { eprintln!("photos: {name} not read: {e}"); }
                         unread.insert(name.clone());
                         for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
                         continue;
@@ -729,7 +820,7 @@ impl Photos {
             local.lib.take(i.item.clone());
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.item.id), (0, i));
         }
-        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
+        Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), closed: Arc::default(), lib: local.lib, packs: local.packs, stamps: local.stamps, notes: Arc::default(), written, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -760,7 +851,8 @@ impl Photos {
     /// The account's fingerprint key: what an upload's work needs (`make`).
     pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
 
-    fn let_go(&self, name: &str) {
+    pub(crate) fn take_entry(&mut self, i: Item) { self.lib.take(i); }
+    pub(crate) fn let_go(&self, name: &str) {
         self.gone.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), self.turn);
         self.recent.forget(name);
         for m in [&self.tiles, &self.screens, &self.heads] { m.forget(name); }
@@ -805,6 +897,8 @@ impl Photos {
 
     /// Entries, albums and packs the last refresh could not read
     pub fn unread(&self) -> usize { self.unread.len() }
+    /// Whether any of the library was ever read on this device.
+    pub fn was_read(&self) -> bool { !self.stamps.is_empty() }
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
@@ -817,7 +911,40 @@ impl Photos {
     /// change of it comes between.
     pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.locals.turn() }
 
-    fn writable(b: &dyn Blobs) -> Result<(), String> {
+    /// How many entries changed in storage since this device read them
+    pub fn lacks(&self, b: &dyn Blobs) -> Result<usize, String> {
+        lacks(&self.stamps, b)
+    }
+
+    /// Keep INDEX near the library: written by a device that has read it whole,
+    /// when there is none, when it is a tenth behind, or when an entry is gone
+    /// for good: nothing of it stays in there
+    pub fn keep_index(&self, b: &dyn Blobs) -> Result<(), String> {
+        let n = self.stamps.len();
+        if !self.unread.is_empty() || n < INDEX_FROM { return Ok(()); }
+        let now = b.list(INDEX)?.into_iter().next().map(|(_, s)| s);
+        let short = |n: &String| n.trim_start_matches("photos/e/").chars().take(12).collect::<String>();
+        let here: BTreeSet<String> = self.stamps.keys().map(short).collect();
+        let seen: Option<(String, BTreeSet<String>)> = self.local("index")?.and_then(|r| serde_json::from_slice(&r).ok());
+        let near = match (&now, &seen) {
+            (None, _) => false,
+            (Some(s), Some((was, had))) if s == was => had.is_subset(&here) && (here.len() - had.len()) * 10 <= n,
+            // another device wrote it since
+            _ => true,
+        };
+        if !near {
+            let mut packs = Packs::clone(&self.packs);
+            packs.at.retain(|at, _| at.rsplit('/').next().is_some_and(|id| self.lib.items.contains_key(id)));
+            let i = Index { lib: self.lib.clone(), packs, stamps: self.stamps.clone() };
+            b.put(INDEX, &serde_json::to_vec(&i).map_err(|e| e.to_string())?)?;
+        } else if seen.is_some_and(|(was, _)| Some(was) == now) { return Ok(()); }
+        match b.list(INDEX)?.into_iter().next() {
+            Some((_, s)) => self.put_local("index", &serde_json::to_vec(&(s, here)).map_err(|e| e.to_string())?),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
             _ => Err("Photos is catching up with your other devices; try again in a moment".into()),
@@ -859,8 +986,18 @@ impl Photos {
         Some(new)
     }
 
+    // the entries and packs to read for this device to have the library, once
+    // it has what INDEX holds
+    pub(crate) fn wanted(&self, b: &dyn Blobs) -> Result<Vec<String>, String> {
+        let mut with = self.look();
+        if self.lacks(b)? >= INDEX_FROM { with.take_index(b); }
+        let mut names: Vec<String> = b.list("photos/e/")?.into_iter().filter(|(n, s)| with.stamps.get(n) != Some(s)).map(|(n, _)| n).collect();
+        names.extend(b.list("photos/p/")?.into_iter().filter(|(n, s)| with.packs.stamps.get(n) != Some(s)).map(|(n, _)| n));
+        Ok(names)
+    }
+
     // the entry ids a pack holds, read from its table
-    fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
+    pub(crate) fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
         let mut head = b.get_range(name, 0, PACK_HEAD)?;
         let need = pack::table_len(&head)?;
         if head.len() < need { head = b.get_range(name, 0, need as u64)?; }
@@ -881,7 +1018,7 @@ impl Photos {
 
     // an entry is written only while its original is not marked to be
     // freed (and is there): never lean on bytes that may be going
-    fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+    pub(crate) fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
         let there = |name: &str| b.list(name).map(|l| l.iter().any(|(n, _)| n == name));
         if there(&mark(content))? || !there(&kept_name)? {
@@ -1011,7 +1148,16 @@ impl Photos {
     /// it compared are let go.
     pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String> {
         let original_bytes = m.original.take();
-        let taken = |key: &str| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() };
+        // a name that can't be looked up ends the search: a storage closed by
+        // a lock answers so for every name there is
+        let closed = std::cell::OnceCell::new();
+        let taken = |key: &str| {
+            let n = original(key);
+            match b.list(&n) {
+                Ok(l) => l.iter().any(|(m, _)| *m == n) || b.get(&mark(key)).is_ok(),
+                Err(e) => { let _ = closed.set(e); false }
+            }
+        };
         let place = match &original_bytes {
             Some(bytes) => self.lib.place_with(&m.fp, m.len, |content| {
                 // a marked original is never shared, whatever it holds
@@ -1026,7 +1172,10 @@ impl Photos {
         };
         Ok(match place {
             Keep::Same(content) => Placed { content, shared: true, id },
-            Keep::New(content) => Placed { content, shared: false, id },
+            Keep::New(content) => match closed.into_inner() {
+                Some(e) => return Err(e),
+                None => Placed { content, shared: false, id },
+            },
         })
     }
 
@@ -1093,10 +1242,15 @@ impl Photos {
         // what is stored stays stored: this device's own note of it is read
         // again from storage if it is not kept
         if let Err(e) = self.save() { eprintln!("photos: added, this device's note of it not kept: {e}"); }
-        Ok(out.into_iter().flatten().collect())
+        let out: Vec<Added> = out.into_iter().flatten().collect();
+        // a picture and the film of its moment are one photo from here on: this is
+        // where every way in ends. One that is not joined stays two, and nothing is lost
+        let new: Vec<[u8; 32]> = out.iter().filter_map(|a| match a { Added::Entry { id, .. } => Some(*id), Added::Failed(_) => None }).collect();
+        self.join_moments(b, &new, now);
+        Ok(out)
     }
 
-    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
+    pub(crate) fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let prefix = format!("photos/p/{key}-");
         // the last pack in storage now, not at this device's last look:
@@ -1214,11 +1368,33 @@ impl Photos {
         Ok(d.taken.map(|t| (t, d.offset_minutes)))
     }
 
+    fn join_moments(&mut self, b: &dyn Blobs, of: &[[u8; 32]], now: i64) {
+        for (film, picture) in self.lib.moments(of) {
+            if let Err(e) = self.change_own(b, &film, now, |l| l.join(&film, &picture)) { eprintln!("photos: a Live Photo's two files not joined: {e}"); }
+        }
+    }
+
+    /// What the file of one of `Library::unasked` says of its moment.
+    pub fn own_moment(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<live::Moment, String> {
+        let film = self.get(id, true).ok_or("no such photo")?.media == 1;
+        if film {
+            let of = live::moment(&self.video_range(b, id, true, 0, OWN_DATE_HEAD)?.0, true);
+            if of.mark.is_some() { return Ok(of); }
+        }
+        Ok(live::moment(&self.original(b, id, true)?, film))
+    }
+    /// It is noted, and the two are joined where this was the last thing missing.
+    pub fn asked(&mut self, b: &dyn Blobs, id: &[u8; 32], m: &live::Moment, now: i64) -> Result<(), String> {
+        self.change_own(b, id, now, |l| { l.items.get_mut(&hex::encode(id)).ok_or("no such photo")?.set_moment(m); Ok(()) })?;
+        self.join_moments(b, &[*id], now);
+        Ok(())
+    }
+
     /// The entry dated from its own file (`own_date`), once: moved to that
     /// date when the one it has is a later copy's. Whether it moved.
     pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String> {
         let mut moved = false;
-        self.change(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
+        self.change_own(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
         Ok(moved)
     }
 
@@ -1341,7 +1517,7 @@ impl Photos {
         let kind = format!("{:?}", p.kind).to_lowercase();
         let own = p.details.taken.map(|t| (t, p.details.offset_minutes));
         let camera = p.details.camera.clone();
-        self.change(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
+        self.change_own(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))
     }
 
     // whether a pack is known for this very tile (none ever is for a whole picture)
@@ -1487,6 +1663,38 @@ impl Photos {
         Ok((b.get_range(&original(&item.content), at + start, len)?, total))
     }
 
+    /// Part of the film of a picture, as `video_range` gives a video's: of the
+    /// one that came beside it, or of the one inside its own file. None for a
+    /// picture shown with edits (`Library::moving`).
+    pub fn film_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        let item = self.get(id, open).ok_or("no such photo")?;
+        if item.media == 1 { return self.video_range(b, id, open, start, len); }
+        if !commonty_photos_core::motion::shows(item.edits.as_ref()) { return Err("its film would show what the edits leave out".into()); }
+        if let Some(film) = self.lib.parts(id).first() { return self.video_range(b, film, open, start, len); }
+        let (at, n) = item.inside().ok_or("it has no film")?;
+        let name = head_name(id);
+        let film = match self.heads.get(&name) {
+            Some(f) => f,
+            None => {
+                let one = self.one_fetch(&name);
+                let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+                match self.heads.get(&name) { Some(f) => f, None => {
+                    let file = self.original(b, id, open)?;
+                    let range = usize::try_from(at).ok().zip(at.checked_add(n).and_then(|e| usize::try_from(e).ok())).and_then(|(a, e)| file.get(a..e)).ok_or("its film is not there")?;
+                    let kept = kept::keep_streamable(range, &mp4::Faststart);
+                    let from = kept::HEAD + mp4::playable_at(kept::head(&kept)?.0) as usize;
+                    let f = Arc::new(kept.get(from..).ok_or("its film is not there")?.to_vec());
+                    if !item.hidden { self.keeping(&name, || { self.heads.put(&name, f.clone()); }); }
+                    f
+                } }
+            }
+        };
+        let total = film.len() as u64;
+        if start >= total { return Err("past the film's end".into()); }
+        let end = start + len.min(MOST_READ).min(total - start);
+        Ok((film[start as usize..end as usize].to_vec(), total))
+    }
+
     pub fn prefetch(&self, b: &dyn Blobs, size: Size, month: u32) {
         for name in self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default() {
             let _ = self.pack_bytes(b, &name);
@@ -1506,16 +1714,18 @@ impl Photos {
     // The one place Hidden is kept out (photos.md, Browsing): every view,
     // count, month, album and picture asks here. A hidden entry shows only
     // while Hidden is open, and the Hidden views only then.
-    fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
+    fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
         if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
-        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
-            View::Timeline => !i.hidden && i.trashed.is_none(),
+        let all = self.lib.items.values().filter(|i| self.shown(i, open) && self.lib.lead(i).is_none() && match view {
+            View::Timeline => !i.hidden && i.trashed.is_none() && !i.archived(),
+            View::Archive => !i.hidden && i.trashed.is_none() && i.archived(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
             View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
-        }).map(core::entry).collect()
+        }).map(core::entry).collect();
+        if view == View::Timeline { crate::closed::as_one(&self.closed(), all) } else { all }
     }
 
     pub fn summary(&self, view: View, open: bool) -> Vec<index::Month> {
@@ -1529,16 +1739,16 @@ impl Photos {
         out
     }
 
-    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    /// All photos, in no order, archived ones too: Hidden and Trash never show here.
     pub fn timeline(&self) -> Vec<&Item> {
-        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none() && self.lib.lead(i).is_none()).collect()
     }
 
     /// A view's photos in the grid's order, each with its month: `summary`
     /// and every `month`, read once.
     pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
         let mut all = self.visible(view, open);
-        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.sort_by(index::newest);
         all.iter().map(|e| (e.month(), e.id)).collect()
     }
 
@@ -1546,7 +1756,7 @@ impl Photos {
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
         let mut out: Vec<_> = self.lib.items.values()
-            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none())
+            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none() && self.lib.lead(i).is_none())
             .filter_map(|i| i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (i.id, p.lat, p.lon, i.taken)))
             .collect();
         out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
@@ -1570,8 +1780,24 @@ impl Photos {
     /// Whether an entry's pictures may be kept by the window's cache.
     pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
 
+    /// Change a photo and what is shown as part of it: hidden, in Trash or out of it, they are so together.
+    pub fn change_all(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl Fn(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        // the photo itself last: cut off between, its parts show only as it does
+        for i in self.lib.parts(id).iter().chain([id]) { self.change(b, i, now, |l| f(l, i))?; }
+        Ok(())
+    }
+
     /// Change one entry and write that entry alone.
-    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
+    pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, Self::original_kept, f) }
+
+    /// The same where it is no person's doing (an import, a file read again):
+    /// it does not count as a person's change (`Item::untouched`).
+    pub fn change_own(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, true, Self::original_kept, f) }
+
+    // `kept`: whether the original it then has is surely there
+    pub(crate) fn change_if(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, kept: fn(&dyn Blobs, &str) -> Result<(), String>, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(b, id, now, false, kept, f) }
+
+    fn change_by(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, own: bool, kept: fn(&dyn Blobs, &str) -> Result<(), String>, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
@@ -1579,7 +1805,8 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
-        let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
+        if !own { mine.touch(); }
+        let wrote = kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
             Ok(item) => self.lib.take(item),
             Err(e) => { self.lib.take(before); return Err(e); }
@@ -1730,7 +1957,9 @@ impl Photos {
         Self::writable(b)?;
         self.refresh(b)?;
         // checked on each fresh entry below, not only on this view
-        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
+        // those two approvals took between them are on their way back
+        let back = commonty_photos_core::approval::lost(&self.lib);
+        let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, all, open) && !back.contains(&i.id)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
         let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {
@@ -1753,7 +1982,7 @@ impl Photos {
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
         // mark originals nothing here refers to now; gc decides later
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
+        let contents: Vec<String> = gone.iter().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         for c in self.lib.unreferenced(&contents) {
             b.put(&mark(&c), now.to_string().as_bytes())?;
             self.seen_marks.insert(c, now);
@@ -1789,16 +2018,17 @@ impl Photos {
 
     // the same where a record can change again and again while it is read:
     // what `was` read of it in this pass will do, as an entry never refers to
-    // another original than the one it was made with
+    // another original than the one it was made with, but for a copy written
+    // out (copies.rs): that one is marked only just before it does
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
-        let mut referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
+        let mut referenced: BTreeSet<String> = self.lib.items.values().flat_map(commonty_photos_core::copies::contents).map(String::from).collect();
         let changed: BTreeSet<String> = self.changed_since(b)?.into_iter().collect();
         for name in &changed {
             let bytes = was(name);
             let read = bytes.as_deref().is_some_and(|x| if name.starts_with("photos/e/") {
-                serde_json::from_slice::<Item>(x).map(|i| referenced.insert(i.content)).is_ok()
+                serde_json::from_slice::<Item>(x).map(|i| referenced.extend(commonty_photos_core::copies::contents(&i).map(String::from))).is_ok()
             } else { serde_json::from_slice::<core::Album>(x).is_ok() });
             // it may be the one that refers to a marked original
             if !read { return Err(format!("{name} could not be read, so nothing is freed")); }

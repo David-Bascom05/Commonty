@@ -533,6 +533,18 @@ pub fn memory() -> Option<u64> {
     call("memory", "").ok()?["total"].as_u64()
 }
 
+/// What its work behind the window waits for
+#[derive(Clone, Copy, Debug)]
+pub struct Power {
+    pub charging: bool,
+    /// it is warm enough to slow down
+    pub hot: bool,
+}
+pub fn power() -> Option<Power> {
+    let v = call("power", "").ok()?;
+    Some(Power { charging: v["charging"] == true, hot: v["hot"] == true })
+}
+
 /// On a network that counts what it carries
 pub fn metered() -> bool {
     call("metered", "").ok().and_then(|v| v["metered"].as_bool()).unwrap_or(true)
@@ -621,7 +633,7 @@ pub fn keystore_test() {
             let (ann, stranger) = (notify::author_secret(&[0x33; 64]), notify::author_secret(&[0x34; 64]));
             let ann_public = notify::public(&ann).map(hex::encode).unwrap_or_default();
             crate::notify::set_names(album.clone(), crate::notify::Names { name: "Family".into(), authors: [(ann_public, "Ann".to_string())].into() });
-            let key = crate::notify::refresh(&[0x5a; 32], &|_| true, &shared);
+            let key = crate::notify::refresh(&[0x5a; 32], &Default::default(), &shared);
             let preview = notify::public(&notify::preview_secret(&seed, &album));
             let seal = |by: &[u8; 32]| preview.and_then(|p| notify::seal_note(&p, by, &notify::Note::photos_added(3)));
             match (key, seal(&ann), seal(&stranger)) {

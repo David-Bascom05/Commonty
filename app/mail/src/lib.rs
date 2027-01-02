@@ -7,12 +7,14 @@ mod drafts;
 #[cfg(all(test, unix))]
 mod e2e_mail;
 mod fetchers;
+mod find;
 mod lists;
 pub mod mail;
 mod mail_here;
 mod old;
 mod opened;
 mod outside;
+mod pictured;
 mod pictures;
 mod folders;
 mod labels;
@@ -44,6 +46,7 @@ impl commonty_app_device::hooks::Service for Mail {
     fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn revoked(&self, device: &commonty_app_device::device::Device) {
         texts::remove(device);
+        pictured::remove(device);
         opened::remove(device);
     }
     // another device deleted some, or marked them as spam
@@ -55,6 +58,9 @@ impl commonty_app_device::hooks::Service for Mail {
     }
     fn kept_files(&self, device: &commonty_app_device::device::Device, id: &str) -> Result<Option<Vec<String>>, String> {
         mail_here::kept_files(device, id)
+    }
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
     }
     fn texts(&self, device: &commonty_app_device::device::Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> {
         said::texts(device, wanted, take)

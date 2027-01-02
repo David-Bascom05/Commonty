@@ -68,6 +68,11 @@ pub trait Service: Sync + Send {
     fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
         Ok(())
     }
+    /// What the one search asks of this app (find.rs; docs/design/search.md).
+    /// None by default: nothing of it is found
+    fn finder(&self) -> Option<&'static dyn crate::find::Finder> {
+        None
+    }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
     fn client_synced(&self, _device: &Device, _client: &Client) {}
@@ -284,10 +289,9 @@ pub(crate) fn has_client(device: usize, sitting: u64) -> bool {
 // `f` as this thread would run it, on another: the program it answers, and
 // whether it is background work to the relay
 pub(crate) fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    use commonty_storage_net::relay_budget::{background, effective, Urgency};
-    let behind = effective(Urgency::Urgent) == Urgency::Background;
+    let behind = commonty_storage::boxes::behind();
     let f = commonty_agent::server::carry(f);
-    move || if behind { background(f) } else { f() }
+    move || commonty_storage::boxes::as_behind(behind, f)
 }
 
 /// Asks `service` for `what`, after what it was asked in `lane` before; never
@@ -463,6 +467,13 @@ pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<St
 pub fn texts(device: &Device, service: &str, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
     let Some((name, s)) = services().into_iter().find(|(n, _)| *n == service) else { return Ok(()) };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.texts(device, wanted, take))).unwrap_or_else(|_| Err(format!("{name}: failed at texts, left out")))
+}
+
+/// What answers the one search for `service`; an app that is not there, or
+/// has nothing to find, is an error
+pub fn finder(service: &str) -> Result<&'static dyn crate::find::Finder, String> {
+    let (_, s) = services().into_iter().find(|(n, _)| *n == service).ok_or("no such app")?;
+    s.finder().ok_or_else(|| "nothing is found in this app".into())
 }
 
 /// What the recently viewed copies of every service but those named hold; a

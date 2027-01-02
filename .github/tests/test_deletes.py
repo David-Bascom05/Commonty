@@ -71,6 +71,7 @@ MAY = {
     },
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "own_files"},
+    "app/device/src/fonts.rs": {OWN: "fetch_font", ASKED: "fonts"},
     "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
@@ -140,6 +141,9 @@ MAY = {
     "app/passwords/src/passwords.rs": {
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
+    "app/photos/src/photos_agent.rs": {"a look of the person's own, by a program they let edit photos": "photos_agent_served"},
+    "app/photos/src/photos_export.rs": {"the half-written zip of an export; what is whole stays where it is": "forget write"},
+    "app/photos/src/photos_filters.rs": {ASKED: "general"},
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
@@ -147,10 +151,11 @@ MAY = {
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
     "app/tauri/src/monty.rs": {ASKED: "memory"},
+    "app/tauri/src/preview.rs": {"a made-up account whose making was broken off, in the preview alone": "device"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
     "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
-    "app/translate/src/models.rs": {OWN: "one take"},
     "app/translate/src/selftest.rs": {OWN: "run"},
+    "app/translation/src/files.rs": {OWN: "one take", ASKED: "remove"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
     "core/accounts/keys/src/content_recovery.rs": {
@@ -298,6 +303,18 @@ MAY = {
         ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
+    "core/photos/store/src/copies.rs": {
+        "the pictures of a copy whose entry could not be written: nothing names them": "copy",
+        # (it takes the mark away, never the file: the error is a file kept too long)
+        "a mark that a stored original may go, once the entry that names it was written or read": "one_file write_out",
+    },
+    "core/looks/src/index.rs": {
+        # the numbers of what pictures show, made again from the pictures; no picture is touched
+        "made again: rows are written into a new file first, and its old one goes after": "anew",
+        "made again: a file that was read whole and is damaged; one not read stays": "tidy",
+        "made again: the switch off, or a model no longer used": "away",
+    },
+    "core/photos/store/src/drawn.rs": {"the picture drawn for a shared album the photo left; the photo in the library stays": "let_go"},
     "core/photos/store/src/library.rs": {
         ASKED: "album",
         OWN: "write_packs",
@@ -305,7 +322,17 @@ MAY = {
         "marked long enough by both clocks": "gc",
         "once a week: what purge and gc let go": "weekly",
     },
+    "core/photos/store/src/library/collages.rs": {ASKED: "remove", "the picture a collage had before it was made again; its original waits under a mark": "let_entry_go"},
+    "core/photos/store/src/library/collages/leaving.rs": {"a collage whose picture left Trash, and what it alone had kept: pictures another collage uses stay": "leave"},
+    "core/photos/store/src/memories.rs": {"which memories were seen, once memories are turned off; what was put away stays away": "forget"},
+    "core/photos/store/src/people.rs": {
+        "numbers of faces, made again from the photos: the switch off, or a model not in use; what a person said stays": "drop_all",
+        "numbers alone, made again from the photos, of a month emptied just before: none goes while some of the library is not read (photos_people.rs)": "sweep",
+        CARRIES: "delete",
+    },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    # read in the photos again: a month with no text left in it, and all of it once reading is switched off
+    "core/photos/store/src/words.rs": {OWN: "save", ASKED: "forget"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
     },

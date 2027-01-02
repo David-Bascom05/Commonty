@@ -11,16 +11,31 @@ import { mountPdf, roomOf } from "../pdf/pdf.js";
 import { preview } from "../preview/preview.js";
 import { play } from "../video/video.js";
 import { bring, saidIn, unmark } from "./found.js";
-import { hasWords, isDrawn, languageOf } from "./kinds.js";
+import { hasWords, isDrawn, kindOf, languageOf } from "./kinds.js";
 
 const lastOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 const titleOf = (file) => file.title ?? lastOf(file.name);
 const address = async (f) => { const url = await f?.(); if (!url) throw new Error("not here"); return url; };
 
-export async function picture(stage, file) {
+// a picture's text lies on the picture itself, and its box is larger than that
+const bytesAt = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error("its bytes are not here"); return r.blob(); };
+function onPicture(img, inside) {
+  const at = img.parentElement, laid = el("div", { className: "fv-laid" });
+  const put = () => {
+    const k = Math.min(img.offsetWidth / img.naturalWidth, img.offsetHeight / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+    laid.style.cssText = `left:${img.offsetLeft + (img.offsetWidth - w) / 2}px;top:${img.offsetTop + (img.offsetHeight - h) / 2}px;width:${w}px;height:${h}px`;
+  };
+  new ResizeObserver(put).observe(img);
+  at.append(laid);
+  put();
+  inside.over(laid, () => bytesAt(img.src), { host: at });
+}
+
+export async function picture(stage, file, _, inside) {
   const img = el("img", { className: "fv-pic", src: await address(file.picture), alt: titleOf(file) });
   await img.decode();
   stage.replaceChildren(img);
+  if (inside) onPicture(img, inside);
 }
 
 export async function video(stage, file, cannot) {
@@ -72,7 +87,7 @@ export async function audio(stage, file, cannot) {
 // says itself why it can't; with no way to the bytes here, the file's text
 // where it has one, else its card
 const DRAWN = 64 << 20; // as much as its readers take (preview/read/bytes.js)
-export async function drawn(stage, file) {
+export async function drawn(stage, file, _, inside) {
   const url = await file.url?.(), words = hasWords(file.name) && file.text;
   if (!url) { if (words) { await text(stage, file); return undefined; } throw new Error("not here"); }
   // the text is asked for when it is looked at
@@ -85,7 +100,7 @@ export async function drawn(stage, file) {
   const own = isDrawn(file.name) ? await file.picture?.() : null;
   const none = own ? (why) => {
     const at = el("div", { className: "fv-own" });
-    at.append(el("img", { className: "fv-pic", src: own, alt: titleOf(file), onerror: () => at.replaceChildren(el("div", { className: "pv-said", role: "status", text: why })) }));
+    at.append(el("img", { className: "fv-pic", src: own, alt: titleOf(file), onload: (e) => { if (inside) onPicture(e.currentTarget, inside); }, onerror: () => at.replaceChildren(el("div", { className: "pv-said", role: "status", text: why })) }));
     return at;
   } : undefined;
   const shapes = await file.shapes?.();
@@ -97,15 +112,21 @@ export async function drawn(stage, file) {
   // a document is brought to its line once it is drawn; sheets and tables, of
   // which only what is in view is on the page, go there themselves
   const holds = () => Boolean(p.holds?.());
+  if (inside && kindOf(file.name) === "picture") {
+    const read = () => { const box = p.view?.onIt?.(); if (box) inside.over(box, async () => new Blob(await whole(url, DRAWN)), { host: box.parentElement }); };
+    // one drawn a moment ago is the same one, and done
+    const drew = new MutationObserver(() => { if (p.dataset.state === "done") { drew.disconnect(); read(); } });
+    if (p.dataset.state === "done") read(); else drew.observe(p, { attributeFilter: ["data-state"] });
+  }
   if (!file.found) return Object.assign(() => p.end(), { holds });
   const done = new MutationObserver(() => { if (p.dataset.state === "done") { done.disconnect(); bring(p, file.found); } });
   done.observe(p, { attributeFilter: ["data-state"] });
   return Object.assign(() => { done.disconnect(); unmark(); p.end(); }, { holds });
 }
 
-export async function pdf(stage, file) {
+export async function pdf(stage, file, _, inside) {
   if (!file.pdf) throw new Error("not here");
-  const shown = mountPdf(stage, { title: titleOf(file), ...(await file.pdf(roomOf(stage))), saves: false, found: file.found && { page: file.found.page, query: saidIn(file.found) } });
+  const shown = mountPdf(stage, { title: titleOf(file), ...(await file.pdf(roomOf(stage))), saves: false, scanned: inside && ((box, at) => (box ? inside.page(box, at, stage) : inside.shut())), found: file.found && { page: file.found.page, query: saidIn(file.found) } });
   return Object.assign(() => shown.close(), { holds: shown.holds, save: shown.save });
 }
 

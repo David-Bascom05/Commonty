@@ -3,6 +3,8 @@
 //! first. A screen of thumbnails needs only its months' shards, and a month
 //! changed is the only shard written again.
 
+use crate::dates::{self, Date, Sure};
+
 pub const ENTRY: usize = 64;
 const SUMMARY_MAGIC: &[u8; 4] = b"CPS2";
 const SHARD_MAGIC: &[u8; 4] = b"CPM2";
@@ -25,6 +27,9 @@ pub const FAVOURITE: u8 = 1;
 pub const SCREENSHOT: u8 = 2;
 pub const HAS_PLACE: u8 = 4;
 pub const EDITED: u8 = 8;
+pub const ARCHIVED: u8 = 16;
+// how sure the date is, in the flags' upper three bits: every flag above is below them
+const SURE: u32 = 5;
 
 /// One photo or video on the timeline, by its entry's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,17 +43,15 @@ pub struct Entry {
     pub height: u32,
     pub media: Media,
     pub flags: u8,
+    pub sure: Sure,
     // a video's length, in milliseconds
     pub duration_ms: u32,
 }
 
 impl Entry {
-    /// The month it shows under, where it was taken: 202612 for December 2026.
-    pub fn month(&self) -> u32 {
-        let local = self.taken + i64::from(self.offset_minutes) * 60;
-        let (y, m, _) = civil(local.div_euclid(86_400));
-        (y * 100 + m) as u32
-    }
+    /// The heading it shows under, where it was taken: 202612 for December
+    /// 2026, others for a date that is less sure (`dates::heading`).
+    pub fn month(&self) -> u32 { dates::heading(&Date { taken: self.taken, offset: self.offset_minutes, sure: self.sure }) }
     // newest first; equal times by fingerprint, so every device orders alike
     fn order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
         b.taken.cmp(&a.taken).then(a.id.cmp(&b.id))
@@ -60,7 +63,7 @@ impl Entry {
         out.extend_from_slice(&self.width.to_be_bytes());
         out.extend_from_slice(&self.height.to_be_bytes());
         out.push(self.media as u8);
-        out.push(self.flags);
+        out.push(self.flags & ((1 << SURE) - 1) | u8::from(self.sure) << SURE);
         out.extend_from_slice(&self.offset_minutes.to_be_bytes());
         out.extend_from_slice(&self.duration_ms.to_be_bytes());
     }
@@ -74,7 +77,8 @@ impl Entry {
             width: u32::from_be_bytes(n4(48)?),
             height: u32::from_be_bytes(n4(52)?),
             media: Media::from(*b.get(56)?)?,
-            flags: *b.get(57)?,
+            flags: *b.get(57)? & ((1 << SURE) - 1),
+            sure: Sure::from(*b.get(57)? >> SURE),
             offset_minutes: i16::from_be_bytes(b.get(58..60)?.try_into().ok()?),
             duration_ms: u32::from_be_bytes(n4(60)?),
         })
@@ -92,6 +96,11 @@ pub fn civil(days: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Newest first, as the timeline shows them: by heading, then by date.
+pub fn newest(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    dates::rank(b.month()).cmp(&dates::rank(a.month())).then(Entry::order(a, b))
 }
 
 /// A month's shard: its entries, newest first.
@@ -125,7 +134,8 @@ pub struct Month {
 pub fn build(entries: &[Entry]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
     let mut months: std::collections::BTreeMap<u32, Vec<Entry>> = Default::default();
     for e in entries { months.entry(e.month()).or_default().push(*e); }
-    let shards: Vec<(u32, Vec<u8>)> = months.iter().rev().map(|(m, es)| (*m, shard(es))).collect();
+    let mut shards: Vec<(u32, Vec<u8>)> = months.iter().map(|(m, es)| (*m, shard(es))).collect();
+    shards.sort_by_key(|(m, _)| std::cmp::Reverse(dates::rank(*m)));
     let summary = summary(&shards.iter().map(|(m, s)| Month { month: *m, count: ((s.len() - 8) / ENTRY) as u32, hash: *blake3::hash(s).as_bytes() }).collect::<Vec<_>>());
     (summary, shards)
 }
@@ -159,7 +169,17 @@ mod tests {
 
     fn e(i: u8, taken: i64) -> Entry {
         Entry { id: [i; 32], taken, offset_minutes: -300, bytes: 1000 + u64::from(i), width: 4000, height: 3000,
-            media: Media::Photo, flags: FAVOURITE, duration_ms: 0 }
+            media: Media::Photo, flags: FAVOURITE, sure: Sure::Minute, duration_ms: 0 }
+    }
+
+    #[test]
+    fn a_flag_and_how_sure_the_date_is_never_read_as_each_other() {
+        let all: Vec<Entry> = (0..7u8).flat_map(|s| [0, ARCHIVED, FAVOURITE | SCREENSHOT | HAS_PLACE | EDITED | ARCHIVED].map(|flags| (s, flags)))
+            .enumerate().map(|(i, (s, flags))| Entry { flags, sure: Sure::from(s), ..e(i as u8, 1_796_200_000) }).collect();
+        // (they stand in the order of days, over more than one heading)
+        let mut back: Vec<_> = build(&all).1.iter().flat_map(|s| read_shard(&s.1).unwrap()).collect();
+        back.sort_by_key(|e| e.id);
+        assert_eq!(back, all);
     }
 
     #[test]

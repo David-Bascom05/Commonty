@@ -189,6 +189,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let ann = device("ann", &boxes);
     ann.unlock(Some(PIN)).unwrap();
     on_boxes(true);
+    crate::photos_export::tests::with_a_place(&ann, &id);
     let shown = add(&ann).unwrap();
     assert_eq!(shown["entries"].as_array().unwrap().len(), 1);
     ann.with_client(|c| {
@@ -205,6 +206,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     assert_eq!(seen["entries"][0]["id"], id);
     let token = ravi.photos(&json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     assert!(ravi.photo_bytes(&format!("/{token}/a/{album}/o/{id}")).unwrap().0 == photo);
+    crate::photos_export::tests::an_album_s_photo_comes_along(&ravi, &id, &photo);
 
     // and that device with no box in reach
     rt.shutdown_background();
@@ -246,6 +248,24 @@ fn the_familys_library(ann: &Device, ravi: &Device, family: &str, id: &str) {
     held[&entry][0] = json!("another");
     ravi.shared_cache_put(&kept, &held).unwrap();
     assert_eq!(look(ravi)["entries"][0]["width"], 640);
+
+    // its date corrected, others see it as it was said, and the file's own once
+    // that is taken back
+    let day = look(ravi)["entries"][0]["taken"].clone();
+    ann.photos(&json!({ "do": "sharedRefresh" })).unwrap();
+    let sees = |taken: &Value, sure: u8| {
+        let began = std::time::Instant::now();
+        loop {
+            let e = look(ravi)["entries"][0].clone();
+            if e["taken"] == *taken && e["sure"] == sure { break; }
+            assert!(began.elapsed().as_secs() < 60, "still {e}");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    let set = ann.photos(&json!({ "do": "datesSet", "ids": [id], "change": { "date": "about 1974" } })).unwrap();
+    sees(&ann.photos(&json!({ "do": "details", "id": id })).unwrap()["taken"], 5);
+    ann.photos(&json!({ "do": "datesUndo", "undo": set["undo"] })).unwrap();
+    sees(&day, 0);
 
     // taken out: gone for everyone, and from what is kept
     ann.photos(&json!({ "do": "sharedRemove", "album": library, "ids": [id] })).unwrap();
@@ -307,14 +327,15 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
     let count = || ann.photos(&json!({ "do": "sharedSync", "album": album })).unwrap()["entries"].as_array().unwrap().len();
     let ask = |v: Value| ann.photos(&v);
-    // something blurred in it: asked first, as members see it whole
+    // something blurred in it: it goes in drawn with the blur, an entry of its
+    // own, and never whole, whatever a page asks (e2e_copies.rs)
     let blur = json!({ "markup": [{ "kind": "blur", "rect": { "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5 }, "size": 0.02 }] });
     ask(json!({ "do": "edit", "id": id, "recipe": blur })).unwrap();
-    assert_eq!(ask(json!({ "do": "sharedAdd", "album": album, "ids": [id] })).unwrap(), json!({ "blurred": 1 }));
-    assert_eq!(count(), 0);
-    ask(json!({ "do": "sharedAdd", "album": album, "ids": [id], "whole": true })).unwrap();
+    let drawn = ask(json!({ "do": "sharedAdd", "album": album, "ids": [id], "whole": true })).unwrap()["copies"][0]["id"].clone();
+    assert!(drawn.is_string() && drawn != id.as_str());
     assert_eq!(count(), 1);
-    ask(json!({ "do": "sharedRemove", "album": album, "ids": [id] })).unwrap();
+    ask(json!({ "do": "sharedRemove", "album": album, "ids": [drawn] })).unwrap();
+    assert_eq!(count(), 0);
     ask(json!({ "do": "edit", "id": id, "recipe": null, "over": blur, "seen": [blur] })).unwrap();
     // once with room, so what goes up once has gone up
     ask(json!({ "do": "sharedAdd", "album": album, "ids": [id] })).unwrap();

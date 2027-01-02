@@ -38,7 +38,8 @@ export function together(things, answer, query) {
   const by = things.filter((t) => (t.label ?? t.name).toLowerCase().includes(q)), named = new Set(by.map((t) => t.name));
   const there = new Map(things.map((t) => [t.name, t]));
   return [...by, ...[...hits.keys()].filter((n) => !named.has(n) && there.has(n)).map((n) => there.get(n))]
-    .map((t) => (hits.has(t.name) ? { ...t, found: hits.get(t.name) } : t));
+    // (a picture that looks like the words says no line)
+    .map((t) => (hits.get(t.name)?.line !== undefined ? { ...t, found: hits.get(t.name) } : t));
 }
 
 // the texts of `root` in one, and where each begins

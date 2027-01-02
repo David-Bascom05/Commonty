@@ -27,11 +27,9 @@ export function zoomed(v, s, px, py, box, pic, most) {
   const k = to / v.s;
   return within({ s: to, x: px - (px - v.x) * k, y: py - (py - v.y) * k }, box, pic);
 }
-// a finger's way across a picture that is not zoomed: -1, 1, or 0 for none
-export function swiped(dx, dy, ms) {
-  if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy) || ms > 800) return 0;
-  return dx < 0 ? 1 : -1;
-}
+// two taps of a finger are one double tap: this close, in ms and pixels
+export const again = (a, b) => b.t - a.t < 320 && Math.hypot(b.x - a.x, b.y - a.y) < 32;
+const MOVED = 8; // px: less is a finger that only trembles
 
 // A mouse's wheel turns by whole notches, 120 each; two fingers on a touchpad
 // come as whatever they moved
@@ -42,16 +40,16 @@ export const TURN = 250;
 
 // The hands on `stage`: the wheel or a pinch zooms around the pointer, a drag
 // or two fingers on a touchpad move a zoomed picture. `drawn(view)`
-// is called for each change, `swipe(way)` for a finger's swipe over a picture
+// is called for each change, `hand` (follow.js) has a finger alone on a picture
 // that is not zoomed; `mine(e)` says whether a press moves the picture (the
 // editor's tools take the others), `twice` whether a double click zooms, `over`
 // what the wheel and a pinch are heard on, where more than the stage; `there`
 // says whether there is a picture to zoom, `below(down)` whether the page has
 // somewhere to go that way with the picture fitted: the wheel is then its own.
-export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, over = stage, there = () => true, below = () => false, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
+export function look(stage, { drawn, hand = null, mine = () => true, twice = true, over = stage, there = () => true, below = () => false, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
   let v = { s: 1, x: 0, y: 0 }, box = { w: 1, h: 1 }, pic = { w: 1, h: 1 }, original = { w: 1, h: 1 }, off = { l: 0, t: 0 };
   const downs = new Map();
-  let was = null, from = null, held = 0;
+  let was = null, from = null, held = 0, tap = null, fingers = false;
   let full = null; // where 100 % was asked for, until the view is changed again
   const most = () => MOST * whole(pic, original, devicePixelRatio);
   const say = (to, at = null) => { full = at; v = to; stage.classList.toggle("zoomed", v.s > 1); drawn(api); };
@@ -92,6 +90,8 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     },
     box: () => box,
     fit: () => say(fit()),
+    // that view, as another picture beside it is looked at
+    to: (view) => say(within(view, box, pic)),
     by: (k, at = middle()) => say(zoomed(v, v.s * k, ...at, box, pic, most())),
     pan: (dx, dy) => say(within({ s: v.s, x: v.x + dx, y: v.y + dy }, box, pic)),
     // 100 % at that point, and back
@@ -138,14 +138,18 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
   };
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest?.("button, input, textarea, video")) return;
+    fingers = e.pointerType === "touch";
+    // a finger goes on over a video too
+    const film = fingers && hand && e.target.closest?.("video");
+    if (!film && e.target.closest?.("button, input, textarea, video")) return;
     if (e.pointerType !== "touch" && !mine(e)) return;
     if (downs.size === 2) return;
     downs.set(e.pointerId, point(e));
     held = Math.max(held, downs.size);
-    if (downs.size === 2) { was = spread(); stage.dispatchEvent(new CustomEvent("two")); }
-    from = { at: point(e), now: performance.now(), moved: false, still: v.s === 1, id: e.pointerId, hand: mine(e) };
-    if (from.hand || downs.size === 2) for (const id of downs.keys()) try { stage.setPointerCapture(id); } catch { /* it is gone */ }
+    if (downs.size === 2) { was = spread(); hand?.end(true); stage.dispatchEvent(new CustomEvent("two")); }
+    from = { at: point(e), now: performance.now(), moved: false, still: v.s === 1, id: e.pointerId, hand: mine(e), x: e.clientX, y: e.clientY, t: e.timeStamp };
+    // a tap on a video stays its own: it is held once it moves
+    if (!film && (from.hand || downs.size === 2)) for (const id of downs.keys()) try { stage.setPointerCapture(id); } catch { /* it is gone */ }
   });
   stage.addEventListener("pointermove", (e) => {
     const old = downs.get(e.pointerId);
@@ -161,6 +165,16 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
       return;
     }
     if (!from.hand) return;
+    if (hand && v.s === 1 && fingers && held === 1) {
+      const dx = e.clientX - from.x, dy = e.clientY - from.y;
+      if (hand.on) hand.move(e.clientX, e.clientY, e.timeStamp);
+      else if (!from.moved && Math.hypot(dx, dy) > MOVED) {
+        from.moved = true;
+        try { stage.setPointerCapture(e.pointerId); } catch { /* it is gone */ }
+        hand.begin(e.clientX, e.clientY, e.timeStamp, dx, dy, from.t);
+      }
+      return;
+    }
     if (Math.hypot(at[0] - from.at[0], at[1] - from.at[1]) > 3) from.moved = true;
     if (v.s > 1 && from.moved) { stage.classList.add("panning"); api.pan(at[0] - old[0], at[1] - old[1]); }
   });
@@ -172,14 +186,15 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     const alone = held === 1;
     held = 0;
     stage.classList.remove("panning");
-    if (e.type === "pointerup" && alone && from.still && v.s === 1 && e.pointerType === "touch" && swipe) {
-      const way = swiped(at[0] - from.at[0], at[1] - from.at[1], performance.now() - from.now);
-      if (way) swipe(way);
-    }
+    if (hand?.on) { hand.end(e.type === "pointercancel", e.timeStamp); return; }
+    // twice at one place: zoomed there, and back
+    if (e.type !== "pointerup" || !fingers || !twice || !alone || from.moved || Math.hypot(e.clientX - from.x, e.clientY - from.y) > MOVED || e.target.closest?.("video")) { tap = null; return; }
+    const here = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    if (tap && again(tap, here) && there()) { tap = null; api.toggle(at); } else tap = here;
   };
   stage.addEventListener("pointerup", up);
   stage.addEventListener("pointercancel", up);
-  if (twice) stage.addEventListener("dblclick", (e) => { if (!e.target.closest?.("button, video")) api.toggle(point(e)); });
+  if (twice) stage.addEventListener("dblclick", (e) => { if (!fingers && !e.target.closest?.("button, video")) api.toggle(point(e)); });
   return api;
 }
 

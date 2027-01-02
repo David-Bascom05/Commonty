@@ -11,6 +11,7 @@ crate::asked: impl Asked :: pub fn left(&self, e: &Entry) -> Option<u32>
 crate::asked: impl Asked :: pub fn of(text: &str) -> Asked
 crate::drafts: impl Going<'_>
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::find: impl Finder for Finds
 crate::folders: impl Folders
 crate::folders: impl Mergeable for Folders
 crate::folders: impl OfSitting for Last
@@ -75,6 +76,8 @@ crate::old: impl<R: Read> Read for Counted<R>
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found
+crate::pictured: impl OfSitting for Passing
+crate::pictured: impl Shelved for Pictures
 crate::pictures: impl OfSitting for Shown
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records

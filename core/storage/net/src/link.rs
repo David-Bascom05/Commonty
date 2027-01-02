@@ -410,6 +410,12 @@ impl Link {
         }
     }
 
+    // a connection to `to` opened and kept, nothing sent on it; from a plain
+    // thread only
+    pub fn open(&self, to: &NodeAddr) -> io::Result<()> {
+        self.rt.block_on(self.conn(to)).map(drop)
+    }
+
     // how the connection to `key` travels now, if there is one
     pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path> {
         self.conns

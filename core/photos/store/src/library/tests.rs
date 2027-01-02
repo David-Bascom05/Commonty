@@ -270,11 +270,100 @@ fn a_pass_that_fails_is_tried_again() {
 }
 
 #[test]
+fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
+    use commonty_photos_core::facts::{As, Facts, With};
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("a.mov", b"moves".to_vec(), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[1], T, |l| l.set_facts(&a[1], &Facts { with: Some(With { of: a[0], part: As::Motion }), ..Facts::default() })).unwrap();
+    let in_view = |p: &Photos, v: View, open: bool| { let mut x: Vec<[u8; 32]> = p.listed(v, open).into_iter().map(|(_, i)| i).collect(); x.sort(); x };
+    let sorted = |x: &[[u8; 32]]| { let mut x = x.to_vec(); x.sort(); x };
+    assert_eq!(in_view(&p, View::Timeline, false), sorted(&[a[0], a[2]]));
+    let kept = p.files_of(&Kept::Photo(a[0])).unwrap();
+    assert!(kept.contains(&original(&p.library().get(&a[1]).unwrap().content)), "kept on a device with its picture");
+    p.change_all(&b, &a[0], T + 1, |l, i| l.hide(i, true)).unwrap();
+    assert!(p.get(&a[1], false).is_none() && in_view(&p, View::Timeline, false) == [a[2]] && in_view(&p, View::Hidden, true) == [a[0]]);
+    p.change_all(&b, &a[0], T + 2, |l, i| l.hide(i, false)).unwrap();
+    p.change_all(&b, &a[0], T + 3, |l, i| l.trash(i, T + 3)).unwrap();
+    assert_eq!((in_view(&p, View::Timeline, false), in_view(&p, View::Trash, false)), (vec![a[2]], vec![a[0]]));
+    // another device reads the same
+    let other = tempfile::tempdir().unwrap();
+    let mut q = device(other.path());
+    q.refresh(&b).unwrap();
+    assert!(q.library().get(&a[1]).unwrap().trashed.is_some());
+    p.purge(&b, T + 4, true, false).unwrap();
+    assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
+}
+
+// Otherwise: a photo deleted or put in Trash elsewhere is back, as an import or
+// a pass that had not heard of it wrote it once more
+#[test]
+fn a_change_that_is_no_persons_brings_nothing_back() {
+    for purged in [true, false] {
+        let b = Mem::default();
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+        let x = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+        two.refresh(&b).unwrap();
+        one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
+        if purged { one.purge(&b, T + 2, true, false).unwrap(); }
+        // two has not read that, and writes later
+        let wrote = two.change_own(&b, &x, T + 9, |l| l.caption(&x, Some("from its details".into())));
+        assert_eq!(wrote.is_err(), purged, "{wrote:?}");
+        let d3 = tempfile::tempdir().unwrap();
+        let mut new = device(d3.path());
+        for d in [&mut one, &mut two, &mut new] {
+            d.refresh(&b).unwrap();
+            assert_eq!(d.library().get(&x).map(|i| i.trashed), (!purged).then_some(Some(T + 1)), "deleted for good: {purged}");
+        }
+    }
+}
+
+// Otherwise: a photo its person shows is hidden by an import, as if nobody had
+// said anything of it
+#[test]
+fn a_photo_a_person_corrected_or_archived_is_no_longer_as_its_import_left_it() {
+    use commonty_photos_core::facts::Facts;
+    type By = fn(&mut Library, &[u8; 32]) -> Result<(), String>;
+    let changes: [(&str, By); 4] = [
+        ("date", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { taken: was.taken - 86_400, offset_minutes: 120, ..was }) }),
+        ("place", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { place: Some(commonty_photos_core::library::Place { lat: 1.0, lon: 2.0 }), ..was }) }),
+        ("archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: true, ..f }) }),
+        ("out of the archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: false, ..f }) }),
+    ];
+    // what an import fills in later, nobody's word
+    for (what, by) in changes {
+        for first in ["the person", "the import", "one device"] {
+            let b = Mem::default();
+            let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+            let given = Given { facts: Facts { import: Some("one".into()), archived: what.starts_with("out"), ..Facts::default() }, ..Given::default() };
+            let x = ids(&one.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }], T).unwrap())[0];
+            one.change_own(&b, &x, T + 1, |l| l.caption(&x, Some("from its details".into()))).unwrap();
+            assert!(one.library().get(&x).unwrap().untouched(), "an import's own");
+            two.refresh(&b).unwrap();
+            assert!(two.library().get(&x).unwrap().untouched());
+            match first {
+                "one device" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); one.change_own(&b, &x, T + 3, |l| l.caption(&x, None)).unwrap(); }
+                // at the same time, neither having seen the other's
+                "the person" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); two.change_own(&b, &x, T + 9, |l| l.caption(&x, None)).unwrap(); }
+                _ => { two.change_own(&b, &x, T + 2, |l| l.caption(&x, None)).unwrap(); one.change(&b, &x, T + 9, |l| by(l, &x)).unwrap(); }
+            }
+            for d in [&mut one, &mut two] {
+                d.refresh(&b).unwrap();
+                assert!(!d.library().get(&x).unwrap().untouched(), "{what}, {first} first");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, id: None };
+    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true, ..Given::default() };
     let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
     let one = p.library().get(&a[0]).unwrap();
     assert_eq!((one.taken, one.caption.as_deref(), one.favourite), (T - 5000, Some("a day"), true));
@@ -454,6 +543,20 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
 }
 
+#[test]
+fn a_big_tiff_has_its_pictures() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let v = include_bytes!("../../../types/tests/files/lzw.tif").to_vec();
+    let open = || Ok(Box::new(std::io::Cursor::new(v.clone())) as Box<dyn ReadSeek>);
+    let Added::Entry { id, .. } = p.add_big(&b, &open, up("scan.tif", Vec::new(), T), T).unwrap() else { panic!() };
+    let item = p.library().get(&id).unwrap();
+    // its orientation tag turns it
+    assert_eq!((item.kind.as_str(), item.width, item.height), ("tiff", 32, 48));
+    assert!(p.has_tile(&id));
+}
+
 // A video too large to hold is kept streamable from its file read in
 // parts, as one held whole is, and plays; a file that changes between its
 // two reads is refused, with nothing stored
@@ -573,14 +676,14 @@ fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
 }
 
 // 0.14 opened the library once: it wrote the whole record down anew in its own
-// form, without the filter it does not know and with every stamp as it was
+// form, without the tools it does not know and with every stamp as it was
 #[test]
-fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
+fn a_look_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
     let a = ids(&p.add(&b, (0..3).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    let mono = || Some(commonty_photos_core::recipe::Recipe { filter: Some(commonty_photos_core::recipe::Filter { name: "Mono".into(), strength: 1.0 }), ..Default::default() });
+    let mono = || Some(commonty_photos_core::recipe::Recipe { tools: [(commonty_photos_core::looks::LOOK.to_string(), commonty_photos_core::looks::given("Mono").unwrap().tool())].into(), ..Default::default() });
     p.edit(&b, &a[0], T + 10, mono()).unwrap();
     p.refresh(&b).unwrap();
     p.save().unwrap();
@@ -604,15 +707,15 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
     };
     older(true);
     let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
-    let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
+    let look = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.tool("look").cloned());
     let mut p = device(d.path());
-    assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
+    assert!(look(&p, 1).is_some(), "what was written down alone is whole, and here at once");
     p.refresh(&b).unwrap();
-    assert!(filter(&p, 0).is_some() && filter(&p, 1).is_some());
+    assert!(look(&p, 0).is_some() && look(&p, 1).is_some());
     drop(p);
     // once: a later start reads none of them again
     let mut p = device(d.path());
-    assert!(filter(&p, 0).is_some());
+    assert!(look(&p, 0).is_some());
     assert_eq!(known(&p), 3);
     // and one changed before it was read again keeps it too
     p.save().unwrap();
@@ -620,10 +723,10 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
     disk.put(SINCE, b"[]").unwrap();
     older(false);
     let mut p = device(d.path());
-    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
+    assert!(look(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
     p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
     let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
-    assert!(there.favourite && there.edits.unwrap().filter.is_some());
+    assert!(there.favourite && there.edits.unwrap().tool("look").is_some());
 }
 
 // David's library (2026-12-14): videos and HEIC from old backups, with no
@@ -1152,4 +1255,164 @@ fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_
     two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
     let kept = two.album_kept(&album).unwrap().1;
     assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
+}
+
+#[test]
+fn a_live_photos_two_files_are_one_photo_however_they_come_in() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let (pic, mov) = (("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)));
+    for (first, then) in [(&pic, &mov), (&mov, &pic)] {
+        // one call after the other, as an iPhone hands them over; then both at once
+        for at_once in [false, true] {
+            let b = Mem::default();
+            let (d, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let mut p = device(d.path());
+            let files = vec![up(first.0, first.1.clone(), T), up(then.0, then.1.clone(), T)];
+            let got: Vec<[u8; 32]> = if at_once { ids(&p.add(&b, files, T).unwrap()) } else { files.into_iter().flat_map(|f| ids(&p.add(&b, vec![f], T).unwrap())).collect() };
+            let (still, moving) = if first.0 == "IMG_1.JPG" { (got[0], got[1]) } else { (got[1], got[0]) };
+            for shown in [&p, &{ let mut q = device(other.path()); q.refresh(&b).unwrap(); q }] {
+                assert_eq!((shown.listed(View::Timeline, false).len(), shown.library().parts(&still)), (1, vec![moving]), "{} first, at once: {at_once}", first.0);
+            }
+            // both files are there as they came
+            assert_eq!((p.original(&b, &still, false).unwrap(), p.original(&b, &moving, false).unwrap()), (pic.1.clone(), mov.1.clone()));
+        }
+    }
+    // a film of another day with the same mark, and one that is cut short, stay as they are
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    ids(&p.add(&b, vec![up(pic.0, pic.1.clone(), T), up(mov.0, mov.1.clone(), T + 3 * 86_400), up("b.MOV", mov.1[..mov.1.len() - 9].to_vec(), T)], T).unwrap());
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+}
+
+#[test]
+fn live_photos_an_earlier_version_kept_as_two_are_joined() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    // as an earlier version left them: nothing asked, nothing joined
+    let got: Vec<[u8; 32]> = [("IMG_1.JPG", picture(MARK)), ("IMG_1.MOV", film(MARK, true)), ("other.jpg", jpeg(4))].into_iter().flat_map(|(n, f)| ids(&p.add(&b, vec![up(n, f, if n == "other.jpg" { T + 7000 } else { T })], T).unwrap())).collect();
+    for id in &got { p.change(&b, id, T, |l| { let i = l.items.get_mut(&hex::encode(id)).unwrap(); for k in ["mark", "looked", "with"] { i.other.remove(k); } Ok(()) }).unwrap(); }
+    assert_eq!(p.listed(View::Timeline, false).len(), 3);
+    let mut asked = Vec::new();
+    while let Some(id) = p.library().unasked().first().copied() {
+        let m = p.own_moment(&b, &id).unwrap();
+        p.asked(&b, &id, &m, T + 1).unwrap();
+        asked.push(id);
+    }
+    assert_eq!(asked, [got[1], got[0]], "the film, then its picture, and no other");
+    assert_eq!((p.listed(View::Timeline, false).len(), p.library().parts(&got[0])), (2, vec![got[1]]));
+}
+
+#[test]
+fn a_pictures_film_is_read_beside_it_or_out_of_it_and_never_under_an_edit() {
+    use commonty_photos_core::live::samples::{film, picture};
+    const MARK: &str = "8D3F2A10-9C4B-4E57-A6B1-0F2E3D4C5B6A";
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let f = film(MARK, false);
+    // one as an iPhone has it, and one with its film inside, as older Pixels do
+    let said = format!("http://ns.adobe.com/xap/1.0/\0<rdf:Description GCamera:MicroVideoOffset=\"{}\"/>", f.len());
+    let j = jpeg(6);
+    let pixel = [&j[..2], &[0xff, 0xe1], &(said.len() as u16 + 2).to_be_bytes(), said.as_bytes(), &j[2..], &f].concat();
+    let a = ids(&p.add(&b, vec![up("IMG_1.JPG", picture(MARK), T), up("IMG_1.MOV", f.clone(), T), up("MVIMG_2.jpg", pixel.clone(), T + 500), up("c.jpg", jpeg(7), T + 900)], T).unwrap());
+    let whole = |p: &Photos, id: &[u8; 32]| p.film_range(&b, id, false, 0, 1 << 20).map(|(x, total)| { assert_eq!(x.len() as u64, total); x });
+    // the same film, its index first or as it was
+    let same = |x: Vec<u8>| { let (mut x, mut f) = (x, f.clone()); x.sort(); f.sort(); x == f };
+    assert!(same(whole(&p, &a[0]).unwrap()) && same(whole(&p, &a[2]).unwrap()));
+    assert_eq!(p.film_range(&b, &a[2], false, 5, 7).unwrap().0, whole(&p, &a[2]).unwrap()[5..12]);
+    assert!(p.film_range(&b, &a[2], false, f.len() as u64, 7).is_err() && whole(&p, &a[3]).is_err());
+    assert_eq!(p.library().moving().into_iter().collect::<BTreeSet<_>>(), [a[0], a[2]].into());
+    assert_eq!(p.original(&b, &a[2], false).unwrap(), pixel);
+    // covered or cut: the film shows what that hides, so it is not given
+    for id in [&a[0], &a[2]] {
+        p.change(&b, id, T + 1, |l| { l.items.get_mut(&hex::encode(id)).unwrap().edits = Some(Default::default()); Ok(()) }).unwrap();
+        assert!(whole(&p, id).is_err());
+    }
+    // hidden with its picture, also where it was read before
+    p.change(&b, &a[2], T + 2, |l| { l.items.get_mut(&hex::encode(a[2])).unwrap().edits = None; l.hide(&a[2], true) }).unwrap();
+    assert!(whole(&p, &a[2]).is_err());
+}
+
+// a box that counts the entries asked of it
+struct Counted<'a>(&'a Mem, Mutex<usize>);
+impl Blobs for Counted<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n.starts_with("photos/e/") { *self.1.lock().unwrap() += 1; } self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+struct OutOfReach<'a>(&'a Mem, Mutex<usize>);
+impl Blobs for OutOfReach<'_> {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { *self.1.lock().unwrap() += 1; Err("the box is away".into()) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// every photo listed, no box in reach: a few tries and an error the page asks
+// again on, not one try a photo; then the whole library once they answer
+#[test]
+fn a_new_device_out_of_reach_gives_up_soon_and_reads_it_all_later() {
+    let (b, d) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut first = device(&d.path().join("first"));
+    first.add(&b, (0..60).map(|i| up(&format!("{i}.jpg"), jpeg(i + 1), 1_700_000_000 + i as i64)).collect(), 1_700_000_100).unwrap();
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    let away = OutOfReach(&b, Mutex::new(0));
+    let mut new = device(&d.path().join("new"));
+    assert!(new.refresh(&away).is_err());
+    assert!(*away.1.lock().unwrap() <= 6, "{} tries", away.1.lock().unwrap());
+    new.refresh(&b).unwrap();
+    assert_eq!(new.library(), first.library());
+}
+
+#[test]
+fn a_new_device_reads_the_library_from_one_file_and_then_only_what_changed() {
+    let (b, d) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut first = device(&d.path().join("first"));
+    let all = ids(&first.add(&b, (0..60).map(|i| up(&format!("{i}.jpg"), jpeg(i + 1), 1_700_000_000 + i as i64)).collect(), 1_700_000_100).unwrap());
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    first.change(&b, &all[3], 1_700_000_200, |l| l.caption(&all[3], Some("beach".into()))).unwrap();
+
+    let c = Counted(&b, Mutex::new(0));
+    let mut new = device(&d.path().join("new"));
+    new.refresh(&c).unwrap();
+    assert_eq!(*c.1.lock().unwrap(), 1, "the one changed since");
+    assert_eq!(new.library(), { first.refresh(&b).unwrap(); first.library() });
+    assert!(new.has_tile(&all[0]));
+
+    // a device that had read a part: the rest comes from the file too
+    let c = Counted(&b, Mutex::new(0));
+    let mut part = device(&d.path().join("part"));
+    part.refresh(&b).unwrap();
+    let held: Vec<String> = part.stamps.keys().skip(5).cloned().collect();
+    for n in held { part.stamps.remove(&n); part.lib.items.remove(n.trim_start_matches("photos/e/")); }
+    part.refresh(&c).unwrap();
+    assert!(*c.1.lock().unwrap() <= 1, "the one changed since");
+    assert_eq!(part.library(), first.library());
+
+    // one file that does not read stops nothing
+    let index = b.get(INDEX).unwrap();
+    b.put(INDEX, b"{").unwrap();
+    let mut other = device(&d.path().join("other"));
+    other.refresh(&b).unwrap();
+    assert_eq!(other.library(), first.library());
+    b.put(INDEX, &index).unwrap();
+
+    // gone for good: nothing of it stays in the file
+    let name = hex::encode(all[5]);
+    assert!(String::from_utf8_lossy(&b.get(INDEX).unwrap()).contains(&name));
+    b.delete(&format!("photos/e/{name}")).unwrap();
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    assert!(!String::from_utf8_lossy(&b.get(INDEX).unwrap()).contains(&name));
 }

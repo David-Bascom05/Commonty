@@ -408,3 +408,19 @@ fn a_piece_no_longer_wanted_stops_there_and_gives_the_models_back() {
     assert!(begun.elapsed() < Duration::from_secs(30));
     assert_eq!(engine.write(Lang::En.into(), SCRIPT[0].0, &mut |_| true), Err(Error::NotLoaded));
 }
+
+#[test]
+fn an_engine_for_text_writes_and_runs_no_talk() {
+    struct Echo;
+    impl Translator for Echo {
+        fn translate(&mut self, _: Lang, _: Lang, _: &str, _: &str, _: bool, _: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+            unreachable!("no talk runs on it")
+        }
+        fn write(&mut self, to: &Tongue, source: &str, _: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
+            Ok(format!("{}:{source}", to.code))
+        }
+    }
+    let engine = Engine::text(Box::new(Echo));
+    assert!(!engine.hears() && engine.start(Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false }, &|_| panic!("nothing begins")).err() == Some(Error::NotLoaded));
+    assert_eq!(engine.write(Tongue::of("nl").unwrap(), "x", &mut |_| true).as_deref(), Ok("nl:x"));
+}

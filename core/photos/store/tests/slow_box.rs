@@ -80,6 +80,31 @@ fn a_refresh_from_a_slow_box_keeps_no_picture_waiting() {
     });
 }
 
+// a storage that was closed, as a lock closes it
+struct Closed;
+impl Blobs for Closed {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("locked".into()) }
+    fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("locked".into()) }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("locked".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("locked".into()) }
+    fn age(&self) -> Option<i64> { None }
+}
+
+// what can't be looked up is not a name that is taken: it was asked for
+// name after name, without an end
+#[test]
+fn an_upload_ends_when_its_storage_closes() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, _) = library(dir.path(), &mem);
+    let (say, ended) = channel();
+    std::thread::spawn(move || {
+        let up = Upload { name: "9.jpg".into(), bytes: commonty_photos_render::sample(64, 48, 9), from: None, modified: T, given: Given::default() };
+        let mut made = commonty_photos_store::library::make(&p.fp_key(), up);
+        let _ = say.send(p.place(&Closed, &mut made).map(drop));
+    });
+    assert_eq!(ended.recv_timeout(HANGS).expect("no end to it"), Err("locked".into()));
+}
+
 #[test]
 fn a_picture_from_a_slow_box_keeps_no_change_and_no_other_picture_waiting() {
     let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
@@ -375,4 +400,87 @@ fn a_photo_put_back_while_others_leave_trash_stays() {
     lib.refresh(&mem).unwrap();
     assert!(lib.read().get(left[0], false).unwrap().trashed.is_none());
     assert!(!lib.read().image(&mem, Size::Grid, left[0], false).unwrap().is_empty(), "its tile was lost");
+}
+
+// 300 entries in all, none of them in an index
+fn many(mem: &Mem) {
+    let one = mem.list("photos/e/").unwrap()[0].0.clone();
+    let text = String::from_utf8(mem.get(&one).unwrap()).unwrap();
+    let id: [u8; 32] = hex::decode(one.trim_start_matches("photos/e/")).unwrap().try_into().unwrap();
+    let as_json = serde_json::to_string(&id).unwrap();
+    for n in 0..298u32 {
+        let mut other = id;
+        other[..4].copy_from_slice(&n.to_be_bytes());
+        let t = text.replace(&as_json, &serde_json::to_string(&other).unwrap()).replace(&hex::encode(id), &hex::encode(other));
+        assert_ne!(t, text);
+        mem.put(&format!("photos/e/{}", hex::encode(other)), t.as_bytes()).unwrap();
+    }
+}
+
+// storage that answers this many reads, then none until it is let go
+struct Some<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicIsize, stuck: Mutex<Sender<()>>, go: std::sync::RwLock<()> }
+impl Blobs for Some<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) <= 0 { let _ = self.stuck.lock().unwrap().send(()); drop(self.go.read()); }
+        self.mem.get(n)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Option::Some(0) }
+}
+
+// a new phone, with no index listed yet: what has come is shown and kept
+// while the rest is still on its way
+#[test]
+fn much_to_read_is_shown_and_kept_as_it_comes() {
+    let (dir, phone, mem) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Mem::default());
+    library(dir.path(), &mem);
+    many(&mem);
+    assert!(mem.list("photos/i/").unwrap().is_empty());
+    let lib = Shared::new(Photos::open(phone.path(), [1; 32], [2; 32]).unwrap());
+    let (stuck, is_stuck) = channel();
+    let b = Some { mem: &mem, left: 100.into(), stuck: Mutex::new(stuck), go: Default::default() };
+    std::thread::scope(|s| {
+        let held = b.go.write().unwrap();
+        s.spawn(|| lib.refresh(&b).unwrap());
+        is_stuck.recv_timeout(HANGS).unwrap();
+        let shown = lib.read().library().items.len();
+        let kept = Photos::open(phone.path(), [1; 32], [2; 32]).unwrap().library().items.len();
+        drop(held);
+        assert!((60..200).contains(&shown), "{shown} shown");
+        assert_eq!(kept, shown);
+    });
+    assert_eq!(lib.read().library().items.len(), 300);
+    assert_eq!(lib.read().unread(), 0);
+}
+
+// counts the entries read, and those read as the person's own
+struct Whose<'a> { mem: &'a Mem, all: std::sync::atomic::AtomicUsize, own: std::sync::atomic::AtomicUsize }
+impl Blobs for Whose<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        if n.starts_with("photos/e/") {
+            self.all.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if !commonty_storage::boxes::behind() { self.own.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+        }
+        self.mem.get(n)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Option::Some(0) }
+}
+
+#[test]
+fn a_refresh_in_the_background_reads_nothing_as_the_persons_own() {
+    for behind in [true, false] {
+        let (dir, other, mem) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Mem::default());
+        library(dir.path(), &mem);
+        many(&mem);
+        let lib = Shared::new(Photos::open(other.path(), [1; 32], [2; 32]).unwrap());
+        let b = Whose { mem: &mem, all: 0.into(), own: 0.into() };
+        commonty_storage::boxes::as_behind(behind, || lib.refresh(&b)).unwrap();
+        let (all, own) = (b.all.into_inner(), b.own.into_inner());
+        assert_eq!((all, own), (300, if behind { 0 } else { 300 }), "read, and as the person's own");
+    }
 }

@@ -1,0 +1,37 @@
+# commonty-app-reading: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug)] pub enum Blind
+crate: #[derive(Debug)] pub enum Blind :: Coming
+crate: #[derive(Debug)] pub enum Blind :: Gone(String)
+crate: #[derive(Debug)] pub enum Blind :: Picture(String)
+crate: impl Drop for Mine
+crate: impl Drop for Waits<'_>
+crate: impl OfSitting for Mine
+crate: impl Reader
+crate: impl Reader :: #[cfg(any(test, feature = "stand-in"))] pub fn stand_in(&self, r: Arc<dyn Reads>)
+crate: impl Reader :: pub fn behind(self: &Arc<Self>, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, Blind>
+crate: impl Reader :: pub fn end(&self)
+crate: impl Reader :: pub fn first(self: &Arc<Self>, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, Blind>
+crate: impl Reader :: pub fn forget(&self) -> Result<(), String>
+crate: impl Reader :: pub fn getting(&self) -> bool
+crate: impl Reader :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
+crate: impl Reader :: pub fn here(&self) -> Result<bool, String>
+crate: impl Reader :: pub fn opens(&self) -> u64
+crate: impl Reader :: pub fn read(self: &Arc<Self>, number: u64, w: usize, h: usize, rgb: &[u8]) -> Result<Option<Text>, Blind>
+crate: impl Reader :: pub fn ready(self: &Arc<Self>) -> Result<bool, String>
+crate: impl Reader :: pub fn rest(self: &Arc<Self>, idle: Duration)
+crate: impl Reader :: pub fn shown(self: &Arc<Self>, action: &Value, picture: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String>
+crate: impl Service for Reading
+crate: pub const APP: &str
+crate: pub const IDLE: Duration
+crate: pub fn line(l: &Line, found: bool) -> Value
+crate: pub fn model() -> Result<String, String>
+crate: pub fn of(device: &Device) -> Result<Arc<Reader>, String>
+crate: pub fn register()
+crate: pub struct Reader
+crate: pub trait Reads: Send + Sync
+crate: pub trait Reads: Send + Sync :: fn read(&self, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, Blind>
+crate: pub trait Reads: Send + Sync :: fn rest(&self)
+crate::process: impl Reads for Process
+crate::process: pub const HERE: bool
+crate::process: pub fn open(_: &Store, _: &Model, _: Sitting) -> Result<Option<Arc<dyn Reads>>, String>
+crate::process: pub fn open(s: &Store, m: &Model, sitting: Sitting) -> Result<Option<Arc<dyn Reads>>, String>

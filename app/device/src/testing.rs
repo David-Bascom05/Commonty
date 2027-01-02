@@ -5,6 +5,9 @@
 //!
 //! The command is found at COMMONTY_CLI, else beside the test's binary
 //! (`cargo build -p commonty` first).
+#[cfg(unix)]
+#[path = "testing_relay.rs"]
+pub mod relay;
 use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::transport::{Http, Transport};
@@ -382,6 +385,11 @@ pub enum Kind {
 /// gating shared spaces by the users service at `gate`; its spec
 #[cfg(unix)]
 pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
+    serve_box_at("127.0.0.1:0", rt, dir, kind, owner, gate, key)
+}
+
+/// The same at an address of its own, where it is found again once all is started anew
+pub fn serve_box_at(at: &str, rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
     use commonty_storage::boxes::DirStore;
     use commonty_storage_net::remote::{spec, Route};
     use std::sync::Arc;
@@ -400,7 +408,7 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
     };
     let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
     let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind(at)).unwrap();
     let addr = listener.local_addr().unwrap();
     // its own connections, as each box has, not the process's
     rt.spawn(commonty_storage_net::service::direct_with(listener, server, key.clone(), commonty_storage_net::resource::per_server()));
@@ -545,6 +553,8 @@ pub struct Slow {
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
     off: std::sync::atomic::AtomicBool,
+    // whose work each read of a piece was
+    pieces: std::sync::Mutex<Vec<commonty_storage_net::relay_budget::Urgency>>,
     // sends stop half way: whether they do, and how many have
     halved: std::sync::Mutex<(bool, usize)>,
     whole: std::sync::Condvar,
@@ -729,6 +739,10 @@ impl Slow {
     pub fn asked(&self) -> usize {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
+    /// Whose work each read of a piece was since this was asked last
+    pub fn pieces_read(&self) -> Vec<commonty_storage_net::relay_budget::Urgency> {
+        std::mem::take(&mut *self.pieces.lock().unwrap())
+    }
     /// The names of its files that begin so
     pub fn names(&self, prefix: &str) -> Vec<String> {
         self.files.lock().unwrap().keys().filter(|n| n.starts_with(prefix)).cloned().collect()
@@ -775,6 +789,10 @@ impl commonty_storage::boxes::PieceStore for Slow {
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         self.plugged()?;
+        if name.starts_with("pieces/") {
+            use commonty_storage_net::relay_budget::{effective, Urgency};
+            self.pieces.lock().unwrap().push(effective(Urgency::Urgent));
+        }
         // run without the lock: it may wait while other files are read
         let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
         if let Some((_, f)) = then {

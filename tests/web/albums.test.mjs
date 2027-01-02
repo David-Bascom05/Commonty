@@ -7,24 +7,36 @@ import { register } from "node:module";
 
 // every module the two screens and the picking import is a stand-in that reads `globalThis.page`
 const stands = {
+  "kit/handheld.js": `export const handheld = () => false;`,
+  "kit/style.js": `export const adopt = () => {};`,
   "kit/dom.js": `export const el = (...a) => globalThis.page.el(...a); export const icon = () => null;`,
   "kit/button.js": ``, "kit/tabs.js": ``, "kit/field.js": ``, "kit/iconbutton.js": ``, "photos/parts.js": ``,
   "kit/menu.js": `export const menuButton = (host, items) => { host.items = items; return host; };`,
   "kit/popup.js": `export const popup = (o) => (globalThis.page.popped = o, { close() {} }); export const confirmPopup = (o) => (globalThis.page.question = o);`,
   "web/app.js": `const p = () => globalThis.page;
     export const invoke = (c, a) => p().invoke(c, a.action); export const go = (to, params) => p().went.push([to, params]);
-    export const fail = (e) => p().failed.push(e); export const toast = (t) => p().said.push(t); export const when = () => ""; export const size = () => ""; export const status = {};`,
+    export const fail = (e) => p().failed.push(e); export const toast = (t, _, undo) => { p().said.push(t); p().undo = undo; }; export const when = () => ""; export const size = () => ""; export const status = {};`,
   "photos/photos.js": `export const ready = async () => {}; export const side = () => null; export const tileUrl = (i) => i; export const videoUrl = tileUrl;
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
-    export const month = async (view, m) => globalThis.page.months[m] ?? [];
+    export const month = async (view, m) => globalThis.page.months[m] ?? []; export const again = () => {};
+    export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
-    export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+    export const ARCHIVED = 16; export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "web/fits.js": `export const openFit = () => {};`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
+  "photos/people.js": `export const peopleIn = () => null;`,
   "photos/search.js": `export const searched = {};`,
+  "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/sharebox.js": `export const shareBox = (album, orgs, share) => { globalThis.page.shareBox = { album, orgs, share }; };`,
+  "photos/smallmap.js": `export const smallMap = () => null, letSmallGo = () => {};`,
+  "photos/trouble.js": `export const trouble = (node, words) => { node.textContent = words; return node; };`,
+  "photo/film.js": `export const filmBar = () => ({ el: globalThis.page.el("div"), leave() {} });`,
+  "photos/grow.js": `export const pressedAt = () => null, opens = () => {}, closes = () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
+  "collage/start.js": `export const ofAlbum = (id, name, entries) => globalThis.page.went.push(["photoCollage", { id, name, ids: entries.map((e) => e.id) }]);`,
   "photos/show.js": `export const slideshow = () => {};`,
   "video/video.js": `export const play = () => {}; export const takeHeld = () => null;`,
   "photo/viewer.js": `export const viewer = (o) => (globalThis.page.viewer = o, { root: globalThis.page.el("div"), stage: globalThis.page.el("div"),
@@ -34,7 +46,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|share|phototext)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -74,6 +86,7 @@ globalThis.IntersectionObserver = class {
 };
 globalThis.devicePixelRatio = 1;
 globalThis.innerHeight = 800;
+globalThis.innerWidth = 1280;
 globalThis.document = { getElementById: () => el("div") };
 globalThis.window = globalThis;
 
@@ -141,31 +154,26 @@ test("sharing tells the device what went, and says when the own album stays", as
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
   page.deletes = { kept: 1 };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
   assert.equal(page.said.length, 1);
   assert.deepEqual(page.went.at(-1), ["photoShared", { album: "theirs" }]);
 });
 
-test("a blur in one of them: nothing is shared, and nothing of one's own goes, before the person says so", async () => {
+test("sharing fails part way: the person's own album stays, and it is one shared album however often it is tried", async () => {
   const page = await open({ ...empty, name: "Maine", entries: [photo("1"), photo("2")] }, { album: "a" });
-  page.answers = { sharedAdd: () => (page.asked.at(-1).whole ? { ok: true } : { blurred: 1 }) };
-  const added = () => page.asked.filter((a) => a.do === "sharedAdd").map((a) => a.whole ?? false);
+  page.answers = { sharedAdd: () => { throw new Error("no box answers"); } };
   labelled(page, "Share").onclick();
-  labelled(page, "Family").onclick();
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
-  assert.match(page.question.text, /blur/);
-  page.question.onclose();
+  assert.deepEqual(removed(page), []);
+  page.answers = {};
+  page.shareBox.share(page.shareBox.orgs.find((o) => o.title === "Family"));
   await settled();
-  assert.deepEqual([added(), removed(page)], [[false], []]);
-  labelled(page, "Family").onclick();
-  await settled();
-  page.question.onyes();
-  await settled();
-  assert.deepEqual(added(), [false, false, true]);
   assert.deepEqual(removed(page), [{ do: "albumDelete", album: "a", shared: ["1", "2"] }]);
-  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1, "one shared album, however often it was tried");
+  assert.equal(page.asked.filter((a) => a.do === "sharedNew").length, 1);
+  assert.ok(page.asked.filter((a) => a.do === "sharedAdd").every((a) => !("whole" in a)), "no page asks for the photo without its edit");
 });
 
 test("a photo opened from an album stays in it: the arrows and Back", async () => {
@@ -187,7 +195,7 @@ test("a photo opened from an album stays in it: the arrows and Back", async () =
   assert.equal(shown(), "1");
   page.viewer.step(-1);
   assert.equal(shown(), "1", "nothing before its first");
-  page.viewer.actions.find((b) => b.ariaLabel === "Back").onclick();
+  page.viewer.close();
   assert.deepEqual(page.went.at(-1), ["photoAlbum", { album: "a", at: 0 }]);
 });
 
@@ -226,6 +234,19 @@ test("picking for an album offers the family's library first, and not one that m
     sharedFamily: () => (page.asked.at(-1).org === "f" ? { album: "lib", view: null } : { album: "x", view: { canAdd: false } }) };
   chooseAlbum(["1"], () => {});
   await settled();
-  const names = page.popped.body.all().filter((e) => e.tag === "c-button").map((e) => e.label);
-  assert.deepEqual(names, ["New album", "ourfamily library", "Maine", "Lake"]);
+  const rows = page.popped.body.all().filter((e) => e.tag === "button" && e.className === "ph-to");
+  assert.deepEqual(rows.map((r) => r.all().find((e) => e.className === "name")?.textContent), ["ourfamily", "Maine", "Lake"]);
+});
+
+test("Undo after adding takes out just what went in, an edited photo as the picture drawn of it", async () => {
+  const page = await open({ ...empty, name: "Maine", entries: [photo("1")] }, { album: "a" });
+  const { addTo } = await import("../../app/web/screens/photos/pick.js");
+  page.answers = { sharedOpen: () => ({ entries: [photo("there")] }), sharedAdd: () => ({ album: "theirs", copies: [{ copy: "edited", id: "drawn", before: [] }] }), sharedRemove: () => ({}) };
+  await addTo({ key: "theirs", name: "Family" }, ["there", "plain", "edited"]);
+  await page.undo();
+  assert.deepEqual(page.asked.filter((a) => a.do === "sharedRemove"), [{ do: "sharedRemove", album: "theirs", ids: ["plain", "drawn"] }]);
+  // drawn and there before: nothing went in, and there is nothing to take back
+  page.answers.sharedOpen = () => ({ entries: [photo("drawn")] });
+  await addTo({ key: "theirs", name: "Family" }, ["edited"]);
+  assert.equal(page.said.at(-1), "Already in Family");
 });

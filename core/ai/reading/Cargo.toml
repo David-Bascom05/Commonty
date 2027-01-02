@@ -1,0 +1,14 @@
+[package]
+name = "commonty-ai-reading"
+description = "Text in pictures: a picture in, lines with their places out (docs/design/photos.md, Text in photos). The steps around the two networks that find and read it, and what a number or a link in the text is. Nothing here knows of Photos or of an engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-ai-runtime = { path = "../runtime" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

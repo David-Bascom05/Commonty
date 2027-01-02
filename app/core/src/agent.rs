@@ -12,14 +12,19 @@ pub enum Agent {
     TurnOn,
     TurnOff,
     /// the person's Allow or Deny to the question showing; for Photos, how
-    /// much: add as well as read, and only these albums
+    /// much: add or edit as well as read, and only these albums
     Answer {
         id: u64,
         allow: bool,
         #[serde(default)]
         write: Option<bool>,
         #[serde(default)]
+        edit: Option<bool>,
+        #[serde(default)]
         albums: Option<Vec<String>>,
+        /// in Photos: the names of people too
+        #[serde(default)]
+        people: bool,
         /// the program's level in the service, chosen with the Allow
         /// (docs/design/cli.md, Levels): ask, read, default or all
         #[serde(default)]
@@ -39,7 +44,7 @@ impl Agent {
         let a: Agent = serde_json::from_value(v.clone()).map_err(|_| "not a Developer settings action".to_string())?;
         let fields: &[&str] = match a {
             Agent::State | Agent::TurnOn | Agent::TurnOff => &["do"],
-            Agent::Answer { .. } => &["do", "id", "allow", "write", "albums", "level"],
+            Agent::Answer { .. } => &["do", "id", "allow", "write", "edit", "albums", "people", "level"],
             Agent::Stop { .. } => &["do", "key"],
             Agent::Service { .. } => &["do", "name", "on"],
             Agent::Level { .. } => &["do", "key", "service", "level"],
@@ -93,7 +98,7 @@ mod tests {
     #[test]
     fn only_these_and_checked() {
         assert_eq!(parse(json!({ "do": "state" })).unwrap(), Agent::State);
-        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, albums: None, level: None });
+        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, edit: None, albums: None, people: false, level: None });
         assert!(parse(json!({ "do": "answer", "id": 3, "allow": true, "level": "read" })).is_ok());
         assert!(parse(json!({ "do": "answer", "id": 3, "allow": true, "level": "sudo" })).is_err());
         let key = "ab".repeat(16);

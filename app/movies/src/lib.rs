@@ -14,6 +14,7 @@ mod e2e_tv;
 mod named_on_a_device;
 #[cfg(all(test, unix))]
 mod e2e_trash;
+mod find;
 pub mod movies;
 pub mod movies_cast;
 pub mod movies_cast_film;
@@ -40,6 +41,9 @@ pub mod prelude {
 struct Movies;
 
 impl Service for Movies {
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
+    }
     fn keep_keys(&self, sitting: &Sitting, client: &Client) {
         movies::keep_keys(sitting, client);
     }

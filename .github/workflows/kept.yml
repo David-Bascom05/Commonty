@@ -1,6 +1,6 @@
 # What takes minutes to build and changes only with a lock file, kept in
-# main's cache for every run: the few parts of the VM tests' machines
-# (tests/kept.nix) and the outside crates of os.yml's checks. GitHub lets no
+# main's cache for every run: the few parts of the VM tests' machines and the
+# Android app's Maven files (tests/kept.nix), and the outside crates of os.yml's checks. GitHub lets no
 # branch write what main's runs saved
 name: kept
 on:
@@ -12,6 +12,8 @@ on:
       - core/rust.nix
       - tests/kept.nix
       - os/base/system/kernel.nix
+      - app/android.nix
+      - app/android/deps.json
       - .github/kept.py
       - .github/nix-crates.py
       - .github/workflows/kept.yml
@@ -30,6 +32,10 @@ concurrency:
 jobs:
   kept:
     if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [kept, maven]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -40,7 +46,7 @@ jobs:
         run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
       - id: key
-        run: echo "key=$(python3 -P .github/kept.py key)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(python3 -P .github/kept.py key ${{ matrix.which }})" >> "$GITHUB_OUTPUT"
       - id: there
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -48,7 +54,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
           lookup-only: true
       - if: steps.there.outputs.cache-hit != 'true'
-        run: python3 -P .github/kept.py make "$RUNNER_TEMP/kept"
+        run: python3 -P .github/kept.py make ${{ matrix.which }} "$RUNNER_TEMP/kept" && du -sh "$RUNNER_TEMP/kept"
       - if: github.ref == 'refs/heads/main' && steps.there.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

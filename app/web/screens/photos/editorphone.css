@@ -1,0 +1,106 @@
+/* The editor on a phone: a layout of its own (editorphone.js). Nothing here
+   changes the computer's, which is in photos.css with what both share: the
+   photo, the crop's frame, the marks. Over the header and Monty, as the slide
+   show is: the photo needs the room */
+.ph-edit.phone { position: fixed; inset: 0; z-index: 40; height: auto; display: flex; flex-direction: column; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); background: var(--navy-deep); color: var(--ink); }
+.pe-tools { flex: none; display: flex; flex-direction: column; max-height: 58%; overflow: hidden auto; scrollbar-width: none; padding: 4px 0; }
+.pe-tools:empty { display: none; }
+.pe-row { flex: none; display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; }
+/* in the middle where it fits, moved from its first where it does not */
+.pe-row > :first-child { margin-left: auto; } .pe-row > :last-child { margin-right: auto; }
+.pe-row > * { flex: none; }
+.pe-tools > c-slider { flex: none; width: auto; padding: 0 20px; } /* (a tab's own, put in whole) */
+.pe-row > c-slider { flex: 1 0 0; width: auto; padding: 0 8px; }
+.phone .ph-act { position: relative; width: 44px; height: 44px; }
+.phone .ph-act.set::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--amber); }
+.phone .ph-ed-line { height: 32px; }
+/* a tool: a card, its symbol over its word */
+.phone .pe-card, .phone .ph-shapes .ph-act, .phone .ph-mk-tools .ph-act { width: auto; min-width: 72px; height: 68px; padding: 0 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: var(--r-md); background: var(--paper); font: 600 var(--t-xs) var(--sans); white-space: nowrap; }
+.phone :is(.pe-card, .ph-shapes .ph-act, .ph-mk-tools .ph-act)[aria-pressed="true"] { background: var(--ink); color: var(--navy); }
+.pe-word { display: none; } .phone .pe-word { display: block; }
+.pe-row:has(.pe-card) { padding-block: 4px; }
+.phone .ph-shape { margin: 0; }
+.pe-title { font-size: var(--t-sm); font-weight: 600; }
+
+.phone .ph-ed-parts { flex: none; width: 100%; height: 56px; gap: 0; border: 0; border-top: 1px solid var(--line); overflow: auto hidden; scrollbar-width: none; }
+.phone .ph-ed-parts button { flex: 1 0 auto; min-width: 60px; height: 56px; padding: 0 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 600 var(--t-xs) var(--sans); }
+.pe-bar { flex: none; display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 12px 0 8px; }
+.pe-steps { display: flex; align-items: center; }
+.pe-steps .ph-compare { touch-action: none; -webkit-touch-callout: none; }
+.pe-steps .ph-compare[hidden] { display: block; visibility: hidden; } /* its place is kept: the others stay under the thumb */
+/* what is said is over the photo for a moment, never over Save */
+:root:has(.ph-edit.phone) .c-toasts { top: calc(64px + env(safe-area-inset-top, 0px)); bottom: auto; }
+
+/* Crop */
+.phone .ph-angle { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0; }
+.phone .ph-angle > span:first-child { display: none; }
+.phone .ph-dial { flex: 1; width: auto; max-width: 320px; }
+.phone .ph-angle c-field input { height: 44px; }
+.phone .ph-shapes { flex: none; flex-wrap: nowrap; }
+.phone .ph-persp { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; padding: 0 8px; }
+.phone .ph-persp c-slider { order: -1; flex: 1 0 40%; width: auto; padding: 0 8px; }
+.phone .ph-persp .ph-ed-line { display: none; }
+
+/* Adjust's own panels */
+.pe-tools > :is(.ph-masks, .ph-mixer, .ph-curves, .ph-graph) { flex: none; width: 100%; max-width: none; padding: 0 8px; }
+.phone .ph-dots { flex-wrap: nowrap; justify-content: center; }
+.phone .ph-mixer .ph-dots { width: 100%; justify-content: space-between; gap: 0; }
+.phone .ph-mixer .ph-act { flex: 1 1 0; width: auto; min-width: 0; }
+.phone .ph-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+.phone .ph-three c-slider { width: auto; padding: 0 6px; }
+.phone .ph-curves { justify-content: center; }
+.phone .ph-curves .ph-dots { flex-direction: column; }
+.phone .ph-curve button::after { inset: -16px; }
+.phone .ph-graph { display: flex; flex-direction: column; align-items: center; }
+.phone .ph-lost { width: 256px; }
+.phone .ph-masks .ph-dots { max-width: 100%; justify-content: flex-start; overflow: auto hidden; scrollbar-width: none; }
+.phone .ph-masks .ph-groups { width: 100%; justify-content: center; gap: 20px; border: 0; }
+.phone .ph-masks .ph-groups button { min-height: 44px; }
+.phone .ph-masks .ph-adjusts { width: 100%; }
+.phone .ph-masks .ph-adjusts .ph-ed-line { display: none; }
+.phone .ph-masks c-slider { order: -1; flex: 1 0 40%; width: auto; padding: 0 8px; }
+
+/* Filters */
+.phone .ph-looks { flex: none; padding: 0 8px; scrollbar-width: none; }
+.phone .ph-looks .ph-look { width: 68px; height: auto; }
+.phone .ph-over { flex: 1; display: flex; } .phone .ph-over c-slider { flex: 1 1 0; width: auto; min-width: 0; padding: 0 8px; }
+
+/* Remove: as Adjust, the slider over the cards */
+.phone .ph-remove { display: flex; flex-direction: column; }
+.phone .ph-remove .ph-brush { width: auto; }
+
+/* Portrait: who, what and which are words, a row each that moves sideways */
+.phone .ph-portrait { box-sizing: border-box; width: 100%; padding: 0 12px; flex-wrap: wrap; gap: 2px 8px; }
+.phone .ph-words-row { flex: 1 0 100%; justify-content: flex-start; }
+.phone .ph-words-row .ph-act:not(.ph-whom) { flex: none; width: auto; min-width: 44px; padding: 0 12px; }
+.phone .ph-portrait :is(.ph-sided, c-slider) { flex: 1 0 0; width: auto; min-width: 0; }
+.phone .ph-portrait .ph-sided { flex-basis: 100%; }
+
+/* Markup: what the tool in hand has above, the tools below */
+.phone .ph-mk { flex-wrap: wrap; width: 100%; padding: 0 8px; }
+.phone .ph-mk-tools { order: 9; flex: 0 0 100%; flex-wrap: nowrap; justify-content: flex-start; overflow: auto hidden; scrollbar-width: none; }
+.phone .ph-mk-tools > :first-child { margin-left: auto; } .phone .ph-mk-tools > :last-child { margin-right: auto; } .phone .ph-mk-tools > * { flex: none; }
+.phone .ph-mk > .ph-ed-line { display: none; }
+.phone .ph-mk c-slider { flex: 1 1 0; width: auto; min-width: 0; padding: 0 6px; }
+
+/* a video's trimmer */
+.ph-trims.phone .ph-ed-stage { margin: 8px; }
+.ph-trims.phone .ph-trim { flex: 1; width: auto; margin: 0 4px; }
+/* both ends are on one bar; only the ends themselves are held */
+.phone .ph-trim c-slider { position: absolute; inset: 0 0 auto; width: auto; padding: 0; pointer-events: none; }
+
+/* on its side there is no height to spare: the tabs are in the top row, and
+   what the tool in hand has is beside the tools, in one line */
+@media (max-height: 500px) {
+  .ph-edit.phone { display: grid; grid-template: auto minmax(0, 1fr) auto / auto auto minmax(0, 1fr) auto; align-items: center; }
+  .pe-bar { display: contents; }
+  .pe-bar > :first-child { margin-left: 8px; } .pe-bar > :last-child { margin: 0 12px; }
+  .phone .ph-ed-parts { order: 0; grid-area: 1 / 3; height: 48px; border: 0; }
+  .phone .ph-ed-parts button { height: 48px; flex-direction: row; gap: 6px; }
+  .pe-bar > * { grid-row: 1; }
+  .phone .ph-ed-stage, .pe-tools { grid-column: 1 / -1; width: 100%; align-self: stretch; }
+  .pe-tools { flex-direction: row; align-items: center; max-height: 200px; }
+  .pe-tools > * { flex: 1 1 0; min-width: 0; }
+  .phone .pe-card, .phone .ph-shapes .ph-act, .phone .ph-mk-tools .ph-act { height: 52px; gap: 3px; }
+  .phone .ph-mk { flex-wrap: nowrap; } .phone .ph-mk-tools { flex: 1 1 40%; min-width: 0; }
+}

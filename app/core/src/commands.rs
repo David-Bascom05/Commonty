@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 pub const COMMANDS: &[&str] = &[
     "status",
     "list_things",
+    "find",
+    "findable",
     "open_thing",
     "open_pdf",
     "open_mail_pdf",
@@ -42,6 +44,7 @@ pub const COMMANDS: &[&str] = &[
     "org",
     "agent",
     "photos",
+    "open_fit",
     "movies",
     "music",
     "pages",
@@ -64,9 +67,12 @@ pub const COMMANDS: &[&str] = &[
     "people",
     "explain",
     "emoji",
+    "fonts",
     "files",
     "tv",
     "translate",
+    "reading",
+    "translation",
     "here",
 ];
 

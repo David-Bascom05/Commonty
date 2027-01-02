@@ -7,6 +7,7 @@ crate: pub mod engine
 crate: pub mod pack
 crate: pub mod tongues
 crate: pub use engine::
+crate: pub use guess::guess
 crate: pub use text::
 crate: pub use tongues::Tongue
 crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
@@ -41,24 +42,32 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64}
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
+crate::engine: impl Engine :: #[cfg(target_os = "android")] pub fn load_text(folder: &Path) -> Result<Engine, Error>
 crate::engine: impl Engine :: pub fn abandon(&self)
 crate::engine: impl Engine :: pub fn feed(&self, pcm: &[i16])
+crate::engine: impl Engine :: pub fn hears(&self) -> bool
 crate::engine: impl Engine :: pub fn load(folder: &Path) -> Result<Engine, Error>
 crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
+crate::engine: impl Engine :: pub fn text(translator: Box<dyn Translator>) -> Engine
 crate::engine: impl Engine :: pub fn unload(&self)
 crate::engine: impl Engine :: pub fn write(&self, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: impl Engine :: pub fn write_from(&self, from: Option<&Tongue>, to: &Tongue, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: impl Recogniser for Deaf
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
 crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
+crate::engine: pub fn room(need: u64) -> Result<(), Error>
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
 crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: pub trait Translator: Send :: fn write(&mut self, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
+crate::engine: pub trait Translator: Send :: fn write_from(&mut self, _from: &Tongue, to: &Tongue, source: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
+crate::guess: pub fn guess(s: &str) -> Option<&'static Tongue>
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub last: bool
@@ -111,6 +120,7 @@ crate::pack: impl Pack :: pub fn memory_mb(&self) -> u64
 crate::pack: impl Pack :: pub fn present(&self, folder: &Path) -> Result<(), Error>
 crate::pack: pub fn licence_text(licence: &str) -> Option<&'static str>
 crate::pack: pub fn pack() -> Pack
+crate::pack: pub fn text() -> Pack
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
@@ -153,4 +163,6 @@ crate::tongues: impl From<Lang> for &'static Tongue
 crate::tongues: impl Tongue
 crate::tongues: impl Tongue :: pub fn has(&self, s: &str) -> bool
 crate::tongues: impl Tongue :: pub fn of(code: &str) -> Option<&'static Tongue>
+crate::tongues: impl Tongue :: pub fn request(&self) -> String
+crate::tongues: impl Tongue :: pub fn request_from(&self, from: &Tongue) -> String
 crate::tongues: pub static TONGUES: &[Tongue]

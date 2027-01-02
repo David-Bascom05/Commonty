@@ -27,6 +27,8 @@ WALKED = {
     "commonty-app-device": ["settings", "files"],
     "commonty-app-files": ["files"],
     "commonty-app-photos": ["photos"],
+    # what pictures show, for the apps that have them
+    "commonty-app-looks": ["photos"],
     "commonty-app-movies": ["movies"],
     "commonty-app-mail": ["mail"],
     "commonty-app-git": ["git"],
@@ -34,6 +36,9 @@ WALKED = {
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-translate": ["translate"],
+    # what reads the text in an open picture, where one is open
+    "commonty-app-reading": ["photos", "files", "mail"],
+    "commonty-app-translation": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],

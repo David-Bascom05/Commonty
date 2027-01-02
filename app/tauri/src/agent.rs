@@ -263,9 +263,9 @@ impl Backend for AppBackend {
     fn grant_for(&self, q: &Question) -> Grant {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
-        // allowed again: its count of originals starts again
+        // allowed again: its counts of originals and edits start again
         let device = self.app.state::<Device>();
-        if let Some(o) = device.this_sitting().and_then(|s| commonty_app_photos::photos_agent::originals(&s)) { o.allowed(&q.program().key()); }
+        if let Some(s) = device.this_sitting() { commonty_app_photos::photos_agent::allowed(&s, &q.program().key()); }
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 
@@ -312,6 +312,7 @@ impl Backend for AppBackend {
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
             Service::Passwords => passwords(&self.app, &device, req, confirm),
+            Service::Translate => translate(&device, req),
         }
     }
 
@@ -345,7 +346,7 @@ impl Backend for AppBackend {
         if device.session().is_some() && !self.app.state::<Agent>().switch_on(&self.app, key) {
             return Err(off());
         }
-        if !device.app_on(key) {
+        if !app_on(&device, key) {
             return Err(format!("{0} is off in the Commonty app: Settings, Apps, {0}", s.name()));
         }
         Ok(())
@@ -373,11 +374,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Photos => "photos",
         Service::Computers => "computers",
         Service::Passwords => "passwords",
+        Service::Translate => "translate",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords, Service::Translate].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -472,6 +474,7 @@ impl agent_kept::Keep for AppKeep<'_> {
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
                 Ok(persons_files(c)
@@ -594,8 +597,24 @@ fn tell_browsers(on: bool) {
     }
 }
 
+/// Whether the service's app is on. Translating is every app's: the Translate
+/// app, which hears and is a phone's, may be off
+fn app_on(device: &Device, service: &str) -> bool {
+    service == "translate" || device.app_on(service)
+}
+
+/// A program's text, translated here: it is only ever text, in nothing that is
+/// kept, and no download begins for it
+fn translate(device: &Device, req: Request) -> Result<Reply, String> {
+    let Request::TranslateText { text, to, from } = req else { return Err("not a text to translate".into()) };
+    let text = zeroize::Zeroizing::new(text);
+    let made = commonty_app_translation::of(device)?.translate(&text, to.as_deref(), from.as_deref(), &mut |_| true)?;
+    Ok(Reply::Json(json!({ "text": made })))
+}
+
 fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::MailList { unread, sent, spam, label, text, limit } => {
             let filter = MailFilter { unread, sent, spam, label, text, ..Default::default() };
             // a program asks once: new mail is taken in first, if it can be
@@ -698,7 +717,7 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "site": q.site(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "people": photos && device.photos_has_people(),
                     "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
@@ -706,7 +725,7 @@ impl Agent {
                         && (*service == Service::Photos || self.kept.level(&AppKeep(app), program, *service) != commonty_agent::proto::Level::Ask)) })
         });
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
-            .map(|n| json!({ "name": n, "label": service_of(n).map(|s| s.name()), "on": on.iter().any(|x| x == n), "app": device.app_on(n) })).collect();
+            .map(|n| json!({ "name": n, "label": service_of(n).map(|s| s.name()), "on": on.iter().any(|x| x == n), "app": app_on(&device, n) })).collect();
         json!({
             "on": developer,
             "services": services,

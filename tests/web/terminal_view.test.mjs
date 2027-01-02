@@ -85,6 +85,24 @@ test("only the rows in view are on the page, their markup letters", async () => 
   t.close();
 });
 
+test("the rows are on the page in the order of the screen, as a screen reader reads them", async () => {
+  const { t, rows } = shown();
+  const inOrder = (what) => {
+    const tops = [...rows()].map((r) => parseFloat(r.style.top));
+    assert.deepEqual(tops, [...tops].sort((a, b) => a - b), what);
+  };
+  for (let i = 0; i < 60; i++) { await t.write(bytes(`n${i}\r\n`)); t.draw(); inOrder(`line ${i}`); }
+  t.view.scrollTop -= 7 * t.row;
+  t.view.dispatchEvent(new Event("scroll"));
+  t.draw();
+  inOrder("scrolled back");
+  await t.write(bytes("\x1b[H\x1b[J\x1b[3Jone\r\ntwo\r\n"));
+  t.draw();
+  inOrder("cleared");
+  assert.deepEqual([...rows()].map((r) => r.textContent).filter(Boolean), ["one", "two"]);
+  t.close();
+});
+
 test("what a person reads stays in place while more comes", async () => {
   const { t } = shown();
   await t.write(bytes(Array.from({ length: LIMITS.lines + 50 }, (_, i) => `n${i}\r\n`).join("")));

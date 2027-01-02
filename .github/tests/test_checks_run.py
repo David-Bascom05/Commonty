@@ -130,6 +130,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # the list of openly licensed photos the preview is filled with
+    "tests/photos/preview/list.py": "by hand: asks the collections' sites",
     # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
     "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # makes the recordings that tests/web/terminal.test.mjs reads

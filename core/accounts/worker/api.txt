@@ -496,6 +496,7 @@ crate::local: pub fn pump_forever(service: Arc<Mutex<Service>>, mail: String)
 crate::local: pub fn serve(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service>>)>
 crate::local: pub fn serve_ahead(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service>>, Arc<AtomicU64>)>
 crate::local: pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<SocketAddr>
+crate::local: pub fn serve_kept(listen: &str, file: std::path::PathBuf, owner: commonty_accounts_core::log::Key, admins: Vec<String>, names: ed25519_dalek::SigningKey) -> std::io::Result<SocketAddr>
 crate::mailside: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target
 crate::mailside: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target :: Event(u64)
 crate::mailside: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target :: Publish(u64)

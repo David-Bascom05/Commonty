@@ -163,9 +163,10 @@ export function copyDetails(f) {
 }
 
 // what stands after an error's words: Try again where nobody answered and it
-// can be, and Copy details. `inPage`: not in a toast; `did`: once pressed
-export function beside(f, { inPage = true, did = null } = {}) {
-  const retry = f.kind === "connection" ? again(f, inPage) : null;
+// can be, and Copy details. `inPage`: not in a toast; `did`: once pressed;
+// `retry`: the page's own way to try again, whatever it was
+export function beside(f, { inPage = true, did = null, retry: own = null } = {}) {
+  const retry = own ?? (f.kind === "connection" ? again(f, inPage) : null);
   return [retry ? el("button", { type: "button", className: "c-again", text: "Try again", onclick: (e) => { e.stopPropagation(); did?.(); retry(); } }) : null, copyDetails(f)].filter(Boolean);
 }
 

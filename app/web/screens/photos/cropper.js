@@ -8,7 +8,8 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { turned } from "./frame.js";
 import { whole, tidy, shape, resizedCrop, movedCrop, scaledCrop, shaped, grabbed, pixels } from "./crop.js";
 
-const RATIOS = [["Free", 0], ["Original", -1], ["Square", 1, "1:1"], ["4:3", 4 / 3], ["3:2", 3 / 2], ["16:9", 16 / 9]];
+const RATIOS = [["Free", 0], ["Original", -1], ["Square", 1, "1:1"], ["4:5", 5 / 4], ["4:3", 4 / 3], ["3:2", 3 / 2], ["16:9", 16 / 9]];
+const STANDS = "4:5"; // the one that is upright, whatever the photo is
 
 export function cropper(ed) {
   const { stage } = ed;
@@ -44,7 +45,7 @@ export function cropper(ed) {
     letGo();
     const s = ed.recipe.crop ? pixels(ed.src, ed.recipe) : size();
     ratio = name;
-    tall = name !== "Original" && s.h > s.w;
+    tall = name === STANDS || (name !== "Original" && s.h > s.w);
     if (name === "Free") { show(); return; }
     to(shaped(wanted ?? crop(), value(), size()));
   }
@@ -67,7 +68,7 @@ export function cropper(ed) {
     const s = size(), out = pixels(ed.src, ed.recipe), upright = ratio === "Free" ? false : tall;
     for (const b of picks) {
       b.ariaPressed = String(b.value === ratio);
-      const v = b.ratio < 0 ? s.w / s.h : b.ratio || 1.25, r = upright && b.ratio ? 1 / v : v;
+      const v = b.ratio < 0 ? s.w / s.h : b.ratio || 1.25, r = b.ratio && (b.value === ratio ? upright : upright || b.value === STANDS) ? 1 / v : v;
       b.mark.style.width = `${Math.round(18 * Math.min(1, r))}px`;
       b.mark.style.height = `${Math.round(18 * Math.min(1, 1 / r))}px`;
     }
@@ -149,5 +150,5 @@ export function cropper(ed) {
   let pinched = 1;
   hear("gesturestart", (e) => { e.preventDefault(); pinched = 1; });
   hear("gesturechange", (e) => { e.preventDefault(); by(e.scale / pinched, e); pinched = e.scale; });
-  return { cut, tools, show, by, let: letGo, forget() { wanted = null; } };
+  return { cut, tools, swap, show, by, let: letGo, forget() { wanted = null; } };
 }

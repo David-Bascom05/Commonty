@@ -14,6 +14,8 @@ crate: #[derive(Debug)] pub enum Error :: NotUploaded(String)
 crate: #[derive(Debug)] pub enum Error :: OnItsWay(String)
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: #[derive(Debug)] pub enum Error :: Tampered(&'static str)
+crate: impl Error
+crate: impl Error :: pub fn not_asked(&self) -> bool
 crate: impl From<std::io::Error> for Error
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
@@ -335,10 +337,12 @@ crate::boxes: pub const FEATURE_CHECKPOINTS: u64
 crate::boxes: pub const FEATURE_KINDS: u64
 crate::boxes: pub const FEATURE_RECORDS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
+crate::boxes: pub fn as_behind<T>(behind: bool, f: impl FnOnce() -> T) -> T
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
+crate::boxes: pub fn behind() -> bool
 crate::boxes: pub fn carried() -> Carried
 crate::boxes: pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T
-crate::boxes: pub fn carry_with(f: fn() -> Carried)
+crate::boxes: pub fn carry_with(f: fn() -> Option<std::sync::Arc<dyn Carry>>)
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
 crate::boxes: pub fn gave_way(e: &io::Error) -> bool
@@ -351,6 +355,7 @@ crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
 crate::boxes: pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>>
 crate::boxes: pub fn unasked(why: String) -> io::Error
+crate::boxes: pub struct Carried
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
@@ -654,6 +659,7 @@ crate::client: impl Client :: pub fn held_at(&self, place: u64) -> u64
 crate::client: impl Client :: pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error>
 crate::client: impl Client :: pub fn history_alert(h: &HistoryUse, min_bytes: u64, percent: u64) -> Option<String>
 crate::client: impl Client :: pub fn history_use(&self) -> HistoryUse
+crate::client: impl Client :: pub fn hold(&mut self, place: u64, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn home_label(&self, name: &str) -> String
 crate::client: impl Client :: pub fn init(dir: &Path, device_name: &str) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn init_keys_with(dir: &Path, device_name: &str, keys: &Keys, device: Arc<dyn DeviceKey>, fleet: FleetConfig) -> Result<Client, Error>
@@ -2562,6 +2568,10 @@ crate::retention_rpc: #[cfg(not(target_os="linux"))] pub fn custody_usage(_root:
 crate::retention_rpc: #[cfg(not(unix))] pub fn usage(_store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path) -> io::Result<BTreeMap<String, u64>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
+crate::retention_rpc: #[cfg(unix)] impl Drop for Place
+crate::retention_rpc: #[cfg(unix)] impl Drop for Turn<'_>
+crate::retention_rpc: #[cfg(unix)] impl Places
+crate::retention_rpc: #[cfg(unix)] impl Turns
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, readers:Vec<u32>) -> io::Result<()>
@@ -2913,8 +2923,12 @@ crate::unsent: impl Known
 crate::unsent: pub fn files_alone(dir: &Path) -> Option<[usize; 2]>
 crate::usage_index: impl Cache
 crate::usage_index: impl Drop for Cache
+crate::usage_index: impl Drop for Hold<'_>
 crate::usage_index: impl Drop for Index
 crate::usage_index: impl Index
+crate::usage_index: impl Slot
+crate::usage_index: impl std::ops::Deref for Hold<'_>
+crate::usage_index: impl std::ops::DerefMut for Hold<'_>
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub count: u64
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub done: u64

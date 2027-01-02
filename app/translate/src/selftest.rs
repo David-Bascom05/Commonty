@@ -40,7 +40,7 @@ pub fn run(dir: PathBuf) {
             std::thread::spawn(work);
             true
         };
-        let t = &mic::with(dir, Box::new(aside), Box::new(|| ()));
+        let t = &mic::with(dir, Box::new(aside), Box::new(|| ()), None);
         if !wait("on the screen", android::in_front) || !talk(t) {
             return;
         }

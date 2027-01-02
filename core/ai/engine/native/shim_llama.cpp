@@ -39,6 +39,9 @@ struct ce_llama {
     std::vector<ce_start> starts;
     // the newest was not given out yet
     bool fresh = false;
+    // the fixed beginning of `ce_llama_write`, which the model's memory begins with, and its tokens
+    std::string before;
+    int before_n = 0;
 };
 
 static bool g_backends = false;
@@ -118,6 +121,8 @@ void ce_llama_forget(ce_llama * l) {
     std::fill(l->seen.begin(), l->seen.end(), 0);
     l->seen.clear();
     l->seen_own.clear();
+    l->before.clear();
+    l->before_n = 0;
     no_base(l);
 }
 
@@ -452,6 +457,44 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         l->seen_own.append(text.size(), 0);
         no_base(l);
     }
+    return end;
+}
+
+// What a model that is no chat writes after `before`, `words`, `after`, always the likeliest. The two around are ours, with
+// the model's own marks; `words` are a person's, and a mark spelled out in them is only words. `before` is the same in many
+// calls: the model keeps it, and nothing else, for the next. Its template is not asked: llama.cpp takes Hy-MT2's for another's.
+// Returns as `ce_llama_answer`.
+int ce_llama_write(ce_llama * l, const char * before, const char * words, int n_words, const char * after, int max_new, ce_said said, void * to) {
+    if (!l || !before || !*before || !words || n_words < 0 || !after || max_new <= 0 || !said) return -1;
+    auto cut = [&](const char * s, int n, bool marks, std::vector<llama_token> & out) {
+        std::vector<llama_token> t(n + 8);
+        const int k = llama_tokenize(l->vocab, s, n, t.data(), (int) t.size(), false, marks);
+        if (k > 0) out.insert(out.end(), t.begin(), t.begin() + k);
+        return k >= 0;
+    };
+    const auto read = [&](std::vector<llama_token> & t) { return t.empty() || llama_decode(l->ctx, llama_batch_get_one(t.data(), (int) t.size())) == 0; };
+    if (l->before != before) {
+        ce_llama_forget(l);
+        std::vector<llama_token> t;
+        if (!cut(before, (int) std::strlen(before), true, t) || (int) t.size() >= (int) llama_n_ctx(l->ctx) || !read(t)) { ce_llama_forget(l); return -1; }
+        l->before = before;
+        l->before_n = (int) t.size();
+    }
+    std::vector<llama_token> t;
+    if (!cut(words, n_words, false, t) || !cut(after, (int) std::strlen(after), true, t) || t.empty()) return -1;
+    const int room = (int) llama_n_ctx(l->ctx) - l->before_n - (int) t.size();
+    if (room < 64) return -2;
+    max_new = std::min(max_new, room);
+    int end = said(to, "", 0, 0, (int) t.size()) ? 2 : read(t) ? 1 : -1;
+    for (int i = 0; i < max_new && end == 1; i++) {
+        llama_token next = llama_sampler_sample(l->smpl, l->ctx, -1);
+        if (llama_vocab_is_eog(l->vocab, next)) { end = 0; break; }
+        const std::string piece = ce_piece(l->vocab, next);
+        if (said(to, piece.data(), (int) piece.size(), 0, 0)) { end = 2; break; }
+        if (llama_decode(l->ctx, llama_batch_get_one(&next, 1)) != 0) end = -1;
+    }
+    // the words go, `before` stays
+    if (end < 0 || !llama_memory_seq_rm(llama_get_memory(l->ctx), 0, l->before_n, -1)) ce_llama_forget(l);
     return end;
 }
 

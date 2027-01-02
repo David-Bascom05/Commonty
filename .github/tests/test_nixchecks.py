@@ -69,7 +69,7 @@ class Build(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             fake = pathlib.Path(d, "python3")
             for part, red, wants in (("rest", ".github/tests", 1), ("rest", ".github/storage", 1), ("rest", "nixchecks", 1), ("rest", "none", 0),
-                                     ("friends", ".github/tests", 0), ("friends", "nixchecks", 1)):
+                                     ("workers", ".github/tests", 0), ("workers", "nixchecks", 1)):
                 fake.write_text(f"#!/bin/sh\ncase \"$*\" in *{red}*) exit 1;; esac\n")
                 fake.chmod(0o755)
                 ended = subprocess.run(["bash", "-e", "-c", step], capture_output=True, cwd=d,

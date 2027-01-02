@@ -9,6 +9,8 @@ rust-version = "1.92"
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+# what the pictures show (pictures.rs)
+commonty-app-looks = { path = "../looks" }
 commonty-power = { path = "../../core/power" }
 commonty-storage = { path = "../../core/storage/store" }
 # Excel's files changed (sheets.rs)
@@ -26,5 +28,7 @@ zeroize = "1"
 
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-looks = { path = "../looks", features = ["testing"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 libc = "0.2"
 tempfile = "3"

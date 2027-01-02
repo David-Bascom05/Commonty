@@ -109,14 +109,25 @@ impl Users {
     }
 
     /// Preserve the authority-generated challenge for independent retention admission.
-    pub fn content_gate_challenge(&self,namespace:&Namespace,nonce:&[u8;32])->Result<Gate,String> {
+    pub fn content_gate_challenge(&self,namespace:&Namespace,nonce:&[u8;32])->Result<Gate,String> { self.gate(namespace,nonce,None) }
+
+    fn gate(&self,namespace:&Namespace,nonce:&[u8;32],object:Option<String>)->Result<Gate,String> {
         let names=self.names_key.lock().unwrap_or_else(|e|e.into_inner()).ok_or("the fleet has no pinned users names key")?;
-        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce), object: None };
+        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce), object };
         let answer = self.raw("POST", "/v1/content/gate", json!(query).to_string().as_bytes())?;
         let gate: Gate = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         let now = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
         gate.verify(&self.owner(), &names, &query, now).map_err(|e| e.message())?;
         Ok(gate)
+    }
+
+    /// Whether the namespace's references name this object of the personal
+    /// space `storage` now: what a box asks before it serves it to a reader
+    /// (shared-content.md, Who reads and writes, rule 8).
+    pub fn content_granted(&self, namespace: &Namespace, storage: &Key, object: &Key) -> Result<bool, String> {
+        let mut nonce = [0; 32];
+        getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+        self.gate(namespace, &nonce, Some(format!("{}/{}", hex::encode(storage), hex::encode(object)))).map(|g| g.granted)
     }
 
     /// Name the reader key made from the current content key (shared-content.md,

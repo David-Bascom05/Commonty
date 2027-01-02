@@ -1,0 +1,30 @@
+[package]
+name = "commonty-app-translation"
+description = "Translating text, for every app: the model files, the one engine in memory, and a text in and its translation out (docs/design/translator-app.md, Translating in every app)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+# how much room the disk has
+commonty-storage = { path = "../../core/storage/store" }
+# the engine, its list of files and the languages
+commonty-translate = { path = "../../core/translate" }
+serde_json = "1"
+# the model files, from the one address they come from (files.rs)
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = "1"
+
+# on a computer the model runs in the engine's own process, as AI's do (computer.rs)
+[target.'cfg(target_os = "linux")'.dependencies]
+commonty-ai-device = { path = "../../core/ai/device" }
+commonty-ai-runtime = { path = "../../core/ai/runtime" }
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-translate = { path = "../../core/translate", features = ["stand-in"] }
+sha2 = "0.10"
+tempfile = "3"

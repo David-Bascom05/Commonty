@@ -37,7 +37,11 @@ impl Fetch for Https {
         if from > 0 {
             req = req.header("Range", format!("bytes={from}-"));
         }
-        let resp = req.call().map_err(std::io::Error::other)?;
+        let resp = req.call().map_err(|e| match e {
+            // the list names a file that is not there (yet)
+            ureq::Error::StatusCode(404 | 410) => std::io::Error::new(std::io::ErrorKind::NotFound, "the file is not there to download"),
+            e => std::io::Error::other(e),
+        })?;
         let partial = resp.status().as_u16() == 206;
         let mut body: Box<dyn Read + Send> = Box::new(resp.into_body().into_reader());
         if from > 0 && !partial {

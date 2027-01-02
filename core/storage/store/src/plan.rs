@@ -151,6 +151,7 @@ impl FilePlan {
                 let r = &self.ctx.reader;
                 match r.bundle_range(stripe, c.offset, c.sealed as u64) {
                     Ok(b) => b,
+                    Err(e) if e.not_asked() => return Err(e),
                     // the pieces moved since the plan was made: the boxes' word on where
                     Err(_) => r.bundle_range(&r.fresher(stripe), c.offset, c.sealed as u64)?,
                 }
@@ -187,7 +188,7 @@ impl Client {
             naming: *self.ring.naming(),
             cache: self.dir.join("cache"),
             renamed: self.renamed.clone(),
-            reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()),
+            reader: crate::shared::RefReader::with_headers(self.signers().owner, self.stores.clone(), self.headers.clone()),
             dir: self.dir.clone(),
             here: self.here.clone(),
         })

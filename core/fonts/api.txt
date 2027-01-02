@@ -1,0 +1,110 @@
+# commonty-fonts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug)] pub enum Bytes
+crate: #[derive(Clone, Debug)] pub enum Bytes :: Here(&'static[u8])
+crate: #[derive(Clone, Debug)] pub enum Bytes :: Read(Arc<[u8]>)
+crate: impl Shelf for Bare
+crate: impl std::ops::Deref for Bytes
+crate: pub fn bytes(id: &str, weight: u16, shelf: &dyn Shelf) -> Option<Bytes>
+crate: pub struct Bare
+crate: pub trait Shelf
+crate: pub trait Shelf :: fn read(&self, id: &str, file: &str) -> Option<Arc<[u8]>>
+crate: pub use draw::
+crate: pub use lay::
+crate: pub use list::
+crate: pub use own::
+crate::draw: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Ink
+crate::draw: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Ink :: pub color: [u8; 4]
+crate::draw: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Ink :: pub ground: Option<([u8; 4], f32, f32)>
+crate::draw: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Ink :: pub outline: Option<([u8; 4], f32)>
+crate::draw: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Ink :: pub shadow: Option<([u8; 4], f32, f32, f32)>
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub height: u32
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub left: i32
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub rgba: Vec<u8>
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub top: i32
+crate::draw: #[derive(Clone, Debug, Default, PartialEq)] pub struct Drawn :: pub width: u32
+crate::draw: pub fn draw(laid: &Laid, ink: &Ink, degrees: f32) -> Result<Drawn, String>
+crate::draw: pub fn fill(steps: &[Step], w: usize, h: usize) -> Vec<f32>
+crate::draw: pub fn grown(cover: &[f32], w: usize, h: usize, r: f32) -> Vec<f32>
+crate::draw: pub fn soft(a: &mut[f32], w: usize, h: usize, sigma: f32)
+crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align
+crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Left
+crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Middle
+crate::lay: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Align :: Right
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Close
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Cubic(f32, f32, f32, f32, f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Line(f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: Quad(f32, f32, f32, f32)
+crate::lay: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Step :: To(f32, f32)
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub height: f32
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub instead: Option<&'static str>
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub missing: Vec<char>
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub wanted: Vec<&'static str>
+crate::lay: #[derive(Clone, Debug, Default)] pub struct Laid :: pub width: f32
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a>
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub align: Align
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub curve: f32
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub font: &'a str
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub line: f32
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub size: f32
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub spacing: f32
+crate::lay: #[derive(Clone, Debug, PartialEq)] pub struct Style<'a> :: pub weight: u16
+crate::lay: impl OutlineBuilder for Pen<'_>
+crate::lay: impl Pen<'_>
+crate::lay: impl Step
+crate::lay: impl Step :: pub fn map(self, f: impl Fn(f32, f32) -> (f32, f32)) -> Step
+crate::lay: pub const MOST: usize
+crate::lay: pub fn lay(text: &str, style: &Style, shelf: &dyn Shelf) -> Result<Laid, String>
+crate::list: #[derive(Clone, Copy, Debug)] pub enum Where
+crate::list: #[derive(Clone, Copy, Debug)] pub enum Where :: Fetched { size: u64, sha256: &'static str }
+crate::list: #[derive(Clone, Copy, Debug)] pub enum Where :: Here(&'static[u8])
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family :: pub files: &'static[File]
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family :: pub id: &'static str
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family :: pub kind: Kind
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family :: pub name: &'static str
+crate::list: #[derive(Clone, Copy, Debug)] pub struct Family :: pub scripts: &'static[Script]
+crate::list: #[derive(Clone, Copy, Debug)] pub struct File
+crate::list: #[derive(Clone, Copy, Debug)] pub struct File :: pub at: Where
+crate::list: #[derive(Clone, Copy, Debug)] pub struct File :: pub name: &'static str
+crate::list: #[derive(Clone, Copy, Debug)] pub struct File :: pub weights: (u16, u16)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Brush
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Comic
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Condensed
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Handwriting
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Poster
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Rounded
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Sans
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Serif
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Typewriter
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Arabic
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Chinese
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Cyrillic
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Greek
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Hebrew
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Japanese
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Korean
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Script :: Latin
+crate::list: impl Family
+crate::list: impl Family :: pub fn file(&self, weight: u16) -> &'static File
+crate::list: impl Family :: pub fn weight(&self, weight: u16) -> u16
+crate::list: impl Family :: pub fn weights(&self) -> (u16, u16)
+crate::list: impl Kind
+crate::list: impl Kind :: pub fn name(self) -> &'static str
+crate::list: impl Script
+crate::list: impl Script :: pub fn name(self) -> &'static str
+crate::list: pub const PUBLIC_SANS: &[u8]
+crate::list: pub const RELEASE: &str
+crate::list: pub fn families() -> &'static[Family]
+crate::list: pub fn family(id: &str) -> Option<&'static Family>
+crate::own: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Own
+crate::own: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Own :: pub name: String
+crate::own: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Own :: pub weights: (u16, u16)
+crate::own: impl Count
+crate::own: impl OutlineBuilder for Count
+crate::own: pub const OWN_MOST: usize
+crate::own: pub fn check(b: &[u8]) -> Result<Own, String>

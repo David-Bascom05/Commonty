@@ -107,6 +107,8 @@
           android-apk = android.release;
           # the same for a TV whose Android is 32-bit
           android-tv-apk = android.tv;
+          # the engine's small networks on a phone's processor (app/android.nix)
+          android-nets = android.nets;
           # after changing app/android's dependencies (app/android.nix)
           android-deps-update = android.depsUpdate;
         }
@@ -119,6 +121,15 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          # the app on made-up photos, with no network (tests/photos/preview)
+          preview = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.callPackage ./tests/photos/preview/run.nix {
+                inherit (self.packages.${system}) commonty-app;
+              }
+            );
+          };
           cargo-nix = {
             type = "app";
             program = pkgs.lib.getExe (

@@ -38,6 +38,22 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// One app's answer to the one search (docs/design/search.md), and the apps
+/// that can be asked. Each is asked by itself: a slow one holds up no other
+#[tauri::command(async)]
+pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String> {
+    device.in_one_sitting(|| commonty_app_device::find::find(&device, asked))
+}
+
+#[tauri::command(async)]
+pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String> {
+    device.in_one_sitting(|| {
+        // (asked as the field is chosen: what reads the words starts)
+        commonty_app_device::find::ready(&device);
+        Ok(commonty_app_device::find::apps(&device))
+    })
+}
+
 /// A file of this device shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
@@ -760,9 +776,9 @@ pub fn agent(
         Do::TurnOff => {
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, albums, level } => {
-            // for Photos, how much the person chose: read unless they said add
-            let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
+        Do::Answer { id, allow, write, edit, albums, people, level } => {
+            // for Photos, how much the person chose: read unless they said add or edit
+            let grant = write.map(|write| commonty_agent::proto::Grant { write, edit: edit == Some(true), albums: albums.clone(), people });
             // a login that asks for the PIN (extension.md): the Allow is the PIN
             let proved = allow && agent.proof(id);
             if proved {
@@ -882,6 +898,14 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // the person picks files in the system's dialog, here: the window
         // never names a file to read
+        // People's model of one's own (photos_people_model.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("peopleModelGive") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(file) = app.dialog().file().set_title("A model for faces").add_filter("ONNX", &["onnx"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(serde_json::Value::Null) };
+            commonty_app_photos::photos_people_model::give(&device, &Picked::at(file))
+        }
         #[cfg(not(target_os = "android"))]
         Some("add") => {
             use tauri_plugin_dialog::DialogExt;
@@ -895,6 +919,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
+        // a memory's video with music: a file the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("memoryVideo") if action["music"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Music for the video").add_filter("Music", &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "aiff"]).blocking_pick_file();
+            let Some(music) = picked.and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "started": false })) };
+            commonty_app_photos::photos_film::start(&device, &action, Some(music))
+        }
         // several at once: into a folder the person picks
         #[cfg(not(target_os = "android"))]
         Some("download") if action["ids"].is_array() => {
@@ -903,6 +936,24 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let Some(to) = app.dialog().file().set_title("Save the photos").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
             let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
             Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        // every page of a collage as a picture of its own (photos_collage.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["collage"].is_string() && action["pages"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the pages").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = commonty_app_photos::photos_collage::pages_to(&device, &action, &to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        // a collage's video, with music the person picks here
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["collage"].is_string() && action["music"] == true => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Music for the video").add_filter("Music", &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "aiff"]).blocking_pick_file();
+            let Some(music) = picked.and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "saved": false })) };
+            crate::save::save(&app, &device.photos_download_name(&action)?, |f| crate::save::all(f, &commonty_app_photos::photos_collage::film_with(&device, &action, &music)?))
         }
         #[cfg(not(target_os = "android"))]
         Some("downloadState") => device.photos_download_state(),
@@ -973,18 +1024,44 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let d = app.dialog().file();
             let picked: Vec<std::path::PathBuf> = match what.as_str() {
                 "folders" => d.set_title("Folders with the Ente originals").blocking_pick_folders().unwrap_or_default(),
-                "takeout" => d.set_title("The Takeout folder").blocking_pick_folder().into_iter().collect(),
+                "takeout" => d.set_title("The parts of the Takeout export").add_filter("Takeout", &["zip", "tgz", "gz"]).blocking_pick_files().unwrap_or_default(),
+                "takeoutFolder" => d.set_title("The folder the Takeout export is in").blocking_pick_folder().into_iter().collect(),
+                "own" => d.set_title("The zips Commonty exported").add_filter("Zip", &["zip"]).blocking_pick_files().unwrap_or_default(),
+                "ownFolder" => d.set_title("The folder they were unpacked in").blocking_pick_folder().into_iter().collect(),
                 "records" => d.set_title("Ente's records (results.jsonl)").blocking_pick_file().into_iter().collect(),
                 "dump" => d.set_title("Ente's database dump").blocking_pick_file().into_iter().collect(),
-                _ => return Err("pick folders, takeout, records or dump".into()),
+                _ => return Err("pick folders, takeout, records, dump or an export".into()),
             }.into_iter().filter_map(|p| p.into_path().ok()).collect();
-            Ok(device.photos_import_picked(&what, picked))
+            Ok(device.photos_import_picked(what.strip_suffix("Folder").unwrap_or(&what), picked))
+        }
+        Some("importStop") => device.photos_import_stop(),
+        #[cfg(not(target_os = "android"))]
+        Some("exportPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = match crate::agenttest::picked(true) {
+                Some(there) => there.into_iter().next(),
+                None => app.dialog().file().set_title("The folder the zips go to").blocking_pick_folder().and_then(|p| p.into_path().ok()),
+            };
+            commonty_app_photos::photos_export::picked(&device, picked)
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(what) if what.starts_with("export") => commonty_app_photos::photos_export::asked(&device, what, &action, &pin),
+        Some("importAgain") => {
+            device.photos_unlocked()?;
+            device.behind("photos", |s| match s.device().photos_import_again() {
+                Ok(found) => s.device().photos_import_run(found),
+                Err(e) => s.device().photos_import_failed(&e),
+            });
+            Ok(serde_json::json!({ "ok": true }))
         }
         Some("importStart") => {
             device.photos_unlocked()?;
             let source = action["source"].as_str().unwrap_or_default().to_string();
+            device.photos_import_choose(action["trash"] == true, action["partner"] != false);
             device.behind("photos", move |s| {
                 let device = s.device();
+                if source == "own" { return commonty_app_photos::photos_import_own::start(device); }
                 match device.photos_import_plan(&source, pin) {
                     Ok(found) => device.photos_import_run(found),
                     Err(e) => device.photos_import_failed(&e),
@@ -1059,6 +1136,10 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         _ => device.music(&app, &action, &pin),
     })
 }
+
+/// What fits a part of a text read in a picture, pressed by the person (docs/design/photos-text.md)
+#[tauri::command(async)]
+pub fn open_fit(app: tauri::AppHandle, device: State<'_, Device>, asked: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| crate::fits_open::open(&app, &asked)) }
 
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
@@ -1394,6 +1475,12 @@ pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
     device.emoji(&action)
 })}
 
+/// The fonts every app shares and the person's own (docs/design/app.md, Fonts)
+#[tauri::command(async)]
+pub fn fonts(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.fonts(&action)
+})}
+
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]
@@ -1511,6 +1598,25 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
 pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     use crate::backups::BackupsExt;
     device.backups(&app, &action)
+})}
+
+/// Reading the text in an open picture, for every app (app/reading)
+#[tauri::command(async)]
+pub fn reading(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let reader = commonty_app_reading::of(&device)?;
+    // a page of an open PDF that has no words of its own: a scan
+    if action["do"] == "page" {
+        return reader.shown(&action, || crate::pdf::page(&device, &action));
+    }
+    reader.handle(&action)
+})}
+
+/// Translating a text, for every app (app/translation)
+#[tauri::command(async)]
+pub fn translation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    commonty_app_translation::of(&device)?.handle(&action)
 })}
 
 /// The live translator (app/translate), on a phone so far

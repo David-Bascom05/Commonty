@@ -1,6 +1,7 @@
 //! An entry or an album as two devices left it, joined field by field from
 //! what both were made from, so a favourite on the phone and a caption typed
 //! on the computer are both kept. Fields this version does not know are kept.
+use commonty_photos_core::copies;
 use commonty_photos_core::library::{Album, Details, Item};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
@@ -50,17 +51,39 @@ fn greater(x: Option<&Value>, y: Option<&Value>) -> Option<Value> {
     if text(x) >= text(y) { x.cloned() } else { y.cloned() }
 }
 
+fn dates(was: Option<&Value>, x: Option<&Value>, y: Option<&Value>) -> Option<Value> {
+    use commonty_photos_core::dates::{join, Dates};
+    let read = |v: Option<&Value>| v.and_then(|v| serde_json::from_value::<Dates>(v.clone()).ok());
+    match (read(x), read(y)) {
+        (Some(a), Some(b)) => serde_json::to_value(join(read(was).as_ref(), &a, &b)).ok(),
+        _ => greater(x, y),
+    }
+}
+
 /// Two copies of an entry. A field both changed is the later device's; one
-/// both changed whether it is in Trash stays out of it.
+/// both changed whether it is in Trash stays out of it. Where they hold
+/// different files, the file and its edit are one field: an edit belongs to
+/// the file it was drawn on.
 pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let changed = |x: &[u8]| serde_json::from_slice::<Item>(x).ok().map(|i| i.changed);
     let (at, bt) = (changed(a)?, changed(b)?);
-    join::<Item>(base, a, b, |key, _, x, y| match () {
+    let all = join::<Item>(base, a, b, |key, was, x, y| match () {
+        // what each device said of when and where: none of it is lost
+        _ if key == "dates" => dates(was, x, y),
         _ if key == "trashed" && [x, y].contains(&Some(&Value::Null)) => Some(Value::Null),
         _ if at > bt => x.cloned(),
         _ if bt > at => y.cloned(),
         _ => greater(x, y),
-    })
+    })?;
+    let (fa, fb) = (fields::<Item>(a)?, fields::<Item>(b)?);
+    if fa.get("content") == fb.get("content") { return Some(all); }
+    let was = match base { Some(x) => Some(copies::file_of(&fields::<Item>(x)?)), None => None };
+    let (x, y) = (copies::file_of(&fa), copies::file_of(&fb));
+    let (won, lost) = if was.as_ref() == Some(&y) { (x, None) } else if was.as_ref() == Some(&x) { (y, None) }
+        else if (at, x.to_string()) >= (bt, y.to_string()) { (x, Some(y)) } else { (y, Some(x)) };
+    let mut out: Fields = serde_json::from_slice(&all).ok()?;
+    copies::with_file(&mut out, &won, lost.as_ref(), [&fa, &fb]);
+    serde_json::to_vec(&out).ok()
 }
 
 /// Two copies of an album's details: a field one changed is its value

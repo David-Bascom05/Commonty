@@ -71,6 +71,11 @@ pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(),
     }
 }
 
+/// After a change: a draft stays with a photo that is hidden or in Trash.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    if a.now == crate::photos_after::Now::Gone { tidy(&a.lib.read()) } else { Ok(()) }
+}
+
 /// Those of photos deleted for good go.
 pub fn tidy(lib: &Photos) -> Result<(), String> { keep(lib, &[0; 32], None) }
 

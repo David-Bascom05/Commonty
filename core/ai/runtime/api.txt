@@ -1,8 +1,10 @@
 # commonty-ai-runtime: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn cores() -> u32
 crate: pub fn sha256_hex(bytes: &[u8]) -> String
+crate: pub fn sha256_of(from: &mut dyn std::io::Read) -> std::io::Result<String>
 crate: pub mod asr_lang
 crate: pub mod backend
+crate: pub mod bring
 crate: pub mod fetch
 crate: pub mod list
 crate: pub mod sched
@@ -62,6 +64,7 @@ crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub e
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Read { messages: Vec<Message>, limits: Limits }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Speak { text: String, voice: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Transcribe { pcm: Vec<f32>, languages: Vec<String>, context: Vec<String>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Write { before: String, words: String, after: String, max_output: u32 }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Image { mime: String, data: String }
 crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Text { text: String }
@@ -117,6 +120,12 @@ crate::backend: pub trait Backend: Send + Sync :: fn hurry(&self)
 crate::backend: pub trait Backend: Send + Sync :: fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error>
 crate::backend: pub trait Backend: Send + Sync :: fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
 crate::backend: pub trait Backend: Send + Sync :: fn unload(&self)
+crate::bring: #[derive(Debug)] pub enum Not
+crate::bring: #[derive(Debug)] pub enum Not :: Failed(Error)
+crate::bring: #[derive(Debug)] pub enum Not :: Now
+crate::bring: impl Read for Until<'_>
+crate::bring: pub fn bring(store: &Store, files: &[ModelFile], source: &dyn Fetch, go: &(dyn Fn() -> bool + Sync), told: &mut dyn FnMut(u64)) -> Result<(), Not>
+crate::bring: pub fn lacking(store: &Store, files: &[ModelFile]) -> u64
 crate::fetch: impl Default for Https
 crate::fetch: impl Fetch for Https
 crate::fetch: impl Read for Stoppable

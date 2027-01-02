@@ -254,14 +254,43 @@ window.__layoutCheck = (scope = document.body) => {
     const own = high();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
     parts.forEach((e, i) => { if (are[i] < own[i] - 1) out.add(`pressed flat: ${say(e)} is ${Math.round(are[i])} high, its own height is ${Math.round(own[i])}`); });
+    // on a phone the tools leave the photo its room, and all of it is seen
+    const [stage, strip, photo] = [".ph-ed-stage", ".ph-ed-strip", ".ph-ed-frame"].map((q) => editor.querySelector(q));
+    if (innerWidth <= 412 && innerHeight >= 800 && stage && strip && photo && shown(strip)) {
+      const s = stage.getBoundingClientRect(), p = photo.getBoundingClientRect(), end = strip.getBoundingClientRect().top;
+      if (end - s.top < s.height * 0.45) out.add(`the photo has ${Math.round(end - s.top)} of the editor's ${Math.round(s.height)}`);
+      if (!stage.classList.contains("zoomed") && (p.left < -1 || p.right > innerWidth + 1 || p.top < s.top - 1 || p.bottom > end + 1)) out.add("the tools cover the photo that is edited");
+    }
+  }
+
+  // on a phone the whole photo is seen while a tool is used: above the tools,
+  // with 200 px for it, over a keyboard too (a strip of 84 px was left of it)
+  const photo = editor?.querySelector(".ph-ed-stage:not(.zoomed) .ph-ed-frame"), tools = editor?.querySelector(".ph-ed-strip");
+  if (photo && tools && shown(photo) && shown(tools) && window.innerWidth < 560 && window.innerHeight >= 560) {
+    const [p, t, st] = [photo, tools, photo.closest(".ph-ed-stage")].map((e) => e.getBoundingClientRect());
+    if (p.top < st.top || p.left < st.left || p.right > st.right || p.bottom > t.top) out.add("the photo is not seen whole over its tools");
+    if (t.top - st.top < 199) out.add(`the photo has ${Math.round(t.top - st.top)} px over its tools`);
   }
 
   // a menu or pop-up past the window's sides
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    // the small photos under an open one run on past both sides, cut by their
+    // strip, which is itself looked at here
+    if (e.parentElement?.closest(".ph-strip")) continue;
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
+  }
+
+  // the photo's editor on a phone: the whole photo is seen above the tools, and
+  // at least half as wide as the window could have it. (Zoomed in, it is not; and
+  // a window wider than a phone and low has room for neither.)
+  const photo = vw <= 480 && document.querySelector(".ph-ed-stage:not(.zoomed) .ph-ed-frame");
+  if (photo && shown(photo)) {
+    const f = photo.getBoundingClientRect(), g = photo.parentElement.getBoundingClientRect(), strip = document.querySelector(".ph-ed-strip:not(:empty)")?.getBoundingClientRect();
+    if (f.top < g.top - 1 || f.left < -1 || f.right > vw + 1 || f.bottom > Math.min(g.bottom, strip?.top ?? 1e9) + 1) out.add(`the edited photo is not all in sight: ${Math.round(f.top)} to ${Math.round(f.bottom)}, its tools from ${Math.round(strip?.top)}`);
+    if (f.width < Math.min(vw, (window.innerHeight * f.width) / f.height) / 2) out.add(`the edited photo is small: ${Math.round(f.width)} by ${Math.round(f.height)} in a window ${vw} wide`);
   }
 
   // a missing part drawn as its JavaScript name
@@ -373,11 +402,14 @@ window.__layoutBig = () => {
   }
 };
 
-window.__layoutAt = async (step, size, width, look, check) => {
+window.__layoutAt = async (step, size, width, height, look, check) => {
   const { set, frame } = window.__unwrapped;
   // the window is given its size by the system, some frames after it is asked
   const until = Date.now() + 10000;
   while (window.innerWidth !== width && Date.now() < until) await Promise.race([frame(), new Promise((done) => set(done, 50))]);
+  // (and its height, where only that changes; a window a little lower than asked is looked at as it is)
+  const high = Date.now() + 1000;
+  while (window.innerHeight !== height && Date.now() < high) await Promise.race([frame(), new Promise((done) => set(done, 50))]);
   let said = "wait";
   if (window.innerWidth === width) {
     said = "done";

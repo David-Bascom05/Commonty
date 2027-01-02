@@ -52,6 +52,9 @@ pub struct Shared {
     pub taken: i64,
     #[serde(default)]
     pub offset_minutes: i16,
+    // how sure the date is (dates.rs): left out of one known to the minute
+    #[serde(default, skip_serializing_if = "to_the_minute")]
+    pub sure: u8,
     pub width: u32,
     pub height: u32,
     pub media: u8,
@@ -185,6 +188,10 @@ pub fn files(item: &Item) -> [String; 3] {
     [original_name(&item.content), screen_name(&item.id), half_name(&item.id)]
 }
 
+fn to_the_minute(n: &u8) -> bool { *n == 0 }
+/// When a photo was taken, as its entry says it: no surer than it is known.
+pub fn when(item: &Item) -> (i64, i16, u8) { (item.taken, item.offset_minutes, commonty_photos_core::dates::date(item).sure as u8) }
+
 // an entry for `item`, its files as this account's storage hands them out
 fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: SharedOf) -> Result<Shared, String> {
     let file = |f: SharedFile| hex::encode(shared::encode(&f));
@@ -194,6 +201,7 @@ fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: SharedOf) -> Re
         storage,
         taken: item.taken,
         offset_minutes: item.offset_minutes,
+        sure: when(item).2,
         width: item.width,
         height: item.height,
         media: item.media,
@@ -283,6 +291,13 @@ pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, Str
         Which::Screen => got(&e.screen),
         Which::Half => got(e.half.as_deref().unwrap_or(&e.screen)),
     }
+}
+
+/// Part of an entry's original in its kept form, so that one of any size can
+/// be read without being held (photos core, export/original.rs).
+pub fn kept_range(e: &Shared, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String> {
+    let file = hex::decode(&e.original).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()))?;
+    reader.range(&file, start, len).map_err(|e| e.to_string())
 }
 
 /// A shared video as it plays (photos.md, Browsing: by ranges): its
@@ -375,7 +390,7 @@ mod tests {
         c.sync().unwrap();
         let reader = RefReader::new(owner, boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect());
         let mut entry = |name: &str, media: u8| Shared {
-            id: [1; 32], by: [2; 32], storage: owner, taken: 0, offset_minutes: 0, width: 1920, height: 1080, media, duration_ms: 9000,
+            id: [1; 32], by: [2; 32], storage: owner, taken: 0, offset_minutes: 0, sure: 0, width: 1920, height: 1080, media, duration_ms: 9000,
             kind: "mp4".into(), original: hex::encode(shared::encode(&c.shared_file(name).unwrap())), screen: String::new(), half: None, tile: None,
         };
         for (name, file) in [("photos/o/fast", playable), ("photos/o/stored", &original[..])] {

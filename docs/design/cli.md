@@ -95,7 +95,8 @@ Reads: `git.repos`, `git.list`, `git.fetch`, `git.lfsDownload`,
 `git.releaseDownload`, `git.packages`, `git.packageDownload`,
 `git.caches`, `git.actions`, `git.actionUpdates`, `files.list`,
 `files.get`, `mail.list`, `mail.read`, `photos.list`, `photos.get`,
-`photos.export`, `photos.albums`, `computers.list`, `computers.reach`,
+`photos.text`, `photos.export`, `photos.export.zips`, `photos.export.state`, `photos.albums`, `fonts.list`, `photos.memories`, `photos.looks` with no change,
+`photos.collages`, `photos.stickers`, `translate.text`, `computers.list`, `computers.reach`,
 `computers.key`. Everything else is a change.
 
 ## What must allow a request
@@ -173,10 +174,28 @@ mail list | read <id> | send (asks)
 + mail aliases                list only; making and switching aliases stays in the app
 ```
 
+Translate (as built, translator-app.md, Translating in every app): a text on
+standard input, in the person's own language or in `--to`. Its switch has no app:
+the Translate app may be off. It reads nothing of the person's and begins no
+download.
+
+```
+translate [--to <language>] [--from <language>]
+```
+
 Photos (as built, photos.md; nothing new):
 
 ```
-photos list | get | import | export (--all asks) | albums | album-add | album-remove | trash (asks)
+photos list | find | get | import | export (--all asks) | albums | people | collages | collage | stickers | fonts | album-add | album-remove | edit | looks | trash (asks)
+```
+
+Across apps (as built, search.md): each app is asked by itself, and needs its
+own permission. One that is off or refused is named on standard error; the others
+answer. In Photos, a program given some albums finds their photos alone, and
+hears the name of no other album.
+
+```
+find <words>... [--in files,mail,photos] [--limit <n>]
 ```
 
 Movies (all new; the same rules as the Movies screen: Write to add, rename

@@ -48,7 +48,18 @@ pub const KEPT: &[&str] = &[
     "photos/state",
     "photos/settings",
     "photos/colours",
+    "photos/switches",
+    "photos/memories-away",
+    "photos/memories-seen",
+    "photos/looks",
     "photos/marks/",
+    "photos/looked/",
+    "photos/giving/",
+    "photos/given/",
+    "photos/drawn/",
+    "photos/collages/d/",
+    "photos/stickers",
+    "photos/words/",
     "movies/state",
     "movies/trash",
     "movies/prefs",
@@ -100,6 +111,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
         // every screen that draws them: the window's own list (shared/emoji)
         Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
+        Some(_) if name.starts_with(crate::fonts::OWN) => vec!["fonts"],
         Some(_) => vec!["home", "settings"],
         // a person's own, whatever its folder is called
         None => vec!["files", "home"],
@@ -221,6 +233,7 @@ impl Views {
 /// holds only its copy of the client, nothing the device waits on)
 pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let f = crate::hooks::as_here(f);
     std::thread::Builder::new()
         .name("storage-read".into())
         .spawn(move || {
@@ -248,6 +261,7 @@ mod tests {
             (".commonty/dictation/history/2026-12/a.json", &["dictation"]),
             ("dictation/letter.txt", &["files", "home"]),
             (commonty_app_core::emoji::FILE, &["emoji"]),
+            (".commonty/fonts/0.400-400.Mine", &["fonts"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),

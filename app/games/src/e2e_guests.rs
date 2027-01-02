@@ -120,6 +120,11 @@ fn a_guest_signs_up_by_link_joins_two_servers_leaves_one_and_is_taken_off() {
     let mut addrs = names(&both, "servers", "address");
     addrs.sort();
     assert_eq!(addrs, ["arena.ann.internal", "craft.ann.internal"]);
+    // a member finds the games there are; a guest's window has no search
+    crate::register();
+    use commonty_app_device::find::{find, held_to, Asked};
+    held_to(&ann, "games", "craft", &[]);
+    assert!(find(&gus, Asked { app: "games".into(), words: "craft".into(), by: "t".into(), turn: 1, ..Asked::default() }).unwrap().hits.is_empty());
     // a member opening a guest link is pointed elsewhere
     let third = ask(&ann, json!({ "do": "invite", "name": "arena" })).unwrap()["link"].as_str().unwrap().to_string();
     assert!(ask(&ann, json!({ "do": "open", "link": third })).is_err());

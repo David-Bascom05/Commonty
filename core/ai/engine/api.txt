@@ -64,6 +64,7 @@ crate: impl Llama :: pub fn give_start(&mut self, bytes: &[u8])
 crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>
 crate: impl Llama :: pub fn read(&mut self, messages: &[(&str, &str)], max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error>
 crate: impl Llama :: pub fn take_start(&mut self) -> Option<Vec<u8>>
+crate: impl Llama :: pub fn write(&mut self, before: &str, words: &str, after: &str, max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Ended, Error>
 crate: impl Teller<'_>
 crate: impl Vad
 crate: impl Vad :: pub fn open(path: &Path, threads: usize) -> Result<Vad, Error>
@@ -83,6 +84,14 @@ crate: pub fn gpu_report() -> String
 crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
 crate: pub mod asr_lang
 crate: pub mod backend
+crate: pub mod graph
+crate: pub mod looks
+crate: pub mod net
+crate: pub mod onnx
+crate: pub mod owl
+crate: pub mod reading
+crate: pub mod sam
+crate: pub mod tflite
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -100,3 +109,126 @@ crate::backend: impl Ggml
 crate::backend: impl Ggml :: pub fn give_start(&self, bytes: &[u8])
 crate::backend: impl Ggml :: pub fn new() -> Ggml
 crate::backend: impl Ggml :: pub fn take_start(&self) -> Option<Vec<u8>>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub given: BTreeMap<String, Tensor>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub inputs: Vec<(String, Vec<Option<usize>>)>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub nodes: Vec<Node>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub outputs: Vec<String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Graph :: pub said: BTreeMap<String, String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub attributes: BTreeMap<String, Attribute>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub from: Vec<String>
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub op: String
+crate::graph: #[derive(Debug, Clone, Default)] pub struct Node :: pub to: Vec<String>
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Real(f32)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Reals(Vec<f32>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Tensor(Tensor)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Text(String)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Whole(i64)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Attribute :: Wholes(Vec<i64>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers :: Real(Vec<f32>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub enum Numbers :: Whole(Vec<i64>)
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub numbers: Numbers
+crate::graph: #[derive(Debug, Clone, PartialEq)] pub struct Tensor :: pub shape: Vec<usize>
+crate::graph: pub fn count(shape: &[usize]) -> Option<usize>
+crate::looks: impl Drop for Looks
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn open(path: &Path, use_gpu: bool, threads: usize) -> Result<Looks, Error>
+crate::looks: impl Looks :: pub fn picture(&mut self, patches: &[f32]) -> Result<Vec<f32>, Error>
+crate::looks: impl Looks :: pub fn pieces(&mut self) -> Result<Vec<u8>, Error>
+crate::looks: impl Looks :: pub fn words(&mut self, ids: &[i32]) -> Result<Vec<f32>, Error>
+crate::looks: pub struct Looks
+crate::looks: pub struct Looks :: pub long: usize
+crate::looks: pub struct Looks :: pub patch: usize
+crate::looks: pub struct Looks :: pub wide: usize
+crate::looks: pub struct Looks :: pub words: bool
+crate::looks: unsafe impl Send for Looks
+crate::net: impl Drop for Net
+crate::net: impl Net
+crate::net: impl Net :: pub fn of_one_size(mut self) -> Net
+crate::net: impl Net :: pub fn open(file: Graph, input: [usize; 4], threads: u32, stop: Arc<AtomicBool>) -> Result<Net, String>
+crate::net: impl Net :: pub fn run(&mut self, input: &[f32]) -> Result<Option<Vec<Out>>, String>
+crate::net: impl Net :: pub fn shape(&mut self, input: [usize; 4]) -> Result<(), String>
+crate::net: impl Node
+crate::net: impl<'a> Plan<'a>
+crate::net: impl<'a> Reading<'a>
+crate::net: pub struct Net
+crate::net: pub struct Net :: pub said: BTreeMap<String, String>
+crate::net: pub type Out = (String, Vec<usize>, Vec<f32>)
+crate::net: unsafe impl Send for Net
+crate::onnx: impl<'a> Fields<'a>
+crate::onnx: pub const MOST_BYTES: usize
+crate::onnx: pub fn read(bytes: &[u8]) -> Result<Graph, String>
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing :: pub at: [f32; 4]
+crate::owl: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Thing :: pub sure: f32
+crate::owl: #[derive(Clone, Debug, PartialEq)] pub struct Seen
+crate::owl: impl Drop for Owl
+crate::owl: impl Owl
+crate::owl: impl Owl :: pub fn look(&self, rgb: &[[f32; 3]], w: usize, h: usize) -> Result<Seen, Error>
+crate::owl: impl Owl :: pub fn open(path: &Path, threads: usize) -> Result<Owl, Error>
+crate::owl: impl Owl :: pub fn words(&self, ids: &[i32; LONG], last: usize) -> Result<Vec<f32>, Error>
+crate::owl: impl Pieces
+crate::owl: impl Pieces :: pub fn line(&self, words: &str) -> Option<([i32; LONG], usize)>
+crate::owl: impl Pieces :: pub fn new(list: &str) -> Result<Pieces, Error>
+crate::owl: impl Seen
+crate::owl: impl Seen :: pub fn named(&self, words: &[f32]) -> Result<Vec<Thing>, Error>
+crate::owl: impl Seen :: pub fn things(&self) -> Vec<Thing>
+crate::owl: pub const LONG: usize
+crate::owl: pub const PATCH: usize
+crate::owl: pub const PIECES_SHA256: &str
+crate::owl: pub const PIECES_SIZE: u64
+crate::owl: pub const PIECES_URL: &str
+crate::owl: pub const SHA256: &str
+crate::owl: pub const SIZE: u64
+crate::owl: pub const URL: &str
+crate::owl: pub const WIDE: usize
+crate::owl: pub struct Owl
+crate::owl: pub struct Pieces
+crate::owl: unsafe impl Send for Owl
+crate::owl: unsafe impl Sync for Owl
+crate::reading: impl reader::Net for Net
+crate::reading: pub fn open(files: &Files, threads: u32, stop: &Arc<AtomicBool>) -> Result<Reader, String>
+crate::reading: pub struct Files<'a>
+crate::reading: pub struct Files<'a> :: pub finds: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub letters: &'a[u8]
+crate::reading: pub struct Files<'a> :: pub reads: &'a[u8]
+crate::sam: #[derive(Clone)] pub struct Sam
+crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say
+crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: From = 2
+crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Not = 0
+crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: This = 1
+crate::sam: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: To = 3
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answer
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub mask: Vec<f32>
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answer :: pub sure: f32
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers :: pub one: Answer
+crate::sam: #[derive(Clone, Debug, PartialEq)] pub struct Answers :: pub three: Vec<Answer>
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub bytes: u64
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub name: &'static str
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub sha256: &'static str
+crate::sam: #[derive(Debug, PartialEq, Eq)] pub struct Size :: pub url: &'static str
+crate::sam: impl Drop for Model
+crate::sam: impl Drop for Seen
+crate::sam: impl Sam
+crate::sam: impl Sam :: pub fn look(&self, rgb: &[[f32; 3]]) -> Result<Seen, Error>
+crate::sam: impl Sam :: pub fn open(size: &Size, path: &Path, threads: usize) -> Result<Sam, Error>
+crate::sam: impl Seen
+crate::sam: impl Seen :: pub fn ask(&self, places: &[(f32, f32, Say)], before: Option<&[f32]>) -> Result<Answers, Error>
+crate::sam: pub const MASK: usize
+crate::sam: pub const SIDE: usize
+crate::sam: pub static SIZES: [Size; 3]
+crate::sam: pub struct Seen
+crate::sam: unsafe impl Send for Model
+crate::sam: unsafe impl Send for Seen
+crate::sam: unsafe impl Sync for Model
+crate::sam: unsafe impl Sync for Seen
+crate::tflite: impl Reading
+crate::tflite: impl<'a> Table<'a>
+crate::tflite: pub const MOST_BYTES: usize
+crate::tflite: pub fn read(b: &[u8]) -> Result<Graph, String>

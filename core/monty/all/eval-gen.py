@@ -4,7 +4,7 @@ import re, json, subprocess, sys
 import os
 here = os.path.dirname(os.path.abspath(__file__))
 core = here + "/../../"
-sources = {"files": "monty/w5/src/files.rs", "photos": "photos/monty/src/lib.rs", "movies": "movies/monty/src/lib.rs"}
+sources = {"files": "monty/w5/src/files.rs", "photos": "photos/monty/src/lib.rs", "photos-editor": "photos/monty/src/editor.rs", "movies": "movies/monty/src/lib.rs"}
 out = sys.argv[1]
 # the manifests, as the crate builds them (W3's registry format is a subset)
 m = json.loads(subprocess.check_output(["cargo","run","-q","-p","commonty-monty-all","--example","dump"], cwd=here))
@@ -34,13 +34,15 @@ screens={
  "w5-files-taxes":{"app":"files","place":"files.folder","title":"Taxes","summary":"Files, folder Taxes, 0 folders, 6 files","visible":[R("file","budget.txt")]},
  "w5-photos":{"app":"photos","place":"photos.timeline","title":"Photos","summary":"Photos, timeline, 8214 photos and videos, 0 in the Trash, 3 selected","selection":sel,"visible":sel},
  "w5-photos-album":{"app":"photos","place":"photos.album","title":"Lisbon 2026","summary":"Photos, album Lisbon 2026, 3 selected","selection":sel},
+ "w5-photo-open":{"app":"photos","place":"photos.timeline","title":"Photos","summary":"Photos, one photo open in the editor"},
  "w5-movies":{"app":"movies","place":"movies.all","title":"Movies & TV","summary":"Movies & TV, all, 120 films, 14 shows"},
 }
 name="files+photos+movies@v1"
 json.dump({"name":name,"places":places,"routines":routines,"actions":actions,"items":items,"screens":screens},open(f"{out}/fixtures/{name}.json","w"),indent=1)
 # phrasings and the right decision for each
 ph=[]
-for f in ("files","photos","movies"):
+# (the newest last: the cases before keep their numbers)
+for f in ("files","photos","movies","photos-editor"):
     src=open(core+sources[f]).read()
     ph+=re.findall(r'p\("([a-z.\-]+)", "([^"]+)"\)',src)
 ITEM={ # text -> (item id | None)
@@ -58,14 +60,24 @@ ARGS={ # text -> x
  "move these three into the wedding album":["album:Wedding","photo:IMG_0412.jpg"],"file these under the Kids album":["album:Kids","photo:IMG_0412.jpg"],"list my albums with counts":[],"how many albums do I have":[],"what are my albums called":[],"list albums":[],"how many photos are in each album":[],
  "take these out of the holiday album":["album:Holiday","photo:IMG_0412.jpg"],"remove the selected from this album":["album:Lisbon 2026","photo:IMG_0412.jpg"],"remove this photo from the album":["album:Lisbon 2026","photo:IMG_0412.jpg"],
  "not in the wedding album":["album:Wedding","photo:IMG_0412.jpg"],"pull these out of the Kids album":["album:Kids","photo:IMG_0412.jpg"],
+ "turn June 2025 into a video":["2025-06-01","2025-06-30"],"best of June 2025":["2025-06-01","2025-06-30"],
+ "make a collage of these photos":["photo:IMG_0412.jpg"],"turn the selected photos into a collage":["photo:IMG_0412.jpg"],"put these pictures on one page":["photo:IMG_0412.jpg"],
  "delete these photos":["photo:IMG_0412.jpg"],"trash the selected photos":["photo:IMG_0412.jpg"],"move this picture to the trash":["photo:IMG_0412.jpg"],"get rid of these":["photo:IMG_0412.jpg"],"delete this photo":["photo:IMG_0412.jpg"],
 }
+ARGS.update({ # in the photo open in the editor
+ "select the red car":["red car"],"select the people":["people"],"select the sky in this photo":["sky"],"can you select the dog?":["dog"],"选中天空":["sky"],"选择红色的车":["red car"],
+ "take out the people behind us":["people behind us"],"remove the trash can":["trash can"],"get rid of the power lines":["power lines"],"please take the red car out":["red car"],"去掉后面的人":["people behind"],"把垃圾桶去掉":["trash can"],"请帮我把路人去掉":["people behind"],
+ "blur the background":["blur"],"make the background white":["white"],"black background please":["black"],"put the background back":["own"],"背景虚化":["blur"],"把背景换成白色":["white"],
+ "make it sharper":[],"sharpen this photo":[],"make this picture clearer please":[],"让照片更清晰":[],"清晰一点":[],
+ "make it a bit brighter":["lighter"],"darken the photo":["darker"],"it's too dark":["lighter"],"亮一点":["lighter"],"把照片调暗一点":["darker"],"太亮了":["darker"],
+})
 pid={p["id"] for p in places};rid={r["id"] for r in routines};aid={a["id"] for a in actions}
 def screen(t,text):
     if t.startswith("files."): return "w5-files-taxes" if text in ("show me budget.txt","read notes.md") else "w5-files-home"
     if t.startswith("movies."): return "w5-movies"
     if t in ("photos.album-add","photos.album-remove"): return "w5-photos" if "album" not in text or "this album" not in text else "w5-photos-album"
     if t=="photos.move-to-trash": return "w5-photos"
+    if t in ("photos.select-in","photos.take-out","photos.background","photos.sharper","photos.light"): return "w5-photo-open"
     return "w5-photos"
 cases=[]
 for n,(t,text) in enumerate(ph,1):

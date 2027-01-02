@@ -25,6 +25,9 @@ window.__hands = (() => {
   const to = (x, y) => hand("mousemove", ...on(x, y), "sleep", 0.05);
   const click = async (e) => { await to(...middle(e)); await hand("click", 1); };
   const key = (k) => hand("key", k);
+  const named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
+  // where a long step is, for when it runs out of time
+  const timed = () => { const began = performance.now(), past = []; return (what) => { past.push(`${what} ${((performance.now() - began) / 1000).toFixed(1)} s`); window.__at = past.join(", "); }; };
 
   const viewer = () => $(".ph-viewer"), picture = () => $(".ph-stage .ph-pic img");
   const zoomed = () => Boolean($(".ph-stage.zoomed"));
@@ -55,16 +58,20 @@ window.__hands = (() => {
 
   return {
     async place() { await place(); },
-    // + and -: seen for as long as the photo is zoomed, and while the pointer
-    // is on it, however long that rests
+    // + and -: there while something moves and while the pointer is on them,
+    // gone with the bar once it rests on the photo, zoomed or not
     async buttons(part) {
       await place();
       const wrong = [], must = (what) => { if (!buttons()) wrong.push(what); };
+      // at rest they are gone, and a move of the pointer brings them: to
+      // another place each time, for one to where it is already is no move
+      let aside = 40;
+      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); aside = 100 - aside; await to(x + aside, y + 40); await wait(250); must(`${what}, then moved`); };
       const zoom = (name) => $(`.ph-zoom [aria-label="${name}"]`);
       if (part === 1) {
         await opened();
-        await wait(LONG); must("opened, the pointer resting where it pressed");
-        await to(...middle($(".ph-stage"))); await wait(LONG); must("the pointer resting on the photo");
+        await rests("opened, the pointer resting where it pressed");
+        await to(...middle($(".ph-stage"))); await rests("the pointer resting on the photo");
         for (let i = 1; i <= 3; i++) {
           const was = size();
           await click(zoom("Zoom in")); await wait(250);
@@ -82,15 +89,15 @@ window.__hands = (() => {
         await to(...middle($(".ph-stage")));
         await hand("keydown", "ctrl", "click", "--repeat", 4, "--delay", 40, 4, "keyup", "ctrl");
         if (!await until(zoomed, 1500)) wrong.push("the wheel did not zoom");
-        await wait(LONG); must("the wheel, then a rest");
+        must("the wheel"); await rests("the wheel, then a rest");
         await key("0"); await until(() => !zoomed()); await wait(400);
         await hand("click", "--repeat", 2, "--delay", 80, 1);
         if (!await until(zoomed, 1500)) wrong.push("a double click did not zoom");
-        await wait(LONG); must("a double click, then a rest");
+        must("a double click"); await rests("a double click, then a rest");
         const [x, y] = middle($(".ph-stage"));
         await hand("mousemove", ...on(x, y), "mousedown", 1, "sleep", 0.05, "mousemove", ...on(x - 60, y - 30), "sleep", 0.05, "mousemove", ...on(x - 120, y - 60), "mouseup", 1);
-        await wait(LONG); must("dragged, then a rest");
-        await to(innerWidth / 2, 12); await wait(LONG); must("zoomed, the pointer off the photo");
+        await rests("dragged, then a rest");
+        await to(...middle($('.ph-bar [aria-label="Back"]'))); await wait(LONG); must("zoomed, the pointer on Back");
       }
       // the photo as it was, for the check of the page's layout
       await key("0"); await until(() => !zoomed());
@@ -114,7 +121,7 @@ window.__hands = (() => {
       must(size() > wide * 1.5, `turned up: ${(size() / wide).toFixed(2)} times as large`);
       must(Math.hypot(at()[0] - was[0], at()[1] - was[1]) < 0.01, `what was under the pointer moved: ${was.map((n) => n.toFixed(3))} to ${at().map((n) => n.toFixed(3))}`);
       must(down() === 0 && window.visualViewport.scale === 1 && scrollY === 0, "turned up: the page moved");
-      await wait(LONG); must(buttons(), "+ and - went, zoomed by the wheel");
+      must(buttons(), "+ and - are not there, zoomed by the wheel");
       await turn("down", 12); await wait(400);
       must(!zoomed(), "turned down: not fitted"); must(down() === 0, "turned down: ran on into the details");
       await turn("down", 4); await wait(600);
@@ -175,7 +182,7 @@ window.__hands = (() => {
       // what was saved once the system's dialog is answered and gone
       const saved = async () => { for (let i = 0; i < 80; i++) { const got = await downloads(); if (got) { await wait(300); return got; } await wait(100); } return "nothing"; };
       const choices = () => [...document.querySelectorAll(".c-menu [role=menuitem]")];
-      const down = async () => { await click($('.ph-viewer [aria-label="Download"]')); await wait(300); };
+      const down = async () => { await click($('.ph-viewer [aria-label="More"]')); const line = () => choices().find((b) => b.textContent.trim() === "Download"); if (!await until(line)) throw new Error("no Download under More"); await wait(200); await click(line()); await wait(300); };
       await downloads();
       await down();
       if (choices().length || await saved() !== "edited") wrong.push("one without edits is not saved at once");
@@ -219,16 +226,20 @@ window.__hands = (() => {
     // What David looks for in a photo and its editor, one after the other:
     // the arrows, the details, the tabs and their symbols, every shape, the
     // dial, the filters, the eyedropper, a colour saved and there again
-    async list() {
+    // in two halves, each a step: 1 the viewer, 2 the editor and the caption
+    async list(half) {
       await place();
-      const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
+      // (what went wrong by then is said too, where the step's time runs out)
+      const wrong = (this.wrong = []), must = (ok, what) => { if (!ok) wrong.push(what); };
       // (one part that cannot be played says so, and what went wrong before it)
-      try { await this.listed(wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
+      try { await this[half === 1 ? "listed" : "editorListed"](wrong, must); } catch (e) { wrong.push(`${e}, at ${[...String(e.stack).matchAll(/:(\d+):\d+/g)].map((m) => m[1]).slice(0, 5)}`); }
       return wrong;
     },
     async listed(wrong, must) {
+      const now = timed();
+      now("the arrows");
       if (!viewer()) await opened();
-      const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0], named = (n, scope) => $(`${scope} [aria-label="${n}"]`);
+      const id = () => $(".ph-stage .ph-pic img")?.src.split("/").pop().split(".")[0];
       // the arrows between photos, by press and by key, each pointing its way
       await to(...middle($(".ph-stage")));
       const first = id();
@@ -239,21 +250,35 @@ window.__hands = (() => {
       const points = (n) => new DOMMatrix(getComputedStyle(named(n, ".ph-viewer")).transform).a * new DOMMatrix(getComputedStyle(named(n, ".ph-viewer").querySelector(".icon")).transform).a;
       must(points("Next") === -points("Previous"), "both arrows point one way");
       // the details below, by the wheel
+      now("the details");
       await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 4, "--delay", 40, 5);
-      if (await until(() => viewer().scrollTop > 8 && $(".ph-facts")?.children.length > 6, 3000)) {
+      if (await until(() => viewer().scrollTop > 8 && document.querySelectorAll(".ph-fact").length > 6, 3000)) {
         const facts = $(".ph-facts").textContent;
-        for (const [k, v] of [["Camera", "NIKON Z 50"], ["Lens", "NIKKOR"], ["Exposure", "1/125 s, f/6.3, ISO 400"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", "Near "], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
+        for (const [k, v] of [["Camera", "NIKON Z 50, "], ["", "f/6.3, 1/125, ISO 400"], ["Lens", "NIKKOR"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", ""], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
         must(!/program|from:/i.test(facts), "the details say where it came from");
+        // its land is seen, and not only a canvas there
+      const landed = () => {
+        const c = $(".ph-little[data-drawn] canvas");
+        if (!(c?.clientHeight > 100)) return false;
+        const small = Object.assign(document.createElement("canvas"), { width: 16, height: 8 }), g = small.getContext("2d");
+        g.drawImage(c, 0, 0, 16, 8);
+        const d = g.getImageData(0, 0, 16, 8).data, of = new Set();
+        for (let i = 0; i < d.length; i += 4) of.add(d[i + 3] ? `${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}` : "none");
+        return of.size > 1;
+      };
+      must(await until(landed, 8000), "no small map");
       } else wrong.push(`no details: ${$(".ph-facts")?.textContent}`);
       await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
       await key("0"); await until(() => !zoomed());
-
-      const enter = async () => { await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
-      const tab = async (n) => { await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
+    },
+    async editorListed(wrong, must) {
+      const now = timed();
+      const enter = async () => { now("Edit"); await click(named("Edit", ".ph-viewer")); if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor"); await wait(400); };
+      const tab = async (n) => { now(n); await click([...document.querySelectorAll(".ph-ed-parts button")].find((b) => b.textContent.trim() === n)); await wait(250); };
       const leave = async () => { await click([...document.querySelectorAll(".ph-edit button")].find((b) => [b.textContent.trim(), b.ariaLabel].includes("Cancel"))); if (await until(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Discard"), 1000)) await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Discard")); if (!await until(() => viewer() && picture())) throw new Error("not back at the photo"); await wait(300); };
       await enter();
       const tabs = [...document.querySelectorAll(".ph-ed-parts button")];
-      must(tabs.map((b) => b.textContent.trim()).join() === "Crop,Adjust,Filters,Markup" && tabs.every((b) => b.querySelector(".icon") && top(b)), "the tabs and their symbols");
+      must(tabs.map((b) => b.textContent.trim()).join() === "Crop,Adjust,Filters,Remove,Markup" && tabs.every((b) => b.querySelector(".icon") && top(b)), "the tabs and their symbols");
       for (const n of ["Crop", "Adjust", "Markup"]) {
         await tab(n);
         for (const b of document.querySelectorAll(".ph-ed-strip .ph-act")) must(b.title && b.querySelector(".icon, .ph-shape") && b.getBoundingClientRect().width >= 24, `${n}: ${b.ariaLabel} has no symbol or name`);
@@ -285,14 +310,17 @@ window.__hands = (() => {
         must($(".ph-ed-src > img, .ph-ed-src").closest(".ph-ed-stage") && Number($(".ph-angle input").value) === Number(dial.ariaValueNow), "the degrees beside it");
         await key("ctrl+z"); await wait(300); must(Number(named("Straighten", ".ph-ed-strip").ariaValueNow) === 0, "the dial is not undone");
       }
-      // a filter and how strong
-      await tab("Filters"); const looks = document.querySelectorAll(".ph-looks button");
-      must(looks.length > 5, `${looks.length} filters`);
-      await click([...looks].find((b) => (b.ariaLabel ?? b.textContent).trim() === "Mono")); await wait(250);
-      const strong = $(".ph-ed-src").style.filter, slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
-      must(strong, "a filter picked shows nothing");
-      await to(slide.left + slide.width / 2, slide.top + slide.height / 2); await hand("click", 1); await wait(250);
-      must($(".ph-ed-src").style.filter !== strong, "its strength shows nothing");
+      // a look and how strong: the device draws both, and another picture is shown
+      await tab("Filters"); await until(() => document.querySelectorAll(".ph-looks button").length > 20);
+      const looks = [...document.querySelectorAll(".ph-looks button")], shown = () => $(".ph-ed-src > img")?.src;
+      must(looks.length > 20, `${looks.length} looks`);
+      const taken = shown(), mono = looks.find((b) => b.ariaLabel === "Mono");
+      mono.scrollIntoView(); await wait(150); await click(mono);
+      must(await until(() => shown() !== taken), "a look picked shows nothing");
+      await wait(300);
+      const strong = shown(), slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
+      await to(slide.left + slide.width / 4, slide.top + slide.height / 2); await hand("click", 1);
+      must(await until(() => shown() !== strong) && shown() !== taken, "its strength shows nothing");
       // the eyedropper, beside the colour without opening it
       await tab("Markup");
       const drop = named("Pick a colour from the photo", ".ph-mk"), chip = $(".ph-chip"), a = chip.getBoundingClientRect(), b = drop.getBoundingClientRect();
@@ -318,6 +346,7 @@ window.__hands = (() => {
       }
       await click($(".ph-chip")); await leave();
       // and the one it took was copied
+      now("the caption");
       await key("i"); await until(() => viewer().scrollTop > 8 && $(".ph-caption textarea")); await wait(400);
       const words = $(".ph-caption textarea"); await click(words); await key("ctrl+v"); await wait(300);
       must(words.value.trim() === seen, `pasted "${words.value}", not ${seen}`);
@@ -429,12 +458,10 @@ window.__hands = (() => {
     async bar(kind) {
       await place();
       const sc = $(".ph-scroll"), r = sc.getBoundingClientRect(), long = sc.scrollHeight, x = r.right - 4;
-      const thumb = () => r.top + (sc.scrollTop / (long - sc.clientHeight)) * (r.height - Math.max(20, (r.height * sc.clientHeight) / long)) + 8;
+      const thumb = () => { const h = $(".ph-hand").getBoundingClientRect(); return h.top + h.height / 2; };
       sc.scrollTop = 0; await wait(600);
-      // the share of the screen's photos that are drawn: a month's heading or
-      // two may take a row, never more
-      const full = Math.floor(sc.clientWidth / 184) * Math.floor(sc.clientHeight / 200);
-      const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(full, seen.length); };
+      // the share of the photos due on the screen that are drawn
+      const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(1, window.__photos.due(), seen.length); };
       // every 4 px of the bar are screens of photos
       const way = { normal: { by: 1, every: 0.033, n: 90 }, fast: { by: 6, every: 0.016, n: 70 }, jump: { by: 380, every: 0.05, n: 1 } }[kind];
       // how the pictures come, whatever the machine's speed: `alone`, the

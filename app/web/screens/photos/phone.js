@@ -3,10 +3,14 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { HANDHELD } from "../../kit/handheld.js";
 import "../../kit/button.js";
 import "../../kit/toggle.js";
 
 export const onPhone = () => /Android/.test(navigator.userAgent);
+
+// whether the editor has its phone's layout, and told when that changes
+export const phonePages = matchMedia(HANDHELD);
 
 // `ask(what, more)` asks the device's part; the parts of the card, `start`
 // when the app is ready, `leave` when the page is left
@@ -17,30 +21,26 @@ export function phoneBackup({ ask, fail }) {
   const line = (label, on, change, note) => el("div", { className: "ph-line" },
     el("span", { text: label }), note ? el("small", { className: "ph-status", text: note }) : null,
     el("c-toggle", { label, checked: on, onchange: (e) => change(e.detail) }));
-  const how = (b) => {
-    if (!b.total) return "";
-    if (b.there >= b.total) return "Everything is in Photos";
-    const some = `${b.there.toLocaleString()} of ${b.total.toLocaleString()} are in Photos`;
-    return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : some;
-  };
+  const waits = (b) => (b.there >= b.total ? "" : b.waits === "wifi" ? "The rest go up on Wi-Fi" : b.waits === "charging" ? "The rest go up while the phone charges" : "");
+  // how far it is, first and large
+  const far = (b) => (b.total ? [el("b", { text: b.there >= b.total ? "All backed up" : `${b.there.toLocaleString()} of ${b.total.toLocaleString()} backed up` }),
+    el("progress", { className: "ph-progress", max: b.total, value: b.there, ariaLabel: "Backed up" }), el("span", { className: "ph-status", text: waits(b) })] : []);
   const allow = (text, label, more) => el("div", { className: "ph-line" }, el("span", { text }),
     el("c-button", { label, variant: "secondary", size: "small", onclick: () => set({ on: true, ...more }) }));
   const show = (b) => {
     clearTimeout(again);
     if (left) return;
-    const state = el("p", { className: "ph-status", text: b.on && b.allowed !== "none" ? how(b) : "" });
+    const state = el("div", { className: "ph-far", role: "status" }, ...(b.on && b.allowed !== "none" ? far(b) : []));
     // only what is new is drawn: a switch keeps its focus while photos go up
     const now = JSON.stringify([b.on, b.allowed, b.wifi, b.charging, b.folders]);
-    if (now === was) body.querySelector(".ph-status.how")?.replaceChildren(state.textContent);
+    if (now === was) body.querySelector(".ph-far")?.replaceChildren(...state.childNodes);
     else {
       was = now;
-      state.classList.add("how");
-      body.replaceChildren(line("Back up new photos and videos", b.on, (on) => set({ on })));
+      body.replaceChildren(state, line("Back up new photos and videos", b.on, (on) => set({ on })));
       if (b.on && b.allowed === "none") body.append(allow("Android does not let Commonty see this phone's photos", "Open Android's settings", { settings: true }));
       else if (b.on) {
         if (b.allowed === "some") body.append(allow("Android shows Commonty only the photos you picked", "Allow all"));
-        body.append(state,
-          line("Only on Wi-Fi", b.wifi, (wifi) => set({ wifi })),
+        body.append(line("Only on Wi-Fi", b.wifi, (wifi) => set({ wifi })),
           line("Only while charging", b.charging, (charging) => set({ charging })),
           el("div", { className: "ph-folders" }, ...b.folders.map((f) => line(f.name, f.on, (chosen) => set({ at: f.at, chosen }), f.count.toLocaleString()))));
       }

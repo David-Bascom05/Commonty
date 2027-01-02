@@ -12,6 +12,7 @@ import { invoke, go, fail, size, when, moment, status, settingsWrite, toast } fr
 import { lineOf, together } from "../../shared/file/found.js";
 import { inOrder, kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
 import { catalog, mineOn, screenOn } from "../../apps.js";
+import { elsewhere } from "../../one-search.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as here from "../../here.js";
 import * as store from "./store.js";
@@ -156,7 +157,7 @@ export const files = {
       if (!waits) { inFiles = null; return; }
       // until the answer is there, of the last one only what holds for this too
       const said = (p.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      if (inFiles) inFiles = { ...inFiles, hits: said.length ? inFiles.hits.filter((h) => said.every((w) => `${h.name} ${h.line}`.toLowerCase().includes(w))) : [] };
+      if (inFiles) inFiles = { ...inFiles, hits: said.length ? inFiles.hits.filter((h) => said.every((w) => `${h.name} ${h.line ?? ""}`.toLowerCase().includes(w))) : [] };
       again = setTimeout(async () => {
         let next = null;
         try { next = await store.inside(p.query ?? ""); } catch (e) { if (mine === asks) fail(e); }
@@ -537,7 +538,7 @@ export const files = {
         const none = { trash: "Trash is empty", search: "Nothing found", starred: "Nothing starred" }[view] ?? (folder ? "Empty folder" : "No files yet");
         // what an app keeps, a photo of Photos, is found once the apps' folders are shown
         const more = view === "search" && !key && !appsOn() ? el("c-button", { label: "Show apps' folders", variant: "secondary", onclick: () => showApps(true) }) : null;
-        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, ...(more ? { action: more } : {}), dataset: { monty: "files.table" } }));
+        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, ...(view === "search" && !key ? { action: el("div", { className: "fs-more" }, more, elsewhere(p.query, "files")) } : {}), dataset: { monty: "files.table" } }));
         return;
       }
       const make = kept(look.grid ? card : row);
