@@ -263,7 +263,8 @@ mod tests {
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
-        two.read().flush_kept(); // the packs are written behind the pass
+        // written behind the pass: read again before that, it is fetched again
+        two.read().flush_kept();
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
     }

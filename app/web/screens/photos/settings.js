@@ -18,7 +18,7 @@ export const photosSettings = appSettings({ app: "photos", label: "Photos", load
   const by = switches({ fail, ask: (action) => ask(action).finally(faces.read) });
   const away = awayList();
   await Promise.all([by.start(), away.start(), things.read()]); // (the switches ask for the model too)
-  return [by.body.children.length ? section("Done by itself", by.body) : null, faces.card, things.card, away.body.children.length ? block(null, away.body) : null,
+  return [by.body.children.length ? section("Done by itself", by.body) : null, faces.card, things.card, away.list,
     block("News from shared albums", noteSwitches({ app: "photos", settings: status?.settings ?? {},
       set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; }) }))];
 } });

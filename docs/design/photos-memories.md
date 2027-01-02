@@ -33,7 +33,7 @@ of a day that was put away, and, if it has no place, of a day at a place that wa
 | Threat | Met by | Tested |
 | --- | --- | --- |
 | A day or a place put away comes back in some kind | taken out of the photos before any kind is looked for, with those near it in time that have no place | `what_is_put_away_comes_back_in_no_kind` |
-| It comes back on another device | one record for the account; while it cannot be read, or a later version's is in it, there are no memories | `photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back`, `put_away_on_two_devices_apart_both_stay_away`, `what_a_later_version_put_away_is_kept_and_no_memory_is_shown_meanwhile` |
+| It comes back on another device | one record for the account; while it cannot be read, there are no memories | `photos_a_day_put_away_is_in_no_memory_on_any_device_until_it_is_taken_back`, `put_away_on_two_devices_apart_both_stay_away`, `a_record_that_does_not_read_shows_no_memory_and_is_left_as_it_is` |
 | A hidden, deleted or archived photo stays in one | worked out anew each time; an open slideshow asks again at every change | `photos_a_memory_never_shows_a_hidden_deleted_or_archived_photo_that_nothing_tidied`, `photos_a_photo_hidden_or_deleted_leaves_its_memory_at_once_and_off_leaves_nothing`, tests/web/photos_memories.test.mjs |
 
 A collage opens in its own page with the memory's photos and name, and goes back to the memory.

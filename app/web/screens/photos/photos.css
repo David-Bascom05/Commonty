@@ -25,10 +25,11 @@
 /* Memories: a row above the newest month, and one of them opened */
 .ph-memories { position: absolute; top: 0; left: 0; right: 0; height: 168px; display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .ph-memories > div { flex: none; }
-.ph-memory { position: relative; display: block; width: 240px; height: 168px; padding: 0; border: 0; border-radius: var(--r-lg); overflow: hidden; background: var(--navy-deep); color: #fff; text-align: left; cursor: pointer; } /* on a picture */
+.ph-memory { display: grid; grid-template: 100% / 100%; width: 240px; height: 168px; padding: 0; border: 0; border-radius: var(--r-lg); overflow: hidden; background: var(--navy-deep); color: #fff; text-align: left; cursor: pointer; } /* on a picture */
+.ph-memory > * { grid-area: 1 / 1; min-width: 0; }
 .ph-memory img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph-memory.seen img { opacity: .72; }
-.ph-memory-words { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 2px; padding: 36px 14px 12px; background: linear-gradient(transparent, rgba(10, 20, 34, .82)); font: 500 var(--t-sm)/1.3 var(--sans); } /* on a picture */
+.ph-memory-words { position: sticky; align-self: end; display: flex; flex-direction: column; gap: 2px; padding: 36px 14px 12px; background: linear-gradient(transparent, rgba(10, 20, 34, .82)); font: 500 var(--t-sm)/1.3 var(--sans); } /* over a picture, in a layer of its own */
 .ph-memory-words b { font-size: var(--t-md); font-weight: 700; }
 .ph-memory-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-memory-page { position: relative; height: calc(100vh - var(--header)); overflow: hidden; background: var(--navy-deep); color: #fff; outline: 0; user-select: none; -webkit-user-select: none; --ph-shade: rgba(15, 31, 51, .7); } /* on a picture */
@@ -46,8 +47,6 @@
 .ph-memory-bars .done, .ph-memory-bars .now { background: #fff; } /* on a picture */
 .ph-memory-page.playing .ph-step { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ph-memory-stage > * { transition: none; } }
-.ph-away { display: flex; flex-direction: column; gap: 10px; }
-.ph-away h3 { margin: 18px 0 0; font-size: var(--t); }
 .ph-trouble { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: var(--t-sm); }
 .ph-add[hidden] { display: none; }
 @media (min-width: 721px) { .ph-add c-iconbutton { display: none; } .ph-nav button.apart { margin-top: 17px; } .ph-nav button.apart::before { content: ""; position: absolute; left: 8px; right: 8px; margin-top: -49px; border-top: 1px solid var(--line); } .ph-nav { position: relative; } }
