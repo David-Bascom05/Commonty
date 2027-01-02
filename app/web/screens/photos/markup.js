@@ -9,8 +9,8 @@ import { colourMenu } from "../../kit/colour.js";
 import { hex, two } from "../../kit/colours.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { wordsLayer, wordsOnly, letWordsGo } from "./words.js";
-import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine } from "./marks.js";
-import { css, cover, turned } from "./frame.js";
+import { bounds, hit, moved, handles, resized, evenly, level, erased, isLine, known } from "./marks.js";
+import { css, scale } from "./frame.js";
 import { dropper } from "./dropper.js";
 
 const TOOLS = [["select", "Select", "V"], ["pen", "Pen", "P"], ["highlighter", "Highlighter", "H"], ["arrow", "Arrow", "A"], ["line", "Line", "L"], ["rect", "Rectangle", "R"], ["ellipse", "Ellipse", "E"], ["text", "Text", "T"], ["blur", "Blur", "B"], ["eraser", "Eraser", "X"]];
@@ -302,7 +302,7 @@ export function markup(ed) {
   // --- drawing
   // `who`: which of the photo's texts it is, `many` how many there are
   function one(g, m, W, H, who, many) {
-    if (m.kind === "blur") return; // the photo's own, under them all (`blurs`)
+    if (m.kind === "blur" || !known(m)) return; // the photo's own, under them all (`blurs`)
     g.strokeStyle = g.fillStyle = m.color;
     g.lineWidth = Math.max(1, (m.width ?? 0.01) * W);
     g.lineCap = g.lineJoin = "round";
@@ -374,12 +374,16 @@ export function markup(ed) {
       panes.push(pane);
       host.append(pane);
     }
+    // (drawn anew by a tool, it is another picture)
+    for (const p of panes) if (p.firstChild.firstChild.src !== picture.src) p.firstChild.replaceChildren(Object.assign(picture.cloneNode(), { draggable: false }));
     all.forEach((m, i) => {
       const s = panes[i].style, q = panes[i].firstChild.style, small = k / closer;
       s.cssText = `left:${m.rect.x * 100}%;top:${m.rect.y * 100}%;width:${m.rect.w * 100}%;height:${m.rect.h * 100}%`;
       q.cssText = `width:${src.w * small}px;height:${src.h * small}px`;
       q.transform = `translate(${-m.rect.x * b.w}px, ${-m.rect.y * b.h}px) scale(${closer}) ${css(src, r, small)}`;
-      q.filter = `${filter} blur(${(m.size * b.w) / closer / cover(turned(src, r), r.straighten)}px)`;
+      // (before the photo is drawn larger: by where it is drawn larger least)
+      const on = (v) => Math.max(0, Math.min(1, v)), least = Math.min(...[[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => scale({ x: on(m.rect.x + x * m.rect.w), y: on(m.rect.y + y * m.rect.h) }, src, r)));
+      q.filter = `${filter} blur(${(m.size * b.w) / closer / least}px)`;
     });
   }
 

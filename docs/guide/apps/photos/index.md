@@ -20,6 +20,7 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Add photos](add.md)
 - [Look through photos and videos, and search](view.md)
 - [Edit a photo](edit-a-photo.md)
+- [Trim a video](trim-a-video.md)
 - [Albums](albums.md)
 - [Share an album](share-an-album.md)
 - [Your family's photos](family.md)
