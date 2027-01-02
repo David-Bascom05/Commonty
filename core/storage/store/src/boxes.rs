@@ -567,7 +567,7 @@ pub struct DirStore {
     mutations: Mutex<()>,
     writable: bool,
     remote: Option<crate::retention_rpc::Client>,
-    retention_policy: crate::time_evidence::Policy,
+    pub(crate) retention_policy: crate::time_evidence::Policy,
     pub(crate) receipt_custodian: Option<PathBuf>,
     pub(crate) shared_trust: Option<crate::shared_recovery::SharedTrust>,
     pub faults: Option<Arc<Faults>>,
@@ -1133,6 +1133,7 @@ impl PieceStore for DirStore {
             let _disk_lock = mutation_lock(&self.root)?;
             self.checked_name(name)?;
             crate::retention::admit_certificate(self, name, bytes)?;
+            crate::retention_lifecycle::note_certified(&self.root, name, bytes)?;
         }
         self.put(name, bytes)?;
         crate::retention::publish_assignment(self, name, bytes)?;

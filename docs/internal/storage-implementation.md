@@ -360,12 +360,13 @@ turned on.
 | Never back to best effort | Yes | `recovery.rs` `a_device_that_saw_the_mark_stays_protected_…`, `stale_original_creator_cannot_bootstrap_again_…` | |
 | Saves are committed however many there were | Yes | `one_house.rs` `every_save_is_committed_however_many_came_before` (270 saves) | 65,536 commits in 90 days is the most |
 | What a save costs stays small | Half | `costs.rs`. 10,000 files: a save takes 1.5 s, 0.4 MB of it the recovery commit for each box | the live catalog goes up whole at each save, as without the protection, and is held 90 days when replaced: 3.3 MB a save on each box at 10,000 files |
-| Certificates and old commits go | Half | `one_house.rs`: commits go after 90 days | certificates, retirement records and time proofs stay for good |
+| Certificates and old commits go | Yes | `one_house.rs` `a_commits_chunks_and_certificates_go_with_it`: 90 days after the last save a box holds one commit, its certificates and the chunks they name, however many there were | shared spaces' stay |
 | A second device's saves are protected | Yes | `second_device.rs` | |
 | Homes learned after the first save | Yes | `second_device.rs` `homes_learned_after_the_first_save_protect` | |
 | A second box in a home | Yes | `homes_change.rs` | |
-| A box opens quickly after years | not settled | | measured with the commit's new form |
-| A sync gives way at any call and loses nothing | Yes, without retention in the boxes it uses | `gives_way.rs`, both tests | the same over boxes that keep retention: needs #700, it has two devices |
+| Time evidence goes | No | the same test, measured: some 110 kB and 55 files a save stay on each box for good, the signed times of what it deleted | nothing needs them once the last snapshot from before is released; a rule for that is open |
+| A box opens quickly after years | Yes | measured: 0.08 to 0.17 ms after 120 saves and four rounds of clean-up, hardly more than a new one | |
+| A sync gives way at any call and loses nothing | Yes | `gives_way.rs`, over boxes that keep retention too (one call in 23 on GitHub, `EVERY=1` for each) | |
 | A commit reads little | Yes | `costs.rs` (a restart reads no pack again); `recovery_metadata.rs` `a_box_reads_only_what_is_new_to_a_commit` | |
 | The note "already committed" goes before what it no longer covers, flushed | Mended here | `powercut_device.rs` | |
 | The owner hears that homes are missing, members do not | Yes | `listed.rs` `one_box_says_the_fleet_is_in_too_few_homes_until_it_is_not`; `worker.test.mjs` `too few homes is mailed …`; `boxes-list.sh` | |

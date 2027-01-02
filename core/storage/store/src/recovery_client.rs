@@ -1434,6 +1434,9 @@ impl Client {
                 if stored && store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
                     && store.get(&certificate_name).ok().as_deref()==Some(certificate_bytes.as_slice()) {
                     certificate_homes.insert(p.home);
+                } else {
+                    // one of them may have gone there since: sent again next time
+                    self.recovery_facts.lock().unwrap().chunks.retain(|(a,d)|*a!=authority||!lists.values().any(|part|part.digest==*d));
                 }
             }
             if certificate_homes.len()<if protected {2}else{1} {return Err(Error::Refused("distributed admission certificate pending independent homes".into()));}
