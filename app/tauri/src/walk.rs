@@ -6383,7 +6383,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         }
         // the walk's own video, where a cut of it can begin (photos_trim.rs)
         "trim" => {
-            let b = std::env::var_os("WALK_VIDEO").and_then(|f| std::fs::read(f).ok()).ok_or("no such video")?;
+            let b = std::fs::read(std::env::var_os("WALK_VIDEO").ok_or("no such video")?).map_err(|e| e.to_string())?;
             let film = commonty_photos_core::trim::Film::read(&mut |at, n| b.get(at as usize..at as usize + n).map(<[u8]>::to_vec).ok_or_else(|| "past its end".into()), b.len() as u64)?;
             Ok(json!({ "duration": film.duration_ms(), "starts": film.starts() }))
         }
