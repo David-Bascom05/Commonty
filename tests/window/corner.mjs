@@ -37,7 +37,7 @@ export async function serve(web, script = "") {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
       const bytes = await readFile(join(web, path));
-      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; object-src 'none'` });
+      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; media-src blob:; object-src 'none'` });
       res.end(bytes);
     } catch { res.writeHead(404); res.end(); }
   });
@@ -161,6 +161,25 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     move: (x, y) => mouse("mouseMoved", x, y),
     click: async (x, y) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); },
     tap: async (x, y) => { await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); },
+    // a finger from one place to another in `ms`; `hold`: it stays there until
+    // lift(); `on`: the one that stayed goes on
+    finger: async (from, to, { ms = 200, hold = false, on = false } = {}) => {
+      const at = ([x, y]) => [{ x: Math.round(x), y: Math.round(y) }], steps = Math.max(3, Math.round(ms / 16)), t0 = Date.now();
+      if (!on) await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+      for (let i = 1; i <= steps; i++) {
+        await new Promise((r) => setTimeout(r, Math.max(0, t0 + (ms * i) / steps - Date.now())));
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at([0, 1].map((k) => from[k] + ((to[k] - from[k]) * i) / steps)) });
+      }
+      if (!hold) await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    // two fingers either side of a place, from `a` pixels apart to `b`
+    pinch: async ([x, y], a, b) => {
+      const at = (d) => [-1, 1].map((k) => ({ x: Math.round(x + (k * d) / 2), y, id: k + 1 }));
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(a) });
+      for (let i = 1; i <= 12; i++) { await new Promise((r) => setTimeout(r, 16)); await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(a + ((b - a) * i) / 12) }); }
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    lift: () => send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
     key: async (key, code, text) => {
       const k = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };
       await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
