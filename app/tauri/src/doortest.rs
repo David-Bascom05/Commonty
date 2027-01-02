@@ -471,6 +471,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "importClear", "importPick", "importStart", "importStop", "importAgain", "exportLook", "exportPick", "exportStart", "exportState", "exportStop", "exportAgain", "exportForget", "sharedList", "sharedOpen", "sharedFamily", "sharedFamilySync", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
             "sharedTalk", "sharedTalkDo", "sharedTalkCounts", "sharedLooked", "sharedGiving", "sharedGivingWould", "sharedGivingSet", "sharedDetails", "sharedDeep", "sharedDeepDone", "sharedSave", "sharedFresh", "sharedNews", "sharedNewsSet",
+            "select", "selecting", "asked", "selectModel", "selectGet", "selectCut",
         ]),
         ("music", &[
             "open", "named", "refresh", "status", "play", "enqueue", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
