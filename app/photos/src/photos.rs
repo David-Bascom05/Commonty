@@ -417,6 +417,13 @@ fn recipe(v: &Value) -> Result<Option<commonty_photos_core::recipe::Recipe>, Str
     serde_json::from_value(v.clone()).map(Some).map_err(|e| e.to_string())
 }
 
+// what an edit of this photo is drawn and saved as: a raw file's says its look
+fn of_raw(device: &Device, p: &Shared, i: &[u8; 32], shown: bool) -> Result<impl Fn(Option<commonty_photos_core::recipe::Recipe>) -> Option<commonty_photos_core::recipe::Recipe> + use<>, String> {
+    let item = p.read().get(i, shown).cloned().ok_or("no such photo")?;
+    let saved = if item.media == 2 { saved_edit(device, &item) } else { None };
+    Ok(move |r| crate::photos_types::with_look(&item, r, saved.as_ref()))
+}
+
 fn opened(device: &Device) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     if let Some(o) = open(&s) { return Ok(o); }
@@ -514,7 +521,7 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     let edit = of.and_then(shown_as);
     let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
-        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "developed": of.is_some_and(|i| i.developed()) })
+        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "developed": of.is_some_and(|i| i.developed().is_some()) })
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
@@ -943,7 +950,7 @@ impl PhotosExt for Device {
                     let original = commonty_photos_store::library::read_original(&b, &at)?;
                     match edit.and_then(|_| saved_edit(self, &item)) {
                         Some(r) => commonty_photos_render::Deep::edited(&original, &r),
-                        None => commonty_photos_render::Deep::open(&original),
+                        None => crate::photos_types::deep(&item, &original),
                     }
                 },
                 || p.read().check(&[i], self.hidden_open()).is_ok())?;
@@ -955,6 +962,7 @@ impl PhotosExt for Device {
                 let n = |k: &str| action[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("say which pixels");
                 let look: commonty_photos_core::recipe::Recipe = action.get("look").map_or(Ok(Default::default()), |l| serde_json::from_value(l.clone())).map_err(|_| "an edit with a bad adjustment")?;
                 look.check()?;
+                let look = of_raw(self, &p, &i, shown)?(Some(look)).unwrap_or_default();
                 let (w, h, rgb) = deep.pixels(n("x")?, n("y")?, &look)?;
                 return Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }));
             }
@@ -964,7 +972,7 @@ impl PhotosExt for Device {
             // the editor's picture through its tools, for the address
             // "/<token>/l/<number>/<id>"
             let (i, o) = (id(action)?, opened(self)?);
-            let r = recipe(&action["recipe"])?.unwrap_or_default();
+            let r = of_raw(self, &p, &i, shown)?(recipe(&action["recipe"])?).unwrap_or_default();
             let n = o.looks.draw(&i, &r, || {
                     let lib = p.read();
                     let item = lib.get(&i, shown).ok_or("no such photo")?.clone();
@@ -1096,10 +1104,14 @@ impl PhotosExt for Device {
         }
         let deleted = opened(self)?.deleted;
         // the library is held by nobody for it
-        if what == "edit" && !action["recipe"].is_null() {
+        let mut said = None;
+        if what == "edit" {
             let i = id(action)?;
             checked(&p.read(), action, shown)?;
-            crate::photos_types::develop(self, &i, opened(self)?.looks.photo(&i));
+            let with = of_raw(self, &p, &i, shown)?;
+            let to = with(recipe(&action["recipe"])?);
+            crate::photos_types::develop(self, &i, to.as_ref(), opened(self)?.looks.photo(&i));
+            said = Some(with);
         }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
@@ -1127,8 +1139,9 @@ impl PhotosExt for Device {
                 let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
                 // `seen`: every edit the editor has shown; `instead`: those of
                 // another device this one was chosen over
-                let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()) };
-                if let Some(asked) = lib.edit_over(&b, &i, now, r.clone(), recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
+                let with = |r| said.as_ref().and_then(|f| f(r));
+                let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().filter_map(with).collect()) };
+                if let Some(asked) = lib.edit_over(&b, &i, now, with(r.clone()), with(recipe(&action["over"])?), &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
                 // saved: its draft that cannot be taken away now is offered again, no more
                 if let Err(e) = photos_draft::saved(&lib, &i, r.as_ref()) { eprintln!("photos: a saved draft stays: {e}"); }
                 // which edits it shows with now (`entry`)
@@ -1283,7 +1296,7 @@ impl PhotosExt for Device {
         // the screen's picture ("s") is the editor's, as it was taken
         let whole = |size| with_edits(self, &item, screen(size)?);
         // (one developed is not the picture that was held before it was: .0)
-        let id = shown_as(&item).or(item.developed().then_some(0)).map_or(hex::encode(i), |e| format!("{}.{e}", hex::encode(i)));
+        let id = shown_as(&item).or(item.developed().map(|_| 0)).map_or(hex::encode(i), |e| format!("{}.{e}", hex::encode(i)));
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
             Some(fit) if keep => Ok((o.fitted.get(&id, fit, whole)?.to_vec(), "image/jpeg", keep)),

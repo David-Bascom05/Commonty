@@ -15,6 +15,7 @@ commonty photos albums
 commonty photos album-add <album> <id> <id>
 commonty photos album-remove <album> <id>
 commonty photos edit <id> --exposure 0.5
+commonty photos edit <id> --raw plain
 commonty photos trash <id>
 ```
 

@@ -43,6 +43,7 @@ crate::heif: impl<'a> Heif<'a> :: pub fn said(&self, id: u32) -> &[Said<'a>]
 crate::heif: impl<'a> Heif<'a> :: pub fn size(&self, id: u32) -> Option<(u32, u32)>
 crate::jxl: impl Xyb
 crate::open: impl Photo
+crate::open: impl Photo :: pub fn camera(&self) -> Option<&[f32]>
 crate::open: impl Photo :: pub fn fitted(&self, side: u32) -> Light
 crate::open: impl Photo :: pub fn is_screens(&self) -> bool
 crate::open: impl Photo :: pub fn light(&self) -> Light

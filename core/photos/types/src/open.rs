@@ -25,6 +25,8 @@ pub struct Photo {
     levels: Vec<f32>,
     srgb: bool,
     said: Said,
+    // (`camera`)
+    pub(crate) camera: Option<Vec<f32>>,
 }
 
 // whatever a library does with a hostile file, the file is what is refused
@@ -142,7 +144,7 @@ impl Photo {
             _ => Vec::new(),
         };
         let srgb = matches!(samples, Samples::Eight(_)) && reading.is_srgb();
-        Photo { width, height, orientation, samples, reading, levels, srgb, said }
+        Photo { width, height, orientation, samples, reading, levels, srgb, said, camera: None }
     }
 
     /// Width and height, upright
@@ -174,6 +176,10 @@ impl Photo {
         out.sort_by(f32::total_cmp);
         out
     }
+
+    /// Of a raw file developed: how bright the pixels of its camera's own
+    /// picture are, some 20,000 spread over it, the darkest first
+    pub fn camera(&self) -> Option<&[f32]> { self.camera.as_deref() }
 
     /// What the file says of its colours
     pub fn said(&self) -> Said { self.said }

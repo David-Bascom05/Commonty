@@ -11,9 +11,21 @@ crate: pub mod recipe
 crate: pub mod takeout
 crate: pub mod tools
 crate: pub use commonty_storage_media::fingerprint
+crate::developed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look
+crate::developed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Camera
+crate::developed: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Look :: Plain
 crate::developed: impl Item
-crate::developed: impl Item :: pub fn developed(&self) -> bool
-crate::developed: impl Item :: pub fn set_developed(&mut self)
+crate::developed: impl Item :: pub fn developed(&self) -> Option<Look>
+crate::developed: impl Item :: pub fn set_developed(&mut self, look: Look)
+crate::developed: impl Look
+crate::developed: impl Look :: pub const ALL: [Look; 2]
+crate::developed: impl Look :: pub fn alone(self) -> Recipe
+crate::developed: impl Look :: pub fn name(self) -> &'static str
+crate::developed: impl Look :: pub fn named(word: &str) -> Option<Look>
+crate::developed: impl Look :: pub fn of(edit: Option<&Recipe>) -> Look
+crate::developed: impl Look :: pub fn put(self, r: &mut Recipe)
+crate::developed: pub const TOOL: &str
+crate::developed: pub fn with_look(edit: Option<Recipe>, saved: Option<&Recipe>) -> Option<Recipe>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>

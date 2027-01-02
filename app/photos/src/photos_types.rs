@@ -1,7 +1,7 @@
 //! What a photo's kind of file changes in the app (photos-types.md)
 use commonty_app_device::device::Device;
-use commonty_photos_core::{library::Item, recipe::Recipe};
-use commonty_photos_render::{developed, source, taken, Copy, Photo, Renditions};
+use commonty_photos_core::{developed::{self as way, Look}, library::Item, recipe::Recipe};
+use commonty_photos_render::{developed, source, taken, Copy, Deep, Photo, Renditions};
 use std::sync::Arc;
 
 // kinds that may hold more than the screen's picture of them has
@@ -19,33 +19,52 @@ pub(crate) fn for_editor(name: &str, whole: (u32, u32), original: impl FnOnce() 
     Ok(Photo::of(&source(&screen()?)?, whole))
 }
 
-/// A raw file about to have an edit gets the pictures the edit is made on, and
-/// is shown by those from now on. `held`: the editor's photo, if it is open on
-/// it. Without them (the boxes out of reach) the edit is saved all the same,
+/// What an edit is drawn and saved as: a raw file's says its look
+/// (photos-core, developed.rs). `saved`: the edit it has now.
+pub(crate) fn with_look(i: &Item, edit: Option<Recipe>, saved: Option<&Recipe>) -> Option<Recipe> { if i.media == 2 { way::with_look(edit, saved) } else { edit } }
+
+/// A raw file about to have an edit, or another, gets the pictures the edit is
+/// made on, developed with its look, and is shown by those from now on. `held`:
+/// the editor's photo, if it is open on it. Without them (the boxes out of reach) the edit is saved all the same,
 /// shown on its camera's picture, and the next one asks again.
-pub(crate) fn develop(device: &Device, id: &[u8; 32], held: Option<Arc<Photo>>) {
+pub(crate) fn develop(device: &Device, id: &[u8; 32], edit: Option<&Recipe>, held: Option<Arc<Photo>>) {
+    let look = Look::of(edit);
     let b = crate::photos::Store(device);
     let done = || {
         let p = crate::photos::library_of(device)?;
         let item = p.read().get(id, true).cloned().ok_or("no such photo")?;
         let original = || { let at = p.read().original_at(id, true)?; commonty_photos_store::library::read_original(&b, &at) };
-        let Some(made) = to_develop(&item, held, original)? else { return Ok(()) };
-        p.add_developed(&b, id, &made, commonty_app_device::device::now() as i64)
+        let Some(made) = to_develop(&item, edit.is_some(), look, held, original)? else { return Ok(()) };
+        p.add_developed(&b, id, &made, look, commonty_app_device::device::now() as i64)
     };
     if let Err(e) = done() { let e: String = e; eprintln!("photos: a raw file still shows its camera's picture: {e}"); }
 }
 
-// None for what is developed already, is no raw file, or is one that is not
-// read here: its camera's picture stays
-fn to_develop(i: &Item, held: Option<Arc<Photo>>, original: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Option<Renditions>, String> {
-    if i.media != 2 || i.developed() { return Ok(None); }
+// None for what is developed so already, is no raw file, or is one that is not
+// read here: its camera's picture stays. One never edited is not developed for
+// being left without an edit
+fn to_develop(i: &Item, edited: bool, look: Look, held: Option<Arc<Photo>>, original: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Option<Renditions>, String> {
+    if i.media != 2 || i.developed() == Some(look) || !edited && i.developed().is_none() { return Ok(None); }
     let photo = match held { Some(p) => p, None => Arc::new(taken(&original()?, Some(SCREEN))?) };
-    developed(&photo).transpose()
+    developed(&photo, look).transpose()
+}
+
+/// The screen's picture an edit is tried on, where the one kept of a raw file
+/// was developed with another look than the edit's
+pub(crate) fn tried(i: &Item, edit: &Recipe, kept: impl FnOnce() -> Result<Vec<u8>, String>, original: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let look = Look::of(Some(edit));
+    if i.media != 2 || i.developed().unwrap_or(Look::Camera) == look { return kept(); }
+    match developed(&taken(&original()?, Some(SCREEN))?, look) { Some(made) => Ok(made?.screen), None => kept() }
+}
+
+/// The original zoomed into, as it is shown without an edit
+pub(crate) fn deep(i: &Item, original: &[u8]) -> Result<Deep, String> {
+    match i.developed() { Some(look) => Deep::developed(original, look), None => Deep::open(original) }
 }
 
 /// Which of the two a raw file shows, in one word for the page; none for others
 pub(crate) fn raw_shows(i: &Item, original: &[u8]) -> Option<&'static str> {
-    (i.media == 2).then(|| if i.developed() { "developed" } else if commonty_photos_render::can_develop(original).is_ok() { "camera" } else { "unread" })
+    (i.media == 2).then(|| if i.developed().is_some() { "developed" } else if commonty_photos_render::can_develop(original).is_ok() { "camera" } else { "unread" })
 }
 
 /// A copy of a photo a program asked for: another type, size, or developed

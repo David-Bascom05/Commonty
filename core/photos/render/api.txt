@@ -47,6 +47,7 @@ crate::copy: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Copy :: pub
 crate::copy: pub fn copy(original: &[u8], recipe: Option<&Recipe>, how: &Copy) -> Result<Vec<u8>, String>
 crate::copy: pub fn format(word: &str) -> Option<(Format, &'static str)>
 crate::deep: impl Deep
+crate::deep: impl Deep :: pub fn developed(original: &[u8], look: Look) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn piece(&self, level: usize, column: u32, row: u32) -> Result<Vec<u8>, String>
@@ -73,6 +74,9 @@ crate::light: impl Picture :: pub fn shown(&self) -> RgbImage
 crate::light: impl Picture :: pub fn small(&self, long: u32) -> Picture
 crate::light: pub fn luminance(p: [f32; 3]) -> f32
 crate::light: pub fn rows<T: Send>(out: &mut[T], width: usize, f: impl Fn(usize, &mut[T]) + Sync)
+crate::raw_look: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Raw
+crate::raw_look: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Raw :: pub camera: Option<[f32; 2]>
+crate::raw_look: impl Curve
 crate::stages: impl Photo
 crate::stages: impl Photo :: pub fn draw(&self, recipe: &Recipe) -> Result<RgbImage, String>
 crate::stages: impl Photo :: pub fn light(&self, recipe: &Recipe) -> Result<Picture, String>
@@ -92,7 +96,7 @@ crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
 crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
-crate::taken: pub fn developed(photo: &Photo) -> Option<Result<Renditions, String>>
+crate::taken: pub fn developed(photo: &Photo, look: Look) -> Option<Result<Renditions, String>>
 crate::taken: pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer

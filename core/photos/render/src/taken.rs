@@ -2,8 +2,8 @@
 //! camera's raw file developed, more than eight bits, colours wider than a
 //! screen's. What the stages are given is its light, and not the screen's
 //! picture of it.
-use crate::{hdr, light::Picture, Photo, Renditions};
-use commonty_photos_core::{kept, raw, recipe::Recipe};
+use crate::{hdr, light::Picture, raw_look::{parts, Raw}, Photo, Renditions};
+use commonty_photos_core::{developed::Look, kept, raw};
 use commonty_photos_types::{open_or_inside, Gain, Light};
 use image::RgbImage;
 
@@ -12,20 +12,26 @@ use image::RgbImage;
 /// picture its camera put in it.
 pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String> {
     let (photo, missing) = open_or_inside(original)?;
-    let developed = missing.is_none() && raw::is_raw(kept::sniff(original));
+    let raw = of_raw(&photo, missing.is_some(), original);
     let whole = photo.size();
     // a screen's own numbers are a picture already, and every one stays as it is
     if side.is_none() && photo.is_screens() { return Ok(Photo::of(&screens(&photo)?, whole)); }
     let Light { width, height, pixels } = match side { Some(side) => photo.fitted(side), None => photo.light() };
     drop(photo);
-    Ok(Photo::taken(Picture { width, height, px: pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() }, whole).developed(developed))
+    Ok(Photo::taken(Picture { width, height, px: pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() }, whole).raw(raw))
+}
+
+// what is known of its developing, if it is a raw file that was developed
+pub(crate) fn of_raw(photo: &commonty_photos_types::Photo, missing: bool, original: &[u8]) -> Option<Raw> {
+    (!missing && raw::is_raw(kept::sniff(original))).then(|| Raw { camera: photo.camera().and_then(|c| parts(c.to_vec())) })
 }
 
 /// The pictures kept of a raw file, as it is developed for the editor
-/// (`taken`). None of one that could not be: its camera's are kept.
-pub fn developed(photo: &Photo) -> Option<Result<Renditions, String>> {
+/// (`taken`), with this look. None of one that could not be: its camera's are
+/// kept.
+pub fn developed(photo: &Photo, look: Look) -> Option<Result<Renditions, String>> {
     photo.is_developed().then(|| {
-        let p = photo.light(&Recipe::default())?;
+        let p = photo.light(&look.alone())?;
         let gain = Gain::of(&Light { width: p.width, height: p.height, pixels: p.px.iter().flatten().copied().collect() });
         let (width, height) = photo.whole();
         Ok(Renditions { width, height, ..hdr::shown(crate::renditions(p.shown())?, gain.as_ref()) })

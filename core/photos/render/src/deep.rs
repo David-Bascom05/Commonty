@@ -2,7 +2,7 @@
 //! (photos.md, Browsing): the original decoded once and turned upright, then
 //! cut into pieces the window draws beside each other, at its own size and at
 //! halves of it. The window never holds more than the pieces in sight.
-use commonty_photos_core::recipe::Recipe;
+use commonty_photos_core::{developed::Look, recipe::Recipe};
 use crate::stages::{self, Photo};
 use commonty_photos_types::Gain;
 use image::{imageops, RgbImage};
@@ -38,6 +38,11 @@ impl Deep {
     /// fitted.
     pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> {
         Ok(Deep { gain: crate::hdr::edited(original, recipe), ..Self::of(crate::edit::drawn(original, recipe, None)?) })
+    }
+
+    /// A raw file as the pictures kept of it were developed.
+    pub fn developed(original: &[u8], look: Look) -> Result<Deep, String> {
+        Ok(Deep { wide: Some(original.to_vec()), ..Self::of(crate::edit::drawn(original, &look.alone(), None)?) })
     }
 
     fn of(whole: RgbImage) -> Deep {
