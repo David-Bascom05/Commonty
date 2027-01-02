@@ -1528,6 +1528,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-reading"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-ai-runtime"
 version = "0.1.0"
 dependencies = [
@@ -2141,6 +2149,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-reading",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
@@ -3171,6 +3180,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-testing",
  "commonty-accounts-worker",
+ "commonty-ai-reading",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",

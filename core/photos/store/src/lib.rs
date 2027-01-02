@@ -9,6 +9,7 @@
 //!   photos/albums          albums and the Trash setting (JSON)
 //!   photos/colours         the editor's colours (colours.rs)
 //!   photos/marks/<id>      how solid a photo's marks are (marks.rs)
+//!   photos/words/<month>   the text read in that month's photos (words.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
@@ -24,6 +25,7 @@ pub mod pmtiles;
 pub mod shared;
 mod turns;
 pub mod tv;
+pub mod words;
 
 pub use library::{Added, Blobs, Given, Photos};
 pub use shared::Shared;

@@ -306,6 +306,8 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    # read in the photos again: a month with no text left in it, and all of it once reading is switched off
+    "core/photos/store/src/words.rs": {OWN: "save", ASKED: "forget"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
     },

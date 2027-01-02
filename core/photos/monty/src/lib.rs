@@ -44,6 +44,7 @@ pub fn manifest() -> Manifest {
         ],
         actions: vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
+            action("photos.text", "Read the words in a photo", "Read the words in one photo the member named or selected", vec![item("id", "photo")], Effect::Read, "photos.text", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
@@ -255,6 +256,8 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.backup-check", "did my photos back up"), p("photos.backup-check", "where do I see the backup"),
         p("photos.list", "list my photos from last summer"), p("photos.list", "what photos do I have of the beach"), p("photos.list", "list my videos"),
         p("photos.list", "photos from 2025"), p("photos.list", "find pictures of the dog"),
+        p("photos.text", "what does this photo say"), p("photos.text", "read the text in this picture"), p("photos.text", "what is written on the sign in this photo"),
+        p("photos.text", "read out the receipt in this photo"), p("photos.text", "give me the words in this picture"),
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
         p("photos.albums-list", "list albums"), p("photos.albums-list", "how many photos are in each album"),
         p("photos.album-add", "add these to the holiday album"), p("photos.album-add", "put the selected photos in Lisbon"), p("photos.album-add", "add this photo to the kids album"),

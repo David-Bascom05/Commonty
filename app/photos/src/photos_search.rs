@@ -76,7 +76,10 @@ impl Query {
     }
 
     /// `town`: the one it was taken near; `albums`: those it is in
-    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool {
+    pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool { self.finds_or(i, town, albums, |_| false) }
+
+    /// The same, or by what else may say a word: the text read in it
+    pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], read: impl Fn(&str) -> bool) -> bool {
         let (y, m, d) = civil((i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400));
         !self.words.is_empty() && self.words.iter().all(|w| {
             let number: Option<i64> = if w.bytes().all(|b| b.is_ascii_digit()) { w.parse().ok() } else { None };
@@ -94,6 +97,7 @@ impl Query {
                 || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
                 || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w.as_str())))
                 || (w.len() >= 3 && says(&i.name, w))
+                || read(w)
         })
     }
 }

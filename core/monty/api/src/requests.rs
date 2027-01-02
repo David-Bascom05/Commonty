@@ -35,6 +35,7 @@ impl RequestSet {
             ("mail.send", Risky),
             ("photos.list", Read),
             ("photos.get", Read),
+            ("photos.text", Read),
             ("photos.import", Change),
             ("photos.export", Read),
             ("photos.albums", Read),
