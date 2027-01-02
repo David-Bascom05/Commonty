@@ -817,6 +817,15 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
     }
 }
 
+// how a Live Photo's film plays; none of it where nothing is said
+fn motion(named: &Named) -> Result<Option<Value>, String> {
+    let mut m = serde_json::Map::new();
+    if let Some(e) = named.get("effect") { m.insert("effect".into(), if e == "none" { Value::Null } else { json!(e) }); }
+    if named.get("trim").is_some_and(|t| t == "none") { m.insert("trim".into(), Value::Null); }
+    if let Some(s) = named.get("sound") { m.insert("sound".into(), json!(match s.as_str() { "on" => true, "off" => false, _ => return Err("--sound is on or off".into()) })); }
+    Ok((!m.is_empty()).then_some(Value::Object(m)))
+}
+
 // `photos edit`: each option that is a number, and the tool of photos.edit it
 // belongs to, with its name there
 const EDITS: &[(&str, &str, &str)] = &[
@@ -1310,7 +1319,9 @@ fn photos(args: &[String]) -> Result<(), String> {
                 let v: serde_json::Value = serde_json::from_str(v).map_err(|_| format!("--{option} takes JSON"))?;
                 tools.entry(*tool).or_insert_with(|| serde_json::json!({}))[*option] = v;
             }
-            if let Some(t) = named.get("trim") { tools.insert("trim".into(), trim_asked(t)?); }
+            // (a video's part, or how much of a Live Photo's film plays)
+            if let Some(t) = named.get("trim").filter(|t| *t != "none") { tools.insert("trim".into(), trim_asked(t)?); }
+            if let Some(m) = motion(&named)? { tools.insert("motion".into(), m); }
             if let Some(like) = named.get("like") { tools.insert("like".into(), like.clone().into()); }
             if let Some(m) = marks(&named)? { tools.insert("marks".into(), m); }
             if let Some(p) = portrait(&named)? { tools.insert("portrait".into(), p); }

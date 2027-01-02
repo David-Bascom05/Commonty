@@ -15,6 +15,7 @@ crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
 crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub mod adjust
 crate: pub mod ask
+crate: pub mod gif
 crate: pub mod light
 crate: pub mod lines
 crate: pub mod masks
@@ -184,6 +185,8 @@ crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
 crate::filters: pub const LOOKS_ACROSS: u32
 crate::filters: pub const LOOKS_MOST: usize
 crate::filters: pub fn looks_sheet(picture: &RgbImage, whole: (u32, u32), recipe: &Recipe, looks: &[Option<Look>], side: u32) -> Result<Vec<u8>, String>
+crate::gif: pub const MOST: usize
+crate::gif: pub fn of(pictures: &[Vec<u8>], ms: u32) -> Result<Vec<u8>, String>
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub height: u32
 crate::light: #[derive(Clone, Debug, Default, PartialEq)] pub struct Picture :: pub px: Vec<[f32; 3]>

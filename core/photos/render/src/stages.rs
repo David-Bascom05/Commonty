@@ -36,6 +36,8 @@ pub const STAGES: &[Stage] = &[
     // 4 what lies over it all: vignette, grain
     Stage { tools: &["vignette"], draw: crate::over::vignette },
     Stage { tools: &["grain"], draw: crate::over::grain },
+    // (a Live Photo's film as it plays: nothing of the picture)
+    Stage { tools: &["motion"], draw: |_, _| Ok(()) },
 ];
 
 /// The tools that move pixels and change none: drawn after every stage, by

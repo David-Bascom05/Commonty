@@ -81,6 +81,7 @@ commonty photos propose --keep <id> <id> <id>
 - `looks` lists the looks there are. `make` saves the light and colours of a photo's edit as one of yours, and `import` reads a Lightroom preset. What the preset sets that Photos has nothing for is named, and the two don't look the same to the last shade.
 - `date` also takes `--at "June 1974"`, `--first "14 June 1974"` (the others move with the earliest), `--shift +1h`, `--zone +02:00` and `--file`. `place` also takes `--at 47.55,13.69`, `--none` and `--file`. Add `--preview` to see what would change. Allow **Edit photos** when the app asks.
 - `date --undo` takes the number a change of a date or place printed.
+- `edit --effect bounce --trim 0.5-2` sets how a Live Photo's film plays, on the photo itself. `none` takes either away, and `--sound off` its sound.
 - `trash` and `hide` ask you in the app first.
 - `restore` takes back only what this program moved to Trash since you unlocked the app.
 - `similar` lists what [Clean up](clean-up.md) found, group by group.

@@ -183,7 +183,7 @@ impl Library {
     /// The pictures whose film plays over them: not one shown with edits, as
     /// the film would show what they leave out or cover.
     pub fn moving(&self) -> BTreeSet<[u8; 32]> {
-        let plays = |p: &Item| p.media != 1 && p.edits.is_none();
+        let plays = |p: &Item| p.media != 1 && crate::motion::shows(p.edits.as_ref());
         self.items.values().filter(|i| !i.other.is_empty()).filter_map(|i| match i.inside() { Some(_) => Some(i), None => self.lead(i) }).filter(|p| plays(p)).map(|p| p.id).collect()
     }
 

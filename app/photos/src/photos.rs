@@ -573,7 +573,7 @@ fn in_view(lib: &Photos, v: View, e: &index::Entry) -> Value {
 // `film`: one that plays (photos_mend.rs joins it, moment.js plays it)
 fn entries<'a>(lib: &Photos, v: Option<View>, of: impl Iterator<Item = &'a index::Entry>) -> Vec<Value> {
     let moving = lib.library().moving();
-    of.map(|e| { let mut one = v.map_or_else(|| entry(lib, e), |v| in_view(lib, v, e)); if moving.contains(&e.id) { one["film"] = json!(true); } one }).collect()
+    of.map(|e| { let mut one = v.map_or_else(|| entry(lib, e), |v| in_view(lib, v, e)); if moving.contains(&e.id) { one["film"] = photos_live::film_of(lib.library().get(&e.id)); } one }).collect()
 }
 // none for one shown as it was taken. An edit with nothing in it is one a
 // version left something out of that it does not know (a filter), for none is
@@ -602,10 +602,10 @@ pub(crate) fn edited_here(device: &Device, picture: &[u8], r: &commonty_photos_c
 }
 
 /// The edits saved of it, whole: an entry may hold less of them (marks.rs).
-/// None for one without, and for a video; an error where they cannot be read
+/// None for one without, for one that changes its film alone, and for a video; an error where they cannot be read
 pub(crate) fn whole_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
     if shown_as(i).is_none() { return Ok(None); }
-    Ok(commonty_photos_store::marks::read(&Store(device), i)?.edits.filter(|r| !r.is_empty()))
+    Ok(commonty_photos_store::marks::read(&Store(device), i)?.edits.filter(|r| !r.is_empty() && !commonty_photos_core::motion::shows(Some(r))))
 }
 /// What the edited photo is saved as: a JPEG beside its original
 pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.rsplit_once('.').map_or(name, |(n, _)| n)) }
@@ -849,6 +849,7 @@ impl PhotosExt for Device {
             let part = action["what"].as_str().and_then(photos_live::of).map(|o| photos_live::source(&lib, &item, o, shown)).transpose()?.flatten();
             (item, part)
         };
+        if action["what"] == "gif" { return photos_live::gif(&item, action); }
         if let Some(s) = part { let file = fetch_original()(self, &s.at)?; return Ok((s.name.clone(), photos_live::made(&s, file)?)); }
         let edits = whole_edit(self, &item)?;
         let (_, original) = self.photos_original(action)?;
@@ -864,8 +865,9 @@ impl PhotosExt for Device {
         let p = photos(self)?.read();
         let i = p.get(&id(action)?, self.hidden_open()).ok_or("no such photo")?;
         if action["what"] == "corrected" { return Ok(crate::photos_copy::name(i)); }
+        if action["what"] == "gif" { return Ok(photos_live::gif_name(&i.name)); }
         if let Some(s) = action["what"].as_str().and_then(photos_live::of).map(|o| photos_live::source(&p, i, o, self.hidden_open())).transpose()?.flatten() { return Ok(s.name); }
-        if action["what"] != "original" && shown_as(i).is_some() { return Ok(edited_name(&i.name)); }
+        if action["what"] != "original" && shown_as(i).is_some() && !commonty_photos_core::motion::shows(i.edits.as_ref()) { return Ok(edited_name(&i.name)); }
         if cfg!(target_os = "android") && i.bytes > MOST_ON_A_PHONE { return Err(TOO_LARGE_ON_A_PHONE.into()); }
         Ok(i.name.clone())
     }
@@ -904,7 +906,7 @@ impl PhotosExt for Device {
         let ids = {
             // with its film, but of one with edits: that would show what they hide
             let lib = p.read();
-            let with = |i: [u8; 32]| { let film = if lib.get(&i, true).is_some_and(|x| x.edits.is_none()) { lib.library().parts(&i) } else { Vec::new() }; std::iter::once(i).chain(film) };
+            let with = |i: [u8; 32]| { let film = if lib.get(&i, true).is_some_and(|x| commonty_photos_core::motion::shows(x.edits.as_ref())) { lib.library().parts(&i) } else { Vec::new() }; std::iter::once(i).chain(film) };
             checked(&lib, action, self.hidden_open())?.into_iter().flat_map(with).collect::<Vec<_>>()
         };
         let total = ids.len();
@@ -1287,6 +1289,7 @@ impl PhotosExt for Device {
                 // which edits it shows with now (`entry`)
                 Ok(json!({ "ok": true, "edit": lib.library().get(&i).and_then(shown_as) }))
             }
+            "motion" => photos_live::set(&mut lib, &b, &id(action)?, commonty_app_device::device::now() as i64, &action["set"]),
             "trashDays" => {
                 let days = action["days"].as_u64().and_then(|d| u32::try_from(d).ok()).ok_or("say how many days")?;
                 lib.set_trash_days(&b, days)?;

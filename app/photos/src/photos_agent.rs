@@ -557,7 +557,7 @@ impl PhotosAgentExt for Device {
                 may()?;
                 Ok(Reply::Json(crate::photos_portrait::faces(&here)))
             }
-            Request::PhotosEdit(e) => {
+            Request::PhotosEdit(mut e) => {
                 edit_ok(grant)?;
                 if crate::photos_dates_agent::its(&e) {
                     return crate::photos_dates_agent::edit(self, &p, &e, program, grant, &mut |n| {
@@ -569,6 +569,7 @@ impl PhotosAgentExt for Device {
                     write_ok(grant)?;
                     album_ok(grant, a)?;
                 }
+                if !e.ids.is_empty() && e.tools.contains_key("motion") { return Err("how a film plays is set for one photo at a time".into()); }
                 if !e.ids.is_empty() { return many(self, &p, grant, &e, &mut || edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)).map(Reply::Json); }
                 let i = id_of(&e.id)?;
                 if reached(&p.read(), grant, &i).is_some_and(|item| item.media == 1) {
@@ -578,6 +579,21 @@ impl PhotosAgentExt for Device {
                     // (the question may have stood long: still one it reaches)
                     if reached(&p.read(), grant, &i).is_none() { return Err("no such photo".into()); }
                     return crate::photos_trim::save(self, &i, from, to, e.album().map(String::from).as_slice(), false).map(Reply::Json);
+                }
+                // how its film plays: set on the photo itself, as in the window,
+                // for a copy has no film
+                crate::photos_live::trimmed(&mut e.tools)?;
+                if let Some(m) = e.tools.get("motion") {
+                    if e.tools.len() > 1 || e.preview || e.another || e.album().is_some() { return Err("how a film plays is set by itself".into()); }
+                    let may = |lib: &Photos| reached(lib, grant, &i).is_some_and(|x| e.was.is_none_or(|n| n == edit_of(&x)));
+                    if !may(&p.read()) { return Err("no such photo, or its edit was changed meanwhile".into()); }
+                    { let lib = p.read(); if !lib.get(&i, false).is_some_and(|x| crate::photos_live::has_film(&lib, x)) { return Err("this photo has no film".into()); } }
+                    edits(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
+                    let mut lib = p.write();
+                    // (the question may have stood long)
+                    if !may(&lib) { return Err("no such photo, or its edit was changed meanwhile".into()); }
+                    let set = crate::photos_live::set(&mut lib, &b, &i, now, m)?;
+                    return Ok(Reply::Json(json!({ "id": e.id, "edit": lib.get(&i, false).map_or(0, edit_of), "motion": set })));
                 }
                 let changed = || "its edit was changed meanwhile: look at it again, and say which edit this is made on".to_string();
                 let made = {

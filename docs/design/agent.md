@@ -116,6 +116,7 @@ photos.similar { kind?, limit?, skip? }      the groups of Clean up, which is be
 photos.compare { ids }                       what is known of each, and how sharp it is
 photos.propose { keep, go }                  shown in Clean up, where the person alone approves it
 photos.edit   { ids, preview?, date: { at, sure? | first | shift | zone | file | right | undo }, place: town | { lat, lon } | null }  photos-dates.md
+photos.edit   { id, was?, motion: { effect: loop|bounce|null, trim: [ms, ms]|null, sound } }  how a Live Photo's film plays, on the photo itself
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port

@@ -22,6 +22,7 @@ mod over;
 mod remove;
 mod seen;
 mod sharper;
+pub mod gif;
 pub mod light;
 pub mod lines;
 pub mod matching;
