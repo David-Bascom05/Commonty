@@ -33,6 +33,8 @@ export const photoEdit = {
   service: "Photos",
   // a phone's header has its back arrow here
   sub: true,
+  // it takes `p.handed` (below): whoever hands one asks first
+  handed: true,
   // whether something done here is not saved, for a lock, a close or a quit
   holds: () => Boolean(open?.unsaved()),
   // before a lock, a close or a quit: what is not saved is with the app
