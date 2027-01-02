@@ -126,10 +126,11 @@ function tileWorker() {
 }
 function canvasOf(bitmap, px) {
   const c = el("canvas", { width: px, height: px });
-  // Android's web view was seen to paint nothing of a canvas filled this way
+  // Android's web view was seen to paint nothing of a canvas the GPU keeps:
+  // one that is read back stays in memory
   const flat = /Android/.test(navigator.userAgent) ? null : c.getContext("bitmaprenderer");
   if (flat) flat.transferFromImageBitmap(bitmap);
-  else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
+  else { c.getContext("2d", { willReadFrequently: true }).drawImage(bitmap, 0, 0); bitmap.close(); }
   return c;
 }
 // what the grid did, for the walk's PhotosScrollLoad: tiles the page's own
