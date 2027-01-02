@@ -1,4 +1,6 @@
 # commonty-photos-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod adjust
+crate: pub mod copies
 crate: pub mod exif
 crate: pub mod index
 crate: pub mod kept
@@ -8,7 +10,32 @@ crate: pub mod pack
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
+crate: pub mod tools
 crate: pub use commonty_storage_media::fingerprint
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub each: [Curve; 3]
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Curves :: pub light: Curve
+crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Mixer(pub[[f32; 3]; 8])
+crate::adjust: pub const COLOURS: [&str; 8]
+crate::adjust: pub const CURVES: [&str; 4]
+crate::adjust: pub const MOST_POINTS: usize
+crate::adjust: pub fn curves(t: &Tool) -> Result<Curves, String>
+crate::adjust: pub fn mixer(t: &Tool) -> Result<Mixer, String>
+crate::adjust: pub type Curve = Vec<[f32; 2]>
+crate::copies: pub fn alone(i: &mut Item)
+crate::copies: pub fn beside(i: &Item) -> Vec<&str>
+crate::copies: pub fn contents(i: &Item) -> impl Iterator<Item = &str>
+crate::copies: pub fn copy(of: &Item, id: [u8; 32]) -> Item
+crate::copies: pub fn file_of(i: &Map<String, Value>) -> Value
+crate::copies: pub fn original_of(i: &Item) -> Option<[u8; 32]>
+crate::copies: pub fn settled(i: &Item, content: &str) -> Option<Item>
+crate::copies: pub fn with_file(i: &mut Map<String, Value>, won: &Value, lost: Option<&Value>, before: [&Map<String, Value>; 2])
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub camera: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub caption: Option<&'a str>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub offset_minutes: i16
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub place: Option<(f64, f64)>
+crate::exif: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Known<'a> :: pub taken: i64
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub height: Option<u32>
@@ -33,6 +60,7 @@ crate::exif: pub fn raw_preview(file: &[u8]) -> Option<&[u8]>
 crate::exif: pub fn read(file: &[u8]) -> Details
 crate::exif: pub fn read_own(file: &[u8]) -> Details
 crate::exif: pub fn shot(file: &[u8]) -> Shot
+crate::exif: pub fn with_details(jpeg: &[u8], k: &Known) -> Vec<u8>
 crate::exif: pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8>
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
 crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub bytes: u64
@@ -249,8 +277,10 @@ crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub filter: Option<Filter>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub flip: bool
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub markup: Vec<Mark>
+crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub other: Map<String, Value>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub saturation: f32
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub straighten: f32
+crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub tools: BTreeMap<String, Tool>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub trim: Option<(u32, u32)>
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub turns: u8
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub warmth: f32
@@ -258,6 +288,7 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Arrow { from: Point, to: Point, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Blur { rect: Rect, size: f32 }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Ellipse { rect: Rect, color: String, width: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Newer { whole: Map<String, Value>, near: Option<Box<Mark>> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
@@ -277,7 +308,13 @@ crate::recipe: impl Recipe :: pub fn blurs(&self) -> bool
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn frame(&self, w: u32, h: u32) -> (u32, u32, u32, u32)
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
+crate::recipe: impl Recipe :: pub fn newer(&self) -> Vec<String>
+crate::recipe: impl Recipe :: pub fn set(&mut self, name: &str, to: Option<Tool>)
 crate::recipe: impl Recipe :: pub fn solid(self) -> Self
+crate::recipe: impl Recipe :: pub fn tool(&self, name: &str) -> Option<&Tool>
+crate::recipe: impl Recipe :: pub fn uncovers(&self) -> bool
+crate::recipe: impl Serialize for Mark
+crate::recipe: impl<'de> Deserialize<'de> for Mark
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
@@ -290,3 +327,19 @@ crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub title: Option<String>
 crate::takeout: pub fn pair(paths: &[String]) -> BTreeMap<&str, &str>
 crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub hides: bool
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub set: Map<String, Value>
+crate::tools: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub v: u32
+crate::tools: impl Tool
+crate::tools: impl Tool :: pub fn amount(&self) -> f32
+crate::tools: impl Tool :: pub fn new(v: u32, set: Value) -> Self
+crate::tools: impl Tool :: pub fn num(&self, key: &str) -> Option<f32>
+crate::tools: pub const TOOLS: &[Spec]
+crate::tools: pub fn slider(t: &Tool, most: f32) -> Result<(), String>
+crate::tools: pub fn spec(name: &str) -> Option<&'static Spec>
+crate::tools: pub fn tidy(v: Value) -> Value
+crate::tools: pub struct Spec
+crate::tools: pub struct Spec :: pub check: fn(&Tool) -> Result<(), String>
+crate::tools: pub struct Spec :: pub name: &'static str
+crate::tools: pub struct Spec :: pub version: u32
