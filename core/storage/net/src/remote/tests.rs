@@ -210,3 +210,146 @@ fn a_stale_refusal_from_the_relay_is_noted() {
     assert!(s.free().is_err());
     assert!(clock.lock().unwrap().off().is_some_and(|off| off.abs_diff(3600) <= 1));
 }
+
+// A box behind a relay stand-in that hands each frame to `server`, and
+// how many went that way
+fn relay_to(server: Arc<crate::server::PieceServer>) -> (String, Arc<AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let seen = Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut len = 0;
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() { break; }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap(); }
+            }
+            let mut body = vec![0; len];
+            if r.read_exact(&mut body).is_err() { continue; }
+            count.fetch_add(1, Ordering::SeqCst);
+            let answer = server.handle(&body);
+            let mut w = &s;
+            let _ = write!(w, "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", answer.len());
+            let _ = w.write_all(&answer);
+        }
+    });
+    (url, seen)
+}
+
+fn a_box(dir: &std::path::Path) -> (ed25519_dalek::SigningKey, Arc<dyn KeySigner>, Arc<crate::server::PieceServer>) {
+    let key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+    let owner = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+    let disk = Arc::new(commonty_storage::boxes::DirStore::create(dir).unwrap());
+    let server = Arc::new(crate::server::PieceServer::new(disk, key.clone(), &[owner.verifying_key().to_bytes()], &[], &[], 1 << 30));
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(Duration::from_millis(1100));
+    (key, Arc::new(owner), server)
+}
+
+// Away from home the box's own address swallows every packet: the relay
+// answers at once, also when that address is due to be tried again. Once
+// it answers, the next request leaves the relay
+#[test]
+fn a_device_asks_the_relay_while_the_other_routes_are_dialled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (key, signer, server) = a_box(&tmp.path().join("box"));
+    let (relay, relayed) = relay_to(server.clone());
+    // takes the call, says nothing until it is served
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = silent.local_addr().unwrap();
+    let s = RemoteStore::new(key.verifying_key().to_bytes(), signer, vec![Route::Direct(format!("http://{at}")), Route::Relay(relay)]).urgency(Urgency::Urgent);
+    let ask = || s.call(Op::Free, "", 0, 0, vec![]).unwrap();
+    let began = Instant::now();
+    ask();
+    assert!(began.elapsed() < Duration::from_secs(2), "the first took {:?}", began.elapsed());
+    for due in [false, true] {
+        if due { s.probed.store(0, Ordering::Relaxed); }
+        let began = Instant::now();
+        ask();
+        assert!(began.elapsed() < Duration::from_secs(2), "the next, tried again {due}: {:?}", began.elapsed());
+    }
+    assert_eq!(relayed.load(Ordering::SeqCst), 3);
+
+    // home again
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    silent.set_nonblocking(true).unwrap();
+    let listener = { let _in = rt.enter(); tokio::net::TcpListener::from_std(silent).unwrap() };
+    rt.spawn(crate::service::direct(listener, server, key));
+    let began = Instant::now();
+    while !s.ready(0) {
+        assert!(began.elapsed() < Duration::from_secs(5), "no connection opened behind");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..3 { ask(); }
+    assert_eq!(relayed.load(Ordering::SeqCst), 3, "the relay is left");
+    assert_eq!(s.route_used(), Some(&s.routes[0]));
+}
+
+// At home nothing goes through the relay; and a relay that is down costs
+// no request where the box answers a little late
+#[test]
+fn a_device_near_its_box_never_asks_the_relay_and_waits_for_the_box_without_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (key, signer, server) = a_box(&tmp.path().join("box"));
+    let (relay, relayed) = relay_to(server.clone());
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let near = Route::Direct(format!("http://{}", listener.local_addr().unwrap()));
+    rt.spawn(crate::service::direct(listener, server.clone(), key.clone()));
+    let k = key.verifying_key().to_bytes();
+    let s = RemoteStore::new(k, signer.clone(), vec![near, Route::Relay(relay)]).urgency(Urgency::Urgent);
+    for _ in 0..4 { s.free().unwrap(); }
+    assert_eq!(relayed.load(Ordering::SeqCst), 0);
+
+    let late = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let far = Route::Direct(format!("http://{}", late.local_addr().unwrap()));
+    let s = RemoteStore::new(k, signer, vec![far, Route::Relay("http://127.0.0.1:1".into())]).urgency(Urgency::Urgent);
+    let h = rt.handle().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        late.set_nonblocking(true).unwrap();
+        let listener = { let _in = h.enter(); tokio::net::TcpListener::from_std(late).unwrap() };
+        h.spawn(crate::service::direct(listener, server, key));
+    });
+    s.free().unwrap();
+}
+
+// Through the relay one answer of a box's room stands for two minutes, until
+// the box refuses something or does not answer. Near it, it is asked each time
+#[test]
+fn a_box_is_asked_for_its_room_once_in_a_while_through_the_relay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (key, signer, server) = a_box(tmp.path());
+    let k = key.verifying_key().to_bytes();
+    let (relay, asked) = relay_to(server.clone());
+    let far = RemoteStore::new(k, signer.clone(), vec![Route::Relay(relay.clone())]).keeping_room();
+    for _ in 0..3 {
+        assert!(far.free().unwrap() > 0 && far.space().unwrap().0 > 0 && far.takes_checkpoints().unwrap());
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    far.exists(&format!("o/{}/nothing", hex(&signer.public()))).unwrap();
+    far.free().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "only the other request");
+    // a refusal may be for its room
+    far.exists("nothing").unwrap_err();
+    far.free().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 4);
+    far.forget_room(&Err(io::Error::other("no answer")));
+    far.free().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 5);
+    let a_boxs = RemoteStore::new(k, signer.clone(), vec![Route::Relay(relay)]);
+    a_boxs.free().unwrap();
+    a_boxs.free().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 7);
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let near = RemoteStore::new(k, signer, vec![Route::Direct(format!("http://{}", listener.local_addr().unwrap()))]).keeping_room();
+    rt.spawn(crate::service::direct(listener, server, key));
+    *near.room.lock().unwrap() = Some((Instant::now(), vec![0; 24]));
+    assert!(near.free().unwrap() > 0, "the kept answer stood for a box near it");
+}

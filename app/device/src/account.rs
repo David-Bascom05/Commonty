@@ -2171,6 +2171,16 @@ impl Device {
         self.inner().heard = at;
     }
 
+    /// a box of this account's at the network address `spec`
+    pub fn test_add_box_at(&self, spec: &str) -> Result<(), String> {
+        let (key, _) = parse_spec(spec).ok_or("not an address")?;
+        self.with_client_mut(|c| {
+            c.know_box(commonty_storage_net::config::place_id(&key), spec, "box").map_err(|e| e.to_string())?;
+            self.net.connect(c);
+            c.sync().map(|_| ()).map_err(|e| e.to_string())
+        })
+    }
+
     pub fn test_boxes(&self) -> Vec<BoxRec> {
         self.with_client(|c| Ok(c.cat.boxes.clone())).unwrap_or_default()
     }

@@ -911,7 +911,8 @@ impl Client {
             };
             let stripe = self.freshest_stripe(stripe);
             let (k, m) = (stripe.k as usize, stripe.m as usize);
-            let asked: Vec<_> = (0..stripe.n()).into_par_iter().map(|i| self.ask_piece(&stripe, i)).collect();
+            let behind = crate::boxes::behind();
+            let asked: Vec<_> = (0..stripe.n()).into_par_iter().map(|i| crate::boxes::as_behind(behind, || self.ask_piece(&stripe, i))).collect();
             let mut unknown = 0;
             for (i, p) in asked.iter().enumerate() {
                 match p {

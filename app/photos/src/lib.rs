@@ -16,6 +16,8 @@ pub mod map;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
+#[cfg(all(test, unix))]
+mod e2e_relay;
 pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;

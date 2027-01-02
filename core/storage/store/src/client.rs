@@ -70,7 +70,7 @@ use crate::keys::{
     KeySigner, Keys, Ring, Signers,
 };
 use crate::locate;
-use crate::piece::{self, Header};
+use crate::piece;
 use crate::pipeline::{self, BUNDLE_TARGET};
 use crate::repair::{self, Fleet};
 use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
@@ -122,8 +122,10 @@ fn at_once<A: Sync, T: Send>(parts: &[A], read: impl Fn(&A) -> Result<T, Error> 
     if let [one] = parts {
         return Ok(vec![read(one)?]);
     }
+    let behind = crate::boxes::behind();
     std::thread::scope(|scope| {
-        let each: Vec<_> = parts.iter().map(|p| scope.spawn(|| read(p))).collect();
+        let read = &read;
+        let each: Vec<_> = parts.iter().map(|p| scope.spawn(move || crate::boxes::as_behind(behind, || read(p)))).collect();
         each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     })
 }
@@ -595,7 +597,7 @@ pub struct Client {
     disk_places: Vec<(u64, u64)>,
     // pieces' headers as read, shared with the read copies (by fingerprint,
     // so one header never stands for another piece)
-    headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
+    headers: crate::shared::Headers,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
     // the places that answered the last sync or repair (keeps_context)
@@ -1195,7 +1197,7 @@ impl Client {
             cat: cat.into(),
             stores: HashMap::new(),
             disk_places: Vec::new(),
-            headers: Arc::new(Mutex::new(HashMap::new())),
+            headers: Default::default(),
             clock: None,
             answered: BTreeSet::new(),
             faults: None,
@@ -3437,6 +3439,14 @@ impl Client {
         self.register(place, &format!("mem:{place}"), region, home, name, store);
     }
 
+    /// A box of the catalog where reads find it, nothing asked of it: it is
+    /// attached, and taught the account, where the network may be waited on
+    pub fn hold(&mut self, place: u64, store: Arc<dyn PieceStore>) {
+        if self.cat.boxes.iter().any(|b| b.place == place) {
+            self.stores.insert(place, store);
+        }
+    }
+
     /// One more disk of a box already attached: a place of its own, in the
     /// same region, home and box. Disk 0 is the box's own place
     pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64> {
@@ -4746,11 +4756,12 @@ impl Client {
             slots.push(slot);
             rest = tail;
         }
+        let behind = crate::boxes::behind();
         apart(v.size > KEEP_FILE_MAX, || {
             slots
                 .into_par_iter()
                 .zip(refs.par_iter())
-                .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))
+                .try_for_each(|(slot, r)| crate::boxes::as_behind(behind, || self.read_chunk_as(r, slot, keep)))
         })?;
         Ok(out)
     }
@@ -5224,39 +5235,6 @@ impl Client {
         hs
     }
 
-    fn header(
-        &self,
-        store: &dyn PieceStore,
-        name: &str,
-        stripe: &Stripe,
-        piece: u32,
-    ) -> Result<Arc<Header>, Error> {
-        let fp = stripe
-            .fingerprints
-            .get(piece as usize)
-            .ok_or(Error::Corrupt("piece index"))?;
-        if let Some(h) = self
-            .headers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(fp)
-        {
-            return Ok(h.clone());
-        }
-        let size = piece::header_size_for(stripe.piece_len);
-        let bytes = store.get_range(name, 0, size as u64)?;
-        let h = piece::parse_header(&bytes, fp)?;
-        if h.len != stripe.piece_len || h.index != piece || h.bundle != stripe.bundle {
-            return Err(Error::Tampered("piece header names another piece"));
-        }
-        let h = Arc::new(h);
-        self.headers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(*fp, h.clone());
-        Ok(h)
-    }
-
     // part of one piece's data, checked block by block
     fn read_piece_range(
         &self,
@@ -5272,7 +5250,7 @@ impl Client {
             };
             let name = piece_name(&stripe.bundle, stripe.k, stripe.m, piece);
             let attempt = (|| {
-                let head = self.header(store.as_ref(), &name, stripe, piece)?;
+                let head = crate::shared::header(&self.headers, store.as_ref(), &name, stripe, piece)?;
                 let (first, start, span) = piece::block_span(&head, offset, len);
                 let bytes = store.get_range(&name, head.size() as u64 + start, span)?;
                 if bytes.len() as u64 != span {
@@ -5407,8 +5385,9 @@ impl Client {
         // one of which can want that same lock on that same thread: it never
         // returns (net.rs files_survive_a_box_going_away_and_coming_back hung
         // so on GitHub, 2026-12-21)
+        let behind = crate::boxes::behind();
         let got: Vec<(u64, Option<Vec<u8>>)> = std::thread::scope(|scope| {
-            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, self.fetch_piece(stripe, i as u32)))).collect();
+            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, crate::boxes::as_behind(behind, || self.fetch_piece(stripe, i as u32))))).collect();
             each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
         });
         for (i, p) in got {
@@ -5921,6 +5900,7 @@ impl Client {
             });
         }
         self.save()?;
+        let behind = crate::boxes::behind();
         files
             .par_iter()
             .zip(chosen.par_iter())
@@ -5932,9 +5912,11 @@ impl Client {
                     .get(place)
                     .ok_or(Error::Corrupt("place without a store"))?;
                 let name=piece_name(&rec.id,k as u32,m as u32,i as u32);
-                crate::recovery::reserve_write(store.as_ref(),&name,file)?;
-                store.put(&name, file)?;
-                Ok(())
+                crate::boxes::as_behind(behind, || {
+                    crate::recovery::reserve_write(store.as_ref(),&name,file)?;
+                    store.put(&name, file)?;
+                    Ok(())
+                })
             })?;
         self.put_stripe_records(&st)?;
         self.put_keep(&st, &st.holders, 1, vec![0; st.n() as usize]);

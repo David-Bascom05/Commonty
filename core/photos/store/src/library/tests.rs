@@ -997,3 +997,82 @@ fn a_photo_without_a_tile_waits_for_no_change() {
         assert!(matches!(answer, Ok(Err(_))), "it waited for the change: {answer:?}");
     });
 }
+
+// a box that counts the entries asked of it
+struct Counted<'a>(&'a Mem, Mutex<usize>);
+impl Blobs for Counted<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n.starts_with("photos/e/") { *self.1.lock().unwrap() += 1; } self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+struct OutOfReach<'a>(&'a Mem, Mutex<usize>);
+impl Blobs for OutOfReach<'_> {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { *self.1.lock().unwrap() += 1; Err("the box is away".into()) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// every photo listed, no box in reach: a few tries and an error the page asks
+// again on, not one try a photo; then the whole library once they answer
+#[test]
+fn a_new_device_out_of_reach_gives_up_soon_and_reads_it_all_later() {
+    let (b, d) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut first = device(&d.path().join("first"));
+    first.add(&b, (0..60).map(|i| up(&format!("{i}.jpg"), jpeg(i + 1), 1_700_000_000 + i as i64)).collect(), 1_700_000_100).unwrap();
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    let away = OutOfReach(&b, Mutex::new(0));
+    let mut new = device(&d.path().join("new"));
+    assert!(new.refresh(&away).is_err());
+    assert!(*away.1.lock().unwrap() <= 6, "{} tries", away.1.lock().unwrap());
+    new.refresh(&b).unwrap();
+    assert_eq!(new.library(), first.library());
+}
+
+#[test]
+fn a_new_device_reads_the_library_from_one_file_and_then_only_what_changed() {
+    let (b, d) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut first = device(&d.path().join("first"));
+    let all = ids(&first.add(&b, (0..60).map(|i| up(&format!("{i}.jpg"), jpeg(i + 1), 1_700_000_000 + i as i64)).collect(), 1_700_000_100).unwrap());
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    first.change(&b, &all[3], 1_700_000_200, |l| l.caption(&all[3], Some("beach".into()))).unwrap();
+
+    let c = Counted(&b, Mutex::new(0));
+    let mut new = device(&d.path().join("new"));
+    new.refresh(&c).unwrap();
+    assert_eq!(*c.1.lock().unwrap(), 1, "the one changed since");
+    assert_eq!(new.library(), { first.refresh(&b).unwrap(); first.library() });
+    assert!(new.has_tile(&all[0]));
+
+    // a device that had read a part: the rest comes from the file too
+    let c = Counted(&b, Mutex::new(0));
+    let mut part = device(&d.path().join("part"));
+    part.refresh(&b).unwrap();
+    let held: Vec<String> = part.stamps.keys().skip(5).cloned().collect();
+    for n in held { part.stamps.remove(&n); part.lib.items.remove(n.trim_start_matches("photos/e/")); }
+    part.refresh(&c).unwrap();
+    assert!(*c.1.lock().unwrap() <= 1, "the one changed since");
+    assert_eq!(part.library(), first.library());
+
+    // one file that does not read stops nothing
+    let index = b.get(INDEX).unwrap();
+    b.put(INDEX, b"{").unwrap();
+    let mut other = device(&d.path().join("other"));
+    other.refresh(&b).unwrap();
+    assert_eq!(other.library(), first.library());
+    b.put(INDEX, &index).unwrap();
+
+    // gone for good: nothing of it stays in the file
+    let name = hex::encode(all[5]);
+    assert!(String::from_utf8_lossy(&b.get(INDEX).unwrap()).contains(&name));
+    b.delete(&format!("photos/e/{name}")).unwrap();
+    first.refresh(&b).unwrap();
+    first.keep_index(&b).unwrap();
+    assert!(!String::from_utf8_lossy(&b.get(INDEX).unwrap()).contains(&name));
+}
