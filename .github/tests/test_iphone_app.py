@@ -74,7 +74,8 @@ class IphoneApp(unittest.TestCase):
         self.assertIn("(resting != .invalid && !spent)", phone)
         loop = (ROOT / "app/tauri/src/lib.rs").read_text()
         self.assertEqual(loop.count("ios::rest()"), 1)
-        self.assertRegex(loop, r"(?s)if device\.is_unlocked\(\) \{\n\s+if let Some\(why\) = off\.check_within\(OFF_SCREEN_MOST_IPHONE.*?\} else \{\n\s+off = Default::default\(\);\n\s+if !front \{\n\s+commonty_app_device::ios::rest\(\);")
+# right after the lock, with no wait between: iOS runs an app off the screen slowly, and ends one that is late
+        self.assertRegex(loop, r"leaving::lock\(&handle, why\);\n[^\n]*\n\s+\}\n\s+\}\n(\s+//[^\n]*\n)*\s+if !device\.is_unlocked\(\) \{\n\s+off = Default::default\(\);\n\s+if !commonty_app_device::ios::in_front\(\) \{\n\s+commonty_app_device::ios::rest\(\);")
 
     def test_a_test_s_servers_are_named_to_a_simulator_alone(self):
         text = (ROOT / "app/device/src/ios.rs").read_text()
