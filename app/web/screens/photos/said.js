@@ -37,6 +37,8 @@ export function day(e) {
     default: return written(d, { day: "numeric", month: "long", year: "numeric" });
   }
 }
+// what it stands under where there is no heading's number of it (a shared album)
+export const under = (e) => (e.sure === SURE.about ? String(local(e).getUTCFullYear()) : (e.sure ?? 0) >= SURE.season ? day(e) : monthOf(local(e)));
 export const zone = (min) => `${min < 0 ? "-" : "+"}${String(Math.floor(Math.abs(min) / 60)).padStart(2, "0")}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
 // the same in little room, over the photo itself: "Mon, Nov 24, 2025, 16:12"
 export function brief(e) {

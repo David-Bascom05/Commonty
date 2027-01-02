@@ -42,7 +42,7 @@ impl What {
 /// Those changed, which are not those asked for where it was so already, and
 /// what stopped it before the last: what was done stays done, and is said
 #[derive(Debug, Default)]
-pub struct Did { pub changed: Vec<Id>, pub error: Option<String> }
+pub struct Did { pub changed: Vec<Id>, /** shown as part of those, and changed with them */ pub parts: Vec<Id>, pub error: Option<String> }
 
 /// Do it to each of `ids`, in their order. Refused whole, with nothing
 /// changed, when one of them may not be seen (`shown`: Hidden is open) or
@@ -62,11 +62,7 @@ pub fn many(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64, shown
 pub(crate) fn each(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64) -> Did {
     let did = change(device, p, what, ids, now);
     // (also where it stopped half way: what was done stays done)
-    // and with them what is shown as part of them
-    if let Some(now) = what.now() {
-        let all: Vec<Id> = { let lib = p.read(); did.changed.iter().flat_map(|i| lib.library().parts(i).into_iter().chain([*i])).collect() };
-        after(device, now, &all);
-    }
+    if let Some(now) = what.now() { after(device, now, &[&did.changed[..], &did.parts].concat()); }
     did
 }
 
@@ -82,7 +78,8 @@ fn change(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64) -> Did 
             // (gone meanwhile, with Trash emptied: nothing to do)
             if lib.library().get(i).is_none_or(|x| what.so(x)) { continue; }
             if let Err(e) = if what == What::Hide(false) { crate::photos_collage::may_show(&lib, b, i) } else { Ok(()) } { did.error = Some(e); return did; }
-            // with what is shown as part of it
+            // a Live Photo's film goes with its picture, and is told of too
+            let parts = if what.now().is_some() { lib.library().parts(i) } else { Vec::new() };
             let one = lib.change_all(b, i, now, |l, i| match what {
                 What::Trash => l.trash(i, now),
                 What::Restore => l.restore(i),
@@ -92,6 +89,7 @@ fn change(device: &Device, p: &Shared, what: What, ids: &[Id], now: i64) -> Did 
             });
             if let Err(e) = one { did.error = Some(e); break; }
             did.changed.push(*i);
+            did.parts.extend(parts);
         }
         if did.error.is_some() { break; }
     }

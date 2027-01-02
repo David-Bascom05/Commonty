@@ -246,10 +246,10 @@ fn from_save_to_what_the_other_member_gets() {
     assert_eq!(ravi.shared_original(&w.album, new[0]).unwrap().1, got);
 }
 
-// an app from before `photos/drawn/`, on another device of the same person,
-// changes the album: it names what members may open from its library alone
+// another device of the same person that has not heard of a drawn picture
+// changes the album: it names what members may open without it
 #[test]
-fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
+fn edited_photos_a_device_that_was_behind_left_out_open_again_by_themselves() {
     use crate::photos_copies::open_again;
     use commonty_photos_store::album;
     let (w, ann, ravi) = Family::new();
@@ -286,11 +286,11 @@ fn edited_photos_an_older_app_shut_out_open_again_by_themselves() {
 
     for (what, change) in [("added", &adds_it as &dyn Fn()), ("taken out", &takes_it)] {
         change();
-        assert!(!drawn(), "{what}: the older app names no drawn picture");
+        assert!(!drawn(), "{what}: the device that is behind names no drawn picture");
         // a member's device can do nothing about it, and does nothing
         entries(&ravi, &w.album);
         assert!(!drawn());
-        // the newer app opens the album, and no more
+        // the device that knows of it opens the album, and no more
         entries(&ann, &w.album);
         let start = std::time::Instant::now();
         while !drawn() {

@@ -153,6 +153,7 @@ pub fn set(device: &Device, p: &Shared, ids: &[[u8; 32]], asked: &Value, open: b
         }
     }
     let done = undo.len();
+    crate::photos_dates_shared::corrected(device, &undo.iter().map(|(id, ..)| *id).collect::<Vec<_>>());
     if let (0, Some(e)) = (done, &failed) { return Err(e.clone()); }
     let token = (done > 0).then(|| device.this_sitting().and_then(|s| s.memory(|u: &mut Undos| {
         u.1 += 1;
@@ -181,6 +182,7 @@ pub fn undo(device: &Device, p: &Shared, token: u64) -> Result<Value, String> {
             back += 1;
         }
     }
+    crate::photos_dates_shared::corrected(device, &all.iter().map(|(id, ..)| *id).collect::<Vec<_>>());
     // only once it is back: an undo that failed can be tried again
     sitting.memory(|u: &mut Undos| u.0.retain(|(n, _)| *n != token));
     Ok(json!({ "back": back, "kept": kept }))

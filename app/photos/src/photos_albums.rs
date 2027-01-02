@@ -128,7 +128,7 @@ fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 // What this device keeps of an album to show it at once: its name, its
 // organisation, what the person may do, and each entry's details
 fn entry_view(e: &Shared, by: &str) -> Value {
-    json!({ "id": hex::encode(e.id), "tile": e.tile.as_deref().map(tile_tag), "taken": e.taken, "media": e.media, "duration": e.duration_ms,
+    json!({ "id": hex::encode(e.id), "tile": e.tile.as_deref().map(tile_tag), "taken": e.taken, "offset": e.offset_minutes, "sure": e.sure, "media": e.media, "duration": e.duration_ms,
         "width": e.width, "height": e.height, "by": by })
 }
 // a tile's name on this device and in the window: its entry and its hash,
@@ -466,7 +466,7 @@ impl PhotosAlbumsExt for Device {
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
         crate::photos_looked::count(self, &album);
-        if v["canAdd"] == true { crate::photos_copies::heard(self, ns, &account, &entries); }
+        if v["canAdd"] == true { crate::photos_copies::heard(self, ns, &account, &entries); crate::photos_dates_shared::heard(self, ns, &account, &entries); }
         let r = Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() };
         s.memory(|a: &mut Albums| a.0.insert(album, r)).ok_or("locked")?;
         Ok(v)

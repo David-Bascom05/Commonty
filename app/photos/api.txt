@@ -399,6 +399,7 @@ crate::photos_many: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum What :
 crate::photos_many: #[derive(Debug, Default)] pub struct Did
 crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub changed: Vec<Id>
 crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub error: Option<String>
+crate::photos_many: #[derive(Debug, Default)] pub struct Did :: pub parts: Vec<Id>
 crate::photos_many: impl What
 crate::photos_many: impl What :: pub fn of(what: &str, on: bool) -> Result<What, String>
 crate::photos_many: pub const MOST: usize

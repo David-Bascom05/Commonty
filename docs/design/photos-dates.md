@@ -5,7 +5,7 @@ What is built of "Dates and places: the spec" in [photos.md](photos.md), and how
 **Built:** correcting dates, time zones and places (a town or a press on the map), one or
 many, with undo, from the viewer and from photos selected in the grid
 (`app/web/screens/photos/dates.js`, `places.js`; `corrections.js` offers them there).
-**Open:** looking for an address, Check dates, the corrected copy, albums, agents.
+**Open:** looking for an address, Check dates, the corrected copy, places in shared albums, agents.
 
 ## How it is kept
 
@@ -24,6 +24,16 @@ many, with undo, from the viewer and from photos selected in the grid
   here or on another device, stays.
 - A version that keeps no field it does not know (0.49 and before) still shows the corrected
   date; if it writes the entry again, how sure it was is gone.
+
+## Shared albums
+
+- An album's entry says when its photo was taken and, where that is not known to the minute,
+  how sure it is (`album.rs`, `Shared::sure`), so others see "About 1974" too. An app that
+  does not know `sure` shows the day the time begins with.
+- A correction, and its undo, reads the albums that have the photo again
+  (`app/photos/src/photos_dates_shared.rs`). Each time an album is read, this account's
+  entries are compared with its library and written anew where the date differs: what could
+  not be reached at the correction is mended then.
 
 ## Towns
 

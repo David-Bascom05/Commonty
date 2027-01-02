@@ -249,6 +249,24 @@ fn the_familys_library(ann: &Device, ravi: &Device, family: &str, id: &str) {
     ravi.shared_cache_put(&kept, &held).unwrap();
     assert_eq!(look(ravi)["entries"][0]["width"], 640);
 
+    // its date corrected, others see it as it was said, and the file's own once
+    // that is taken back
+    let day = look(ravi)["entries"][0]["taken"].clone();
+    ann.photos(&json!({ "do": "sharedRefresh" })).unwrap();
+    let sees = |taken: &Value, sure: u8| {
+        let began = std::time::Instant::now();
+        loop {
+            let e = look(ravi)["entries"][0].clone();
+            if e["taken"] == *taken && e["sure"] == sure { break; }
+            assert!(began.elapsed().as_secs() < 60, "still {e}");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    let set = ann.photos(&json!({ "do": "datesSet", "ids": [id], "change": { "date": "about 1974" } })).unwrap();
+    sees(&ann.photos(&json!({ "do": "details", "id": id })).unwrap()["taken"], 5);
+    ann.photos(&json!({ "do": "datesUndo", "undo": set["undo"] })).unwrap();
+    sees(&day, 0);
+
     // taken out: gone for everyone, and from what is kept
     ann.photos(&json!({ "do": "sharedRemove", "album": library, "ids": [id] })).unwrap();
     assert_eq!(count(&look(ravi)), 0);

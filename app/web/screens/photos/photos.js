@@ -50,7 +50,7 @@ import { photoCollages } from "./collage/collages.js";
 import { photoClean, forgetClean } from "./clean.js";
 import { elsewhere } from "../../one-search.js";
 import { searched, suggestions, typedIn, viewOf } from "./search.js";
-import { day, heading as monthName, told as inWords, SURE } from "./said.js";
+import { day, heading as monthName, told as inWords, under, SURE } from "./said.js";
 import { walks } from "./keys.js";
 import { trouble } from "./trouble.js";
 import "./manylooks.js";
@@ -1138,8 +1138,12 @@ function byMonth(entries) {
   // (a label is made once for each month: making one takes far longer than a date)
   let last = null;
   for (const e of entries) {
-    const d = new Date(e.taken * 1000), month = d.getFullYear() * 12 + d.getMonth();
-    if (month !== last) { last = month; out.push({ label: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }), entries: [] }); }
+    const d = new Date((e.taken + (e.offset ?? 0) * 60) * 1000), month = `${d.getUTCFullYear()} ${d.getUTCMonth()} ${e.sure ?? 0}`;
+    if (month !== last) {
+      last = month;
+      const label = under(e);
+      if (out.at(-1)?.label !== label) out.push({ label, entries: [] });
+    }
     out.at(-1).entries.push(e);
   }
   return out;
@@ -1214,7 +1218,7 @@ export const photoShared = {
       popped = popup({ title: "Comments", body: talking.root, onclose: () => { talking = popped = null; } });
     });
     const tile = (e, onclick) => {
-      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
+      const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${e.sure ? day(e) : when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
       if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
       return b;
