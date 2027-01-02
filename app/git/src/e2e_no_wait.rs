@@ -14,7 +14,7 @@ fn device(dir: &std::path::Path) -> (Device, Arc<Slow>) {
     write_bound(dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
     let (d, slow) = with_slow_box(dir);
     let owner = d.with_client(|c| Ok(c.owner())).unwrap();
-    commonty_git::order::set(&owner, Some(std::sync::Arc::new(crate::gitworld::MemoryOrder::default())));
+    crate::gitworld::keep_order(&owner, Default::default());
     (d, slow)
 }
 
@@ -227,4 +227,26 @@ fn a_name_a_silent_box_may_hold_is_not_taken_twice() {
     assert!(e.contains("on a box that does not answer now"), "{e}");
     let shown = ask(&d, json!({ "do": "repo", "repo": "tool" })).unwrap().to_string();
     assert!(shown.contains("The first") && !shown.contains("Another"), "{shown}");
+}
+
+// The list of what the member starred, hidden: said at once, and the stars
+// given before say it too soon after, with nobody asking again
+#[test]
+fn the_stars_given_before_follow_a_hidden_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, _slow) = device(tmp.path());
+    ask(&d, json!({ "do": "create", "repo": "starred-garden" })).unwrap();
+    ask(&d, json!({ "do": "star", "repo": "starred-garden", "on": true })).unwrap();
+    assert_eq!(ask(&d, json!({ "do": "stars", "show": false })).unwrap()["shown"], false);
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let said = ask(&d, json!({ "do": "stars" })).unwrap();
+        if said["left"] == 0 {
+            assert_eq!((&said["shown"], said["repos"].as_array().unwrap().len()), (&json!(false), 1), "{said}");
+            break;
+        }
+        assert!(Instant::now() < until, "never followed: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ask(&d, json!({ "do": "star", "repo": "starred-garden" })).unwrap()["starred"], true);
 }

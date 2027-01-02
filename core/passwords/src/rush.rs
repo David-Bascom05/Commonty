@@ -76,6 +76,7 @@ pub struct Rush {
     shown: Seen,
     compared: Vec<(Instant, String)>,
     no: Option<Instant>,
+    refused: Vec<(Instant, String)>,
     given: Option<(Instant, String, String, Vec<String>)>,
 }
 
@@ -144,6 +145,20 @@ impl Rush {
         }
     }
 
+    /// A no to a card or an address: that site has no more questions for a minute
+    pub fn refuse(&mut self, now: Instant, host: &str) {
+        self.refused.push((now, host.into()));
+    }
+
+    /// Whether a site may ask for one now
+    pub fn may_ask(&mut self, now: Instant, host: &str) -> Result<(), String> {
+        self.refused.retain(|(t, _)| now.duration_since(*t) < MINUTE);
+        match self.refused.iter().any(|(_, h)| h == host) {
+            true => Err("you said no to this site just now: wait a minute".into()),
+            false => Ok(()),
+        }
+    }
+
     /// The person gave the PIN for one login on one site
     pub fn given(&mut self, now: Instant, id: &str, host: &str) {
         self.given = Some((now, id.into(), host.into(), Vec::new()));
@@ -188,6 +203,15 @@ mod tests {
         // another site's are its own, and a minute later there is room again
         assert_eq!(r.compare(t, "b.example"), Ok(()));
         assert_eq!(r.compare(t + MINUTE, "a.example"), Ok(()));
+    }
+
+    #[test]
+    fn a_no_holds_that_sites_questions_for_a_minute() {
+        let (mut r, t) = (Rush::default(), Instant::now());
+        assert!(r.may_ask(t, "a.example").is_ok());
+        r.refuse(t, "a.example");
+        assert!(r.may_ask(t + MINUTE / 2, "a.example").is_err() && r.may_ask(t, "b.example").is_ok());
+        assert!(r.may_ask(t + MINUTE, "a.example").is_ok());
     }
 
     #[test]

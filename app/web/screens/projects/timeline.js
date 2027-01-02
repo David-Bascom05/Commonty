@@ -3,7 +3,7 @@
 // dragged moves its end. Plain elements, drawn at once, saved behind
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el, icon } from "../../kit/dom.js";
 
 const DAY = 86_400_000;
 export const toDays = (s) => Math.floor(Date.parse(`${s}T00:00:00Z`) / DAY);
@@ -68,7 +68,9 @@ export function dragBar(bar, item, lo, px) {
 }
 
 export function timeline(items, today, { px = 6 } = {}) {
-  const [lo, hi] = span(items, today);
+  const [lo, needed] = span(items, today);
+  // as many days as the widest page shows
+  const hi = Math.max(needed, lo + Math.ceil(Math.max(screen.width, innerWidth) / px));
   const width = (hi - lo + 1) * px;
   const body = el("div", { className: "pj-tl-body", style: `width:${width}px;--today:${(toDays(today) - lo) * px}px` });
   const names = el("div", { className: "pj-tl-names" });
@@ -77,7 +79,7 @@ export function timeline(items, today, { px = 6 } = {}) {
     names.append(el("div", { className: "pj-tl-group", text: g, title: g }));
     body.append(el("div", { className: "pj-tl-grouprow" }));
     for (const i of items.filter((x) => x.group === g)) {
-      names.append(el("button", { type: "button", className: "pj-tl-name", text: i.label, title: i.label, onclick: () => i.open?.() }));
+      names.append(el("button", { type: "button", className: "pj-tl-name", title: i.label, onclick: () => i.open?.() }, ...i.mark()));
       const row = el("div", { className: "pj-tl-row" });
       if (i.start && i.end) {
         const s = toDays(i.start);
@@ -88,8 +90,8 @@ export function timeline(items, today, { px = 6 } = {}) {
         dragBar(bar, i, lo, px);
         row.append(bar);
       } else {
-        row.append(el("button", { type: "button", className: "pj-tl-place", style: `margin-left:${(toDays(today) - lo) * px}px`, text: "Set dates",
-          onclick: () => i.move?.(today, fromDays(toDays(today) + 30)) }));
+        row.append(el("button", { type: "button", className: "pj-tl-place", style: `margin-left:${(toDays(today) - lo) * px}px`,
+          onclick: () => i.move?.(today, fromDays(toDays(today) + 30)) }, icon("calendar", 14), "Set dates"));
       }
       body.append(row);
     }

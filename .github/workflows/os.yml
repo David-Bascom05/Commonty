@@ -29,6 +29,8 @@ jobs:
     outputs:
       ci_windows: ${{ steps.plan.outputs.ci_windows }}
       engine: ${{ steps.plan.outputs.engine }}
+      friends: ${{ steps.plan.outputs.friends }}
+      translate: ${{ steps.plan.outputs.translate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,9 +45,11 @@ jobs:
           BASE: ${{ inputs.base }}
         run: python3 -B .github/changes.py os
 
+  # only when something is wrong: where all passed it is skipped, and waits for
+  # no machine to say so (docs/design/ci.md)
   os-required:
-    if: ${{ !cancelled() }}
-    needs: [changes, checks, ci-windows, engine]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [changes, checks, ci-windows, engine, friends, translate]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -53,7 +57,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, checks, ci-windows, engine: $RESULTS"
+          echo "changes, checks, ci-windows, engine, friends, translate: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
   checks:
@@ -163,6 +167,44 @@ jobs:
       - name: The disk keys, cut off at every step
         if: steps.steps.outputs.disks == 'true'
         run: sudo python3 -I tests/disks/sim/sim.py
+
+  # the live translator: its engine's tests and the native libraries the app
+  # carries, without a network (core/translate/native)
+  translate:
+    needs: changes
+    if: needs.changes.outputs.translate == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: >-
+          nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.translate
+          .#checks.x86_64-linux.translate-android
+          .#checks.x86_64-linux.translate-kernels
+          .#checks.x86_64-linux.translate-kernels-cpu
+          .#checks.x86_64-linux.translate-listen
+
+  # two members and the real users Worker on one made-up clock (tests/friends-whole)
+  friends:
+    needs: changes
+    if: needs.changes.outputs.friends == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/nix-crates
+      - run: nix build -L --no-link .#checks.x86_64-linux.friends-whole
 
   # Commonty's own CI must take these workflows as they are written: a job
   # its planner or engine refuses fails here

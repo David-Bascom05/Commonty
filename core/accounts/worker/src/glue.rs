@@ -43,8 +43,16 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if crate::answers::nothing_here(&path) {
         return Ok(Response::error("not found", 404)?);
     }
-    let users = env.durable_object("USERS")?.get_by_name("users")?;
     let method = req.method().to_string();
+    // certain only where the secret is not there at all: anything else, one
+    // that does not read included, is the object's to answer
+    let seed_bound = !worker::js_sys::Reflect::get(&env, &"ALLOWANCE_SEED".into()).is_ok_and(|v| v.is_undefined());
+    if let Some((status, body)) = crate::answers::no_allowance_key(&method, &path, seed_bound) {
+        let h = Headers::new();
+        h.set("content-type", "application/json")?;
+        return Ok(Response::ok(body)?.with_status(status).with_headers(h));
+    }
+    let users = env.durable_object("USERS")?.get_by_name("users")?;
     if !crate::answers::keepable(&method, &path, url.query()) {
         return users.fetch_with_request(req).await;
     }
@@ -124,7 +132,7 @@ impl Users {
                 }
             }
         }
-        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes }).to_string())
+        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes, "knows": p.knows }).to_string())
     }
 
     async fn store(&self, mut w: Writes) -> Result<()> {
@@ -214,7 +222,6 @@ impl Users {
                 None => return Ok(()),
             }
         };
-        let mut failed = false;
         for r in due {
             let mut init = RequestInit::new();
             init.with_method(Method::Post);
@@ -227,7 +234,6 @@ impl Users {
                 Ok(a) => a.status_code(),
                 Err(_) => 0,
             };
-            failed |= status != 200 && status != 409;
             let w = self
                 .service
                 .borrow_mut()
@@ -244,12 +250,7 @@ impl Users {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         });
-        let when = match (next, failed) {
-            (_, true) => Some(now + 60),
-            (Some(t), _) => Some(t.max(now + 1)),
-            (None, _) => None,
-        };
-        if let Some(t) = when {
+        if let Some(t) = next.map(|t| t.max(now + 1)) {
             // an offset in milliseconds from now
             self.state.storage().set_alarm((t.saturating_sub(now) * 1000) as i64).await?;
         }

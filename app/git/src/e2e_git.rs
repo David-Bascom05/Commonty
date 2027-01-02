@@ -60,6 +60,27 @@ fn a_repository_made_in_the_app_takes_a_stock_git_push_and_shows_it() {
     assert_eq!(code["hits"][0]["path"], "src/main.rs", "{code}");
 }
 
+// A star is kept as soon as it is given: the next look, made beside the
+// client, finds it and the member's list has it; taken back, neither does
+#[test]
+fn a_star_given_in_the_window_is_there_at_the_next_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": false }));
+    let look = |w: &World| (ask(w, json!({ "do": "star", "repo": "garden" }))["starred"].clone(), ask(w, json!({ "do": "stars" }))["repos"].clone());
+    assert_eq!(look(&w), (json!(false), json!([])));
+    ask(&w, json!({ "do": "star", "repo": "garden", "on": true }));
+    assert_eq!(look(&w), (json!(true), json!([{ "owner": "david", "name": "garden" }])));
+    ask(&w, json!({ "do": "stars", "show": false }));
+    assert_eq!(ask(&w, json!({ "do": "stars" }))["shown"], false);
+    ask(&w, json!({ "do": "star", "repo": "garden", "on": false }));
+    assert_eq!(look(&w), (json!(false), json!([])));
+    // one made public from the start takes them at once
+    ask(&w, json!({ "do": "create", "repo": "tool", "public": true }));
+    ask(&w, json!({ "do": "star", "repo": "tool", "on": true }));
+    assert_eq!(ask(&w, json!({ "do": "star", "repo": "tool" }))["starred"], true);
+}
+
 // A repository opened cold (the app started again, nothing in memory)
 // answers its page from the copy the fresh look of the list mirrored, with
 // no storage: its card kept beside the copy, the tree, README and history

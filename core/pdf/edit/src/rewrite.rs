@@ -1,12 +1,13 @@
 //! The file written anew, with what its remaining pages use and no more: what
 //! an update cannot do, as the bytes before it stay. Objects are copied as
 //! they are and numbered from 1; streams keep their bytes.
-use crate::append::{may_append, Clean, MOST_NUMBER, OF_ITS_SECTION};
+use crate::append::{alike, may_append, Clean, MOST_NUMBER, OF_ITS_SECTION};
 use crate::arrange::{turned, whole_tree, Placed};
 use crate::{write, Refused};
-use commonty_pdf::crypt::md5;
+use commonty_pdf::crypt::{md5, Sealer};
 use commonty_pdf::lexer::{is_delim, is_space};
 use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page, PdfString, RevisionKind, Stream, StreamData};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
@@ -32,6 +33,8 @@ pub struct Plan {
     pub objects: Vec<(u32, Object)>,
     pub trailer: Dict,
     pub pages: Vec<u32>,
+    /// small objects packed together, whatever the old file does
+    pub tight: bool,
 }
 
 pub struct Rewrite<'a> {
@@ -66,13 +69,13 @@ pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused> {
 /// `doc` with `to` alone of its pages and without the objects in `dead`, read back and compared
 pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
     let plan = plan(doc, root, pages, to, dead, cancel)?;
-    let new = Document::open(file(doc, &plan, cancel)?, doc.limits().clone(), cancel)?;
+    let new = doc.changed(file(doc, &plan, Lock::Same, cancel)?, cancel)?;
     let wrong = Refused::ReadBack("an object is not as it should be");
     may_append(&new).map_err(|_| Refused::ReadBack("its cross-reference data"))?;
     for (i, (was, o)) in plan.objects.iter().enumerate() {
         let got = new.get(ObjId::new(i as u32 + 1, 0)).map_err(|_| wrong.clone())?;
         let same = match (&*got, o) {
-            (Object::Stream(a), Object::Stream(b)) => a.dict == b.dict && new.stream_raw(&got) == doc.stream_raw(&*doc.get(id(*was))?),
+            (Object::Stream(a), Object::Stream(b)) => alike(&new, &a.dict, &b.dict) && new.stream_opened(&got) == doc.stream_opened(&*doc.get(id(*was))?),
             (a, b) => a == b,
         };
         if !same {
@@ -93,7 +96,7 @@ fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
-fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused> {
+pub fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused> {
     let kept: HashSet<usize> = to.iter().map(|p| p.page).collect();
     let gone: HashSet<u32> = pages.iter().enumerate().filter(|(i, _)| !kept.contains(i)).map(|(_, p)| p.id.num).collect();
     dead.extend(&gone);
@@ -332,7 +335,7 @@ impl<'a> Rewrite<'a> {
         }
         if let Some(mut names) = self.part("Names") {
             if names.contains_key(&key("Dests")) {
-                let live: BTreeMap<Vec<u8>, Object> = self.name_tree(&names).into_iter().filter(|(_, o)| !self.leads_nowhere(o, 0)).collect();
+                let live: BTreeMap<Vec<u8>, Object> = self.name_tree(&names, "Dests").into_iter().filter(|(_, o)| !self.leads_nowhere(o, 0)).collect();
                 let list = live.into_iter().flat_map(|(bytes, o)| [Object::String(PdfString { bytes, hex: false }), o]).collect();
                 names.insert(key("Dests"), Object::Dict(Dict::from([(key("Names"), Object::Array(list))])));
                 self.put_part("Names", names);
@@ -345,9 +348,9 @@ impl<'a> Rewrite<'a> {
         }
     }
 
-    pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)> {
+    pub fn name_tree(&self, names: &Dict, which: &str) -> Vec<(Vec<u8>, Object)> {
         let (mut out, mut seen) = (vec![], HashSet::new());
-        let mut todo: Vec<Object> = names.get(&key("Dests")).cloned().into_iter().collect();
+        let mut todo: Vec<Object> = names.get(&key(which)).cloned().into_iter().collect();
         while let Some(o) = todo.pop() {
             let (num, node) = self.follow(&o);
             let Some(d) = node.as_dict().filter(|_| num.is_none_or(|n| seen.insert(n))) else { continue };
@@ -367,7 +370,7 @@ impl<'a> Rewrite<'a> {
 
     /// Bookmarks to the pages taken out: a title is often a page's heading
     fn bookmarks(&mut self) -> Result<(), Refused> {
-        let mut names: HashMap<Vec<u8>, Object> = self.part("Names").map(|n| self.name_tree(&n)).unwrap_or_default().into_iter().collect();
+        let mut names: HashMap<Vec<u8>, Object> = self.part("Names").map(|n| self.name_tree(&n, "Dests")).unwrap_or_default().into_iter().collect();
         names.extend(self.part("Dests").into_iter().flatten().map(|(k, v)| (k.0, v)));
         self.names = names;
         let Some(mut top) = self.part("Outlines") else { return Ok(()) };
@@ -591,7 +594,7 @@ impl<'a> Rewrite<'a> {
     fn collect(self, pages: Vec<u32>) -> Result<Plan, Refused> {
         let mut to = Numbers { of: HashMap::new(), order: vec![] };
         let mut trailer = Dict::new();
-        for (k, v) in self.doc.trailer().iter().filter(|(k, _)| !OF_ITS_SECTION.iter().any(|s| **k == **s)) {
+        for (k, v) in self.doc.trailer().iter().filter(|(k, _)| **k != *"Encrypt" && !OF_ITS_SECTION.iter().any(|s| **k == **s)) {
             trailer.insert(k.clone(), self.moved(v, &mut to));
         }
         let mut clean = Clean::new(self.doc, self.cancel);
@@ -607,13 +610,13 @@ impl<'a> Rewrite<'a> {
             let o = self.get(num);
             let mut new = self.moved(&o, &mut to);
             if let Object::Stream(s) = &mut new {
-                let raw = self.doc.stream_raw(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
+                let raw = self.doc.stream_opened(&o).ok_or(Refused::Damaged("a stream was not read whole"))?;
                 s.dict.insert(key("Length"), Object::Int(raw.len() as i64));
             }
             objects.push((num, new));
         }
         let pages = pages.iter().map(|p| to.of.get(p).copied().ok_or(Refused::Damaged("its page tree has a hole"))).collect::<Result<_, _>>()?;
-        Ok(Plan { objects, trailer, pages })
+        Ok(Plan { objects, trailer, pages, tight: false })
     }
 
     // `o` with its references to the new numbers, and none to what is gone
@@ -676,10 +679,32 @@ pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
     z.write_all(b).and_then(|()| z.finish()).map_err(|_| Refused::ReadBack("a part could not be made smaller"))
 }
 
+/// How a file written anew is locked
+#[derive(Clone, Copy)]
+pub enum Lock<'a> {
+    /// as the one it is made of, if that is
+    Same,
+    /// with a password of its own
+    New(&'a Sealer),
+    /// not at all
+    None,
+}
+
 /// The plan as a file, in the kind of cross-reference the old one has
-pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
-    let packed = doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
-    let mut out = format!("%PDF-{}.{}\n", doc.header().major, doc.header().minor).into_bytes();
+pub fn file(doc: &Document, plan: &Plan, lock: Lock, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
+    let seal = match lock { Lock::New(s) => Some(s), _ => None };
+    let same = matches!(lock, Lock::Same) && doc.has_lock();
+    let packed = plan.tight || doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
+    let sealed = |b: &[u8]| -> Result<Option<Vec<u8>>, Refused> { seal.map(|s| s.data(b).ok_or(Refused::ReadBack("its lock"))).transpose() };
+    let strings = |num: usize, o: &Object| -> Result<Option<Object>, Refused> {
+        if same {
+            return doc.sealed(id(num as u32), o).map(|o| Some(o.into_owned())).ok_or(Refused::ReadBack("its lock"));
+        }
+        seal.map(|s| s.strings(o).ok_or(Refused::ReadBack("its lock"))).transpose()
+    };
+    let (major, minor) = (doc.header().major, doc.header().minor);
+    let minor = if major >= 2 { minor } else if seal.is_some() { 7 } else if packed { minor.max(5) } else { minor };
+    let mut out = format!("%PDF-{major}.{minor}\n").into_bytes();
     out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
     // by number, from 1: kind, offset or object stream, generation or place in it
     let mut rows = vec![(0u8, 0usize, 65535u16); plan.objects.len() + 1];
@@ -698,16 +723,28 @@ pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Ref
             Object::Stream(s) => {
                 rows[num] = (1, out.len(), 0);
                 let data = match &s.data {
-                    StreamData::Owned(b) => b,
-                    StreamData::InFile(_) => doc.stream_raw(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
+                    StreamData::Owned(b) => Cow::Borrowed(&b[..]),
+                    StreamData::InFile(_) => doc.stream_opened(o).ok_or(Refused::Damaged("a stream was not read whole"))?,
                 };
-                stream(&mut out, num, &s.dict, data);
+                if same {
+                    let open = Object::Stream(Stream { dict: s.dict.clone(), data: StreamData::Owned(data.into_owned()) });
+                    let Some(Object::Stream(Stream { dict, data: StreamData::Owned(data) })) = strings(num, &open)? else { return Err(Refused::ReadBack("its lock")) };
+                    stream(&mut out, num, &dict, &data);
+                    continue;
+                }
+                match (sealed(&data)?, strings(num, &Object::Dict(s.dict.clone()))?) {
+                    (Some(data), Some(Object::Dict(mut d))) => {
+                        d.insert(key("Length"), Object::Int(data.len() as i64));
+                        stream(&mut out, num, &d, &data);
+                    }
+                    _ => stream(&mut out, num, &s.dict, &data),
+                }
             }
             _ if packed => small.push((num, o)),
             o => {
                 rows[num] = (1, out.len(), 0);
                 out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
-                write::object(&mut out, o);
+                write::object(&mut out, strings(num, o)?.as_ref().unwrap_or(o));
                 out.extend_from_slice(b"\nendobj\n");
             }
         }
@@ -724,13 +761,43 @@ pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Ref
             body.push(b'\n');
         }
         let first = head.len();
+        // what is in it is locked with it
         let data = deflated(&[head.into_bytes(), body].concat())?;
-        let d = Dict::from([kind("ObjStm"), (key("N"), int(some.len())), (key("First"), int(first)), (key("Filter"), Object::Name(key("FlateDecode"))), (key("Length"), int(data.len()))]);
+        let data = sealed(&data)?.unwrap_or(data);
+        let mut d = Dict::from([kind("ObjStm"), (key("N"), int(some.len())), (key("First"), int(first)), (key("Filter"), Object::Name(key("FlateDecode"))), (key("Length"), int(data.len()))]);
+        let mut data = data;
+        if same {
+            let open = Object::Stream(Stream { dict: d, data: StreamData::Owned(data) });
+            let Some(Object::Stream(Stream { dict, data: StreamData::Owned(shut) })) = strings(rows.len(), &open)? else { return Err(Refused::ReadBack("its lock")) };
+            (d, data) = (dict, shut);
+        }
         rows.push((1, out.len(), 0));
         stream(&mut out, rows.len() - 1, &d, &data);
     }
 
     let mut trailer = plan.trailer.clone();
+    let own = if same { Some(doc.lock_dict().ok_or(Refused::ReadBack("its lock"))?) } else { None };
+    if own.is_some() {
+        // the key of the older kinds is made of the file's identifier
+        match doc.trailer().get(&key("ID")).map(|o| doc.resolve(o)).as_deref() {
+            Some(o) => trailer.insert(key("ID"), o.clone()),
+            None => trailer.remove(&key("ID")),
+        };
+    }
+    if let Some(lock) = own.as_ref().or(seal.map(Sealer::dict)) {
+        rows.push((1, out.len(), 0));
+        out.extend_from_slice(format!("{} 0 obj\n", rows.len() - 1).as_bytes());
+        write::dict(&mut out, lock);
+        out.extend_from_slice(b"\nendobj\n");
+        trailer.insert(key("Encrypt"), Object::Ref(id(rows.len() as u32 - 1)));
+        // a locked file has to be told from others
+        if own.is_none() {
+            trailer.entry(key("ID")).or_insert_with(|| {
+                let of = Object::String(PdfString { bytes: md5(&out).to_vec(), hex: true });
+                Object::Array(vec![of.clone(), of])
+            });
+        }
+    }
     if let Some(Object::Array(ids)) = trailer.get_mut(&key("ID")) {
         if let [Object::String(_), Object::String(second)] = &mut ids[..] {
             *second = PdfString { bytes: md5(&out).to_vec(), hex: true };

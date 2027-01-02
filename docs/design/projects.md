@@ -72,6 +72,11 @@ His answers to the design's questions, the same day:
   device holds, within one frame on a laptop. Nothing waits on the network.
 - Keyboard-first: every action has a key, and the command menu reaches all
   of them.
+- The same keys act wherever issues are: a list, a board, a calendar, the Gantt
+  chart, the inbox and an issue's own page. Caps Lock changes none of them. Esc
+  goes one step back: the menu, the popup, the picked issues, the page. Ctrl+K
+  opens Find also over a menu and from a text, and closes it again; it never
+  takes away a popup being filled in.
 - A change on one device shows on a teammate's board within a second on one
   network and two across homes (feed.md, What it must show).
 - Works offline for weeks, creating issues included, and merges without
@@ -340,7 +345,10 @@ links         Git links, page links, attachments (Integrations)
   the value they agree on, or the different ones' marks and "Mixed"; a label
   only some have is dashed. A change there goes to all of them, and one Undo
   takes it back. Of issues of several teams, only what teams have in common is
-  there. Under 1000 px of width the panel is a sheet at the bottom.
+  there. It covers no issue: at 860 px of width and less it stands under the
+  list, and on a phone over the page's end, with the issue the keyboard is at
+  scrolled clear of it. There the list's end goes up by the sheet's height, so
+  every issue can be scrolled above it; one pressed to pick it stays where it is.
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
@@ -352,6 +360,25 @@ links         Git links, page links, attachments (Integrations)
   stands. A web page is a register of the project's (`resource:<id>`: an
   http or https address, its title, a symbol and when it was added), so two added at
   once both stay; nothing is fetched from it.
+- What has a symbol is shown by it: a line of activity wears the property it
+  changed, a cycle whether it has ended, is under way or is to come, a
+  project on the roadmap its icon and health. New project and New initiative
+  ask as New issue does. A rate or a cost is asked for in a popup, so the
+  money page holds only what is known. One of a few (how a list is grouped, a
+  setting, what reaches you, the issue time is logged on) is a symbol that
+  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
+  so does the filter. A recurring issue, a field and a holiday are added in a
+  popup. Every line of Find has a symbol, and a related issue its
+  status.
+- In a text a web link has a symbol and stands without its `https://`, and an
+  issue's key stands with its status and title and opens it. That is only how it
+  looks: the Markdown is kept as written, the line being written in shows just
+  that, and nothing is asked of the web. What can be done to a resource is
+  behind one symbol. A project's head also says how it goes, as its last
+  update does; a press there begins the next one.
+- In Settings a label, a template, a field and a recurring issue take one line
+  each: its mark, its name, and a symbol for what can be done to it. What is
+  taken from every issue is asked about first.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -366,7 +393,9 @@ links         Git links, page links, attachments (Integrations)
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  from project to project where projects are listed), `X` select, `Shift+X` select range,
+  `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.
@@ -780,6 +809,18 @@ audit bans setting SVG attributes, so not SVG built by script).
 
 - Everything is on the device it needs, so everything works offline:
   creating (from the number block), editing, moving, logging time, reports.
+- What Projects reads stays on a device with other apps' small files, 32 MB in
+  all, the least lately read thrown out first, and a team whose changes are not
+  here shuts all of Projects. So "Download" in Settings, For me, keeps all of
+  it: every team's changes and pictures, and the person's own file, never thrown
+  out, and what comes later follows (storage.md, Kept on this device;
+  `app/projects/src/projects_here.rs`). No team alone, as one missing shuts the
+  rest too.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Thrown out for room while no box answers | kept apart from both limits | `kept_projects_open_with_no_box_and_nothing_else_left_here`, and what happens without: `projects_not_kept_are_shut_by_the_same` |
+  | A file of the person's or another app's is taken for one of it | only names Projects keeps (`names.rs`) | `only_what_projects_keeps_is_kept` |
 - What needs the network: new number blocks (one block is kept ahead),
   adding people and guests (the users Worker), and seeing others' changes.
 - Edits made offline merge when the device is back: different fields both

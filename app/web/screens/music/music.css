@@ -112,7 +112,7 @@
 .mu-hero h1 { margin: 0; font-size: clamp(32px, 5vw, 64px); font-weight: 900; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .mu-hero .by { font-size: var(--t-sm); color: var(--mu-soft); }
 .mu-hero .by b { color: var(--mu-ink); }
-.mu-actions { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
+.mu-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: var(--mu-dark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 var(--t) var(--sans); }
 .mu-play.wide { width: auto; padding: 0 22px; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
@@ -125,6 +125,9 @@
 .mu-table td b, .mu-table td small { display: block; }
 .mu-table tbody tr { cursor: pointer; border-radius: 6px; }
 .mu-table tbody tr:hover { background: var(--mu-lift); }
+.mu-table tbody .mu-rest, .mu-table tbody .mu-rest:hover { background: none; cursor: default; }
+.mu-table .mu-rest td { padding: 0; }
+.mu-main:focus { outline: none; }
 .mu-table tr.now td b { color: var(--mu-amber); }
 .mu-table tr.now .n { color: var(--mu-amber); }
 
@@ -341,3 +344,10 @@ button.mu-hubcover { cursor: pointer; }
 /* the kit's round buttons, on Music's dark */
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
+/* its settings: other music apps (settings.js) */
+.link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:hover { text-decoration: underline; }
+.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
+.sub-pin { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--s3); max-width: 100%; }
+.sub-pin c-pin { max-width: 100%; }
+.sub-box { display: grid; gap: var(--s4); }

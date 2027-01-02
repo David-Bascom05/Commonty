@@ -15,6 +15,7 @@ import { besides, closed } from "../../app/web/shared/preview/read/alike.js";
 import { apart, edgesOf } from "../../app/web/shared/preview/read/apart.js";
 import { told } from "../../app/web/shared/preview/words.js";
 import { ball, binary, block, mesh, model, normal, packed, parts, plate, RELS, text, threemf as package3mf } from "./preview/shapes.mjs";
+import { worked } from "./preview/soon.mjs";
 
 // the same numbers every run: a failure can be run again
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -134,11 +135,11 @@ test("3MF: damaged and hostile packages are refused in words", async () => {
 
 // a refusal that came soon, and made at most `most` bytes for corners
 async function cheap(f, why, most) {
-  const began = performance.now(), real = globalThis.Float64Array;
+  const ms = worked(), real = globalThis.Float64Array;
   let made = 0;
   globalThis.Float64Array = class extends real { constructor(...a) { super(...a); made += this.byteLength; } };
   try { await refused(f, why); } finally { globalThis.Float64Array = real; }
-  assert.ok(performance.now() - began < 5000, "too long");
+  assert.ok(ms() < 5000, "too long");
   assert.ok(made <= most, `${made} bytes made`);
 }
 
@@ -187,14 +188,14 @@ test("XML: entities of a file's own mean nothing, so none can grow", async () =>
 
 // Any bytes at all: a model or a refusal, soon, and never another error
 async function held(read, b, what) {
-  const began = performance.now();
+  const ms = worked();
   try {
     const m = ready(await read(b));
     assert.ok(m.min.every((v, k) => Number.isFinite(v) && v <= m.max[k]), what);
     for (const p of m.parts) if (p) { assert.ok(p.pos.every(Number.isFinite), what); assert.equal(p.nor.length / 4, p.pos.length / 3); }
     for (const p of m.placed) assert.ok(p.m.every(Number.isFinite), what);
   } catch (e) { assert.ok(e instanceof Bad, `${what}: ${e.stack}`); }
-  assert.ok(performance.now() - began < 5000, `${what}: too long`);
+  assert.ok(ms() < 5000, `${what}: too long`);
 }
 
 function spoiled(b, roll) {
@@ -383,7 +384,7 @@ test("why a file can't be shown is never in the file's own words", async () => {
     const whole = [`solid ${MARK}\nfacet ${MARK}`, `<svg xmlns="${MARK}"><${MARK}`, `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject ${MARK}="1">${MARK}</foreignObject></svg>`, `(${MARK} "${MARK}`, `(kicad_sch (${MARK} (${MARK})`, `PK\x03\x04${MARK}`, `\x89PNG\r\n\x1a\n${MARK}`, MARK, ""];
     for (const n of readdirSync(HERE).filter((n) => /worker\.js$/.test(n))) {
       await import(new URL(`${n}?words`, HERE));
-      for (const kind of ["stl", "3mf", "image", "svg", "csv", "tsv", "fg", "kicad_sch", "kicad_pcb", "kicad_sym", "kicad_mod", MARK]) for (const text of whole) await self.onmessage({ data: { kind, now: Uint8Array.from(Buffer.from(text, "latin1")).buffer } });
+      for (const kind of ["stl", "3mf", "image", "svg", "csv", "tsv", "fg", "kicad_sch", "kicad_pcb", "kicad_sym", "kicad_mod", "docx", "odt", "xlsx", "ods", MARK]) for (const text of whole) await self.onmessage({ data: { kind, now: Uint8Array.from(Buffer.from(text, "latin1")).buffer } });
     }
   } finally { console.error = noisy; delete globalThis.self; delete globalThis.postMessage; }
   assert.ok(said.length > 50 && said.every((why) => /^[A-Z][^]*\.$/.test(why) && !why.includes(MARK)), [...new Set(said)].join("\n"));

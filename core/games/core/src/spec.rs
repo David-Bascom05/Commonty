@@ -4,7 +4,7 @@
 //! `Settings`; the box checks them here, makes the server's environment once
 //! (so a password made for it stays), and keeps both as `Kept`. A spec is
 //! made from the kept settings and the catalogue, never from what the VM says.
-use crate::catalogue::{self, Catalogue, Game};
+use crate::catalogue::{self, Catalogue, Game, ModSource, Mods};
 use crate::idle::AutoStop;
 use crate::settings::{self, Env};
 use serde::{Deserialize, Serialize};
@@ -19,19 +19,77 @@ pub const BACKUP_MIN: u64 = 5 * 60;
 pub const BACKUP_MAX: u64 = 24 * 3600;
 
 /// What the box hands the VM: the game's recipe, the server's settings, and
-/// when it stops itself and backs its world up.
+/// when it stops itself and backs its world up. A server's runner is as old
+/// as the server: it is given this as `Told`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(from = "Told", into = "Told")]
 pub struct Spec {
     pub game: Game,
     pub env: Env,
-    #[serde(default)]
     pub update_on_start: bool,
     // the memory the VM was given, for the eggs' SERVER_MEMORY
     pub memory_mib: u32,
-    #[serde(default)]
     pub auto_stop: AutoStop,
-    #[serde(default = "backup_every")]
     pub backup_every_secs: u64,
+}
+
+/// A spec as it is written for a runner of any release. A runner refuses a
+/// spec whole for one word in `game` it can't read, and its server does not
+/// start; what is beside `game` it passes over. So `game` stays what every
+/// released runner reads (tests/runner_v*.rs), and what came later goes beside
+/// it, where a runner that can't read it goes without.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Told {
+    game: Game,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mods: Option<Value>,
+    env: Env,
+    #[serde(default)]
+    update_on_start: bool,
+    memory_mib: u32,
+    #[serde(default)]
+    auto_stop: AutoStop,
+    #[serde(default = "backup_every")]
+    backup_every_secs: u64,
+}
+
+/// A game's mods as the runners of 0.46 to 0.48 know them
+fn first_known(m: &Mods) -> Option<Mods> {
+    matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore | ModSource::Files).then(|| Mods {
+        source: m.source,
+        folder: m.folder.clone(),
+        loader: m.loader.clone(),
+        community: m.community.clone(),
+        build: None,
+        players: Default::default(),
+        kind: Default::default(),
+        ext: vec![],
+        list: None,
+        tell: vec![],
+        ids: None,
+    })
+}
+
+impl From<Spec> for Told {
+    fn from(s: Spec) -> Told {
+        let mods = s.game.mods.as_ref().and_then(|m| serde_json::to_value(m).ok());
+        let game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
+        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs }
+    }
+}
+
+impl From<Told> for Spec {
+    fn from(t: Told) -> Spec {
+        let mut game = t.game;
+        if let Some(mods) = t.mods {
+            // of a newer box: mods this runner can't read are none here, and the game runs
+            game.mods = serde_json::from_value(mods).ok();
+            if catalogue::check_game(&game).is_err() {
+                game.mods = None;
+            }
+        }
+        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs }
+    }
 }
 
 fn backup_every() -> u64 {
@@ -88,6 +146,39 @@ fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game,
     }
 }
 
+/// A game that keeps each world in a folder of its name and plays the one a
+/// setting names
+pub struct Named {
+    pub var: &'static str,
+    // the folder of the worlds' folders
+    pub worlds: &'static str,
+    // which one is played, written by the runner; every backup has it
+    pub mark: &'static str,
+}
+
+pub fn named_worlds(game: &Game) -> Option<Named> {
+    named(&game.id)
+}
+
+fn named(id: &str) -> Option<Named> {
+    (id == "project-zomboid").then_some(Named { var: "SERVER_NAME", worlds: ".cache/Saves/Multiplayer", mark: ".cache/Server/.commonty-world" })
+}
+
+/// The folder of the world its settings say a server plays
+pub fn world_played(kept: &Kept) -> Option<String> {
+    let Choice::Catalogue(id) = &kept.settings.game else { return None };
+    let named = named(id)?;
+    Some(format!("{}/{}/", named.worlds, kept.env.get(named.var)?))
+}
+
+// Zomboid's -servername is nowhere shown: it names the world's folder and the
+// server's files. The form's name is kept beside it, so a new one leaves the
+// world where it is
+fn world_name(game: &Game) -> Option<&crate::catalogue::Setting> {
+    let named = named_worlds(game)?;
+    game.settings.iter().find(|s| s.var == named.var)
+}
+
 /// The owner's new settings checked, and the environment made: from the
 /// kept one when the game is the same (its passwords stay unless changed),
 /// afresh otherwise. `random` fills a buffer with secure random bytes.
@@ -103,7 +194,7 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
             return Err("backups every five minutes to once a day".into());
         }
     }
-    let env = match old {
+    let mut env = match old {
         Some(k) if k.settings.game == new.game => {
             let mut env = k.env.clone();
             settings::apply(game, &mut env, &new.settings).map_err(|e| e.to_string())?;
@@ -111,6 +202,10 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
         }
         _ => settings::environment(game, &new.settings, random).map_err(|e| e.to_string())?,
     };
+    if let Some(s) = world_name(game) {
+        let was = old.filter(|k| k.settings.game == new.game).and_then(|k| k.env.get(&s.var));
+        env.insert(s.var.clone(), was.unwrap_or(&s.default).clone());
+    }
     // what is kept of the form: every value it shows, passwords only in env
     let mut chosen = old.filter(|k| k.settings.game == new.game).map(|k| k.settings.settings.clone()).unwrap_or_default();
     for (var, v) in &new.settings {
@@ -155,7 +250,10 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
         .settings
         .iter()
         .filter(|s| s.editable && !secret_vars.contains(&s.var.as_str()))
-        .filter_map(|s| Some((s.var.as_str(), kept.env.get(&s.var)?.as_str())))
+        .filter_map(|s| {
+            let named = world_name(game).filter(|w| w.var == s.var).and_then(|w| kept.settings.settings.get(&w.var));
+            Some((s.var.as_str(), named.or_else(|| kept.env.get(&s.var))?.as_str()))
+        })
         .collect();
     let secrets: Vec<Value> = settings::secrets(game, &kept.env).into_iter().map(|(label, value)| json!({"label": label, "value": value})).collect();
     let (auto, every) = defaults(game);
@@ -194,6 +292,30 @@ mod tests {
             auto_stop_after_secs: None,
             backup_every_secs: None,
         }
+    }
+
+    #[test]
+    fn a_new_name_leaves_a_zomboid_world_where_it_is() {
+        let c = bundled();
+        let named = |n: &str| Settings {
+            game: Choice::Catalogue("project-zomboid".into()),
+            settings: [("SERVER_NAME".to_string(), n.to_string())].into(),
+            update_on_start: false,
+            auto_stop: None,
+            auto_stop_after_secs: None,
+            backup_every_secs: None,
+        };
+        let shows = |k: &Kept| shown(&c, k).unwrap()["settings"]["SERVER_NAME"].clone();
+        // new servers all keep it under one name, so a world moves between them
+        let k = configure(&c, None, named("Knox"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Pelican", json!("Knox")));
+        let k = configure(&c, Some(&k), named("Louisville"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Pelican", json!("Louisville")));
+        // one of before plays on in the folder its name made
+        let before = Kept { env: [("SERVER_NAME".to_string(), "Old".to_string())].into(), ..k };
+        let k = configure(&c, Some(&before), named("New"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Old", json!("New")));
+        assert_eq!(spec(&c, &k, 6144).unwrap().env["SERVER_NAME"], "Old");
     }
 
     #[test]
@@ -269,5 +391,21 @@ mod tests {
         // another game starts afresh
         let k3 = configure(&c, Some(&k2), Settings { game: Choice::Catalogue("terraria".into()), ..mc(&[]) }, &mut rng()).unwrap();
         assert!(k3.settings.settings.is_empty(), "nothing of the other game's form is kept");
+    }
+
+    #[test]
+    fn a_spec_is_read_back_as_it_was_and_mods_of_a_later_release_cost_only_the_mods() {
+        let c = bundled();
+        for g in &c.games {
+            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900 };
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(serde_json::from_value::<Spec>(v.clone()).unwrap(), s, "{}", g.id);
+            for later in [json!({"source": "a-later-site"}), json!({"source": "files", "folder": "../out"}), json!(7)] {
+                let mut v = v.clone();
+                v["mods"] = later;
+                let got: Spec = serde_json::from_value(v).unwrap();
+                assert_eq!(got, Spec { game: Game { mods: None, ..g.clone() }, ..s.clone() });
+            }
+        }
     }
 }

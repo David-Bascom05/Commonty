@@ -19,8 +19,9 @@ export const initials = (name) => (name ?? "?").split(/\s+/u).map((w) => w[0]).j
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function shortDate(d) {
   const [y, m, day] = d.split("-").map(Number);
-  const thisYear = new Date().getUTCFullYear();
-  return `${day} ${MONTHS[m - 1]}${y !== thisYear ? ` ${y}` : ""}`;
+  // the year only where the day could be another year's: over half a year away
+  const far = Math.abs(Date.UTC(y, m - 1, day) - Date.now()) > 183 * 864e5;
+  return `${day} ${MONTHS[m - 1]}${far ? ` ${y}` : ""}`;
 }
 // the person's own day, as core writes one; `days` from now
 export function dayFrom(days, now = new Date()) {
@@ -35,6 +36,14 @@ export const statusMark = (kind = "backlog", later = false) => { const i = icon(
 export const priorityMark = (p) => { const i = icon(`priority-${PRIORITY_ICON[p] ?? "none"}`, 16); i.classList.add("pj-prio", `p${p}`); return i; };
 export const face = (name) => el("span", { className: "pj-avatar", text: initials(name) });
 export const dot = (color) => el("span", { className: "pj-swatch", style: `--c:${color}` });
+
+// something of note, said by a symbol: its words are its name and its tooltip
+export const sign = (name, words, n = null) => el("span", { className: "pj-sign", role: "img", ariaLabel: words, title: words }, icon(name, 14), n === null ? null : el("span", { className: "w", text: String(n) }));
+// a day near today as people say it
+export function nearDay(d) {
+  const at = [-1, 0, 1].find((n) => dayFrom(n) === d);
+  return at === undefined ? shortDate(d) : ["Yesterday", "Today", "Tomorrow"][at + 1];
+}
 
 const statusOf = (m, id) => m?.statuses.find((s) => s.id === id);
 export const markOfStatus = (m, s) => statusMark(s?.kind, s?.kind === "started" && m.statuses.find((x) => x.kind === "started") !== s);
@@ -92,7 +101,7 @@ export const PROJECT_SYMBOLS = {
   Lead: { key: "lead", mark: (m, v) => (v ? face(personIn(m, v)) : icon("nobody", 20)), word: (m, v) => (v ? personIn(m, v) : ""),
     items: (m, p) => [{ value: null, label: "No lead", icon: "nobody" }, ...people(m, p)] },
   Members: { key: "members", many: true, mark: (m, v) => (v?.length ? el("span", { className: "pj-marks" }, ...v.slice(0, 4).map((a) => face(personIn(m, a)))) : icon("team", 16)),
-    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => `${v.length} member${v.length === 1 ? "" : "s"}`, items: people },
+    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => (v.length > 4 ? `+${v.length - 4}` : ""), items: people },
   Start: { key: "start", ...dated("Start"), items: (m, p) => [{ value: null, label: "No start", icon: "minus" }, ...days(p.start)] },
   Target: { key: "target", ...dated("Target"), items: (m, p) => [{ value: null, label: "No target", icon: "minus" }, ...days(p.target)] },
 };
@@ -120,7 +129,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.ariaLabel = `${name}: ${word || "none"}`;
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
-  else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: p.short?.(m, value) ?? word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
+  else b.replaceChildren(p.mark(m, value), ...(words && word ? [p.short?.(m, value) ?? word].filter(Boolean).map((text) => el("span", { className: "w", text })) : words === "always" ? [el("span", { className: "w", text: name })] : []));
 }
 
 // up to three that look different: a day's is a calendar, whichever day

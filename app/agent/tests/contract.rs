@@ -42,10 +42,35 @@ fn a_browsers_request_is_one_site_and_one_login() {
     assert_eq!((ok.service(), ok.name(), ok.writes()), (Service::Passwords, "passwords.fill", false));
     assert!(parse(json!({ "do": "passwords.open" })).is_ok());
     for (origin, id) in [("https://", "a"), ("null", "a"), ("https://a/b", "a"), ("https://x@a", "a"), ("chrome-extension://abc", "a"), ("https://a", ""), ("https://a", "../x")] {
-        for what in ["passwords.fill", "passwords.code"] {
+        for what in ["passwords.fill", "passwords.code", "passwords.copy"] {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    assert!(parse(json!({ "do": "passwords.details", "origin": "https://example.com", "kind": "card" })).is_ok());
+    assert!(parse(json!({ "do": "passwords.details", "origin": "https://example.com", "kind": "login" })).is_err());
+    let detail = |origin: &str, id: &str, parts: serde_json::Value| parse(json!({ "do": "passwords.detail", "origin": origin, "id": id, "parts": parts }));
+    assert!(detail("https://example.com", "a", json!(["cardNumber", "line1"])).is_ok());
+    for (inside, ok) in [("https://shop.example", true), ("null", false), ("https://a/b", false), ("", false)] {
+        assert_eq!(parse(json!({ "do": "passwords.detail", "origin": "https://pay.example", "inside": inside, "id": "a", "parts": ["cardNumber"] })).is_ok(), ok, "{inside}");
+    }
+    for (origin, id, parts) in [("null", "a", json!(["city"])), ("https://a", "../x", json!(["city"])), ("https://a", "a", json!([])), ("https://a", "a", json!(["a b"])), ("https://a", "a", json!(vec!["city"; 21]))] {
+        assert!(detail(origin, id, parts.clone()).is_err(), "{origin} {id} {parts}");
+    }
+    let sign = json!({ "do": "passwords.passkey", "origin": "https://example.com", "rp": "example.com", "allow": ["AQID"], "challenge": "bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "id": "a", "passkey": "0f0e0d0c-0b0a-4908-8706-050403020100", "verify": true });
+    assert!(parse(sign.clone()).unwrap().writes());
+    for (what, bad) in [("origin", json!("null")), ("rp", json!("")), ("rp", json!("a/b")), ("allow", json!(["a b"])), ("allow", json!(vec!["AQ"; 65])), ("challenge", json!("c2hvcnQ")), ("challenge", json!("x".repeat(1401))), ("id", json!("../x")), ("passkey", json!(""))] {
+        let mut r = sign.clone();
+        r[what] = bad;
+        assert!(parse(r).is_err(), "{what}");
+    }
+    let make = json!({ "do": "passwords.makePasskey", "origin": "https://example.com", "rp": "example.com", "user": "ana@example.com", "display": "Ana", "handle": "dXNlcg", "challenge": "bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "id": "new" });
+    assert!(parse(make.clone()).unwrap().writes());
+    for (what, bad) in [("origin", json!("null")), ("rp", json!("a/b")), ("user", json!("a\u{202e}b")), ("display", json!("x".repeat(301))), ("handle", json!("")), ("handle", json!("a b")), ("challenge", json!("c2hvcnQ")), ("have", json!(["a b"])), ("id", json!("../x"))] {
+        let mut r = make.clone();
+        r[what] = bad;
+        assert!(parse(r).is_err(), "{what}");
+    }
+    assert!(!parse(json!({ "do": "passwords.newPasskey", "origin": "https://example.com", "rp": "example.com", "user": "ana" })).unwrap().writes());
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true })).is_ok());
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true, "digits": false })).is_ok());
     for n in [0, 7, 65, 1_000_000] {

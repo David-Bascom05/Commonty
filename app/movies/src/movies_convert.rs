@@ -144,6 +144,7 @@ pub trait MoviesConvertExt {
     fn my_box_places(&self) -> Option<Vec<u64>>;
     fn fresh_box_places(&self) -> Result<Vec<u64>, String>;
     fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
+    fn movie_convert_begin(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop, &'static str), String>;
     fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>;
     fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>;
     fn movie_convert_stop(&self, action: &Value);
@@ -204,6 +205,16 @@ impl MoviesConvertExt for Device {
         let burn = action["burn"].as_u64().filter(|n| *n < 32).map(|n| n as u32);
         let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str()) };
         let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
+        let (pieces, stop, on) = self.movie_convert_begin(app, &video, from, target, copy, burn)?;
+        let id = begun(&s, Running::new(pieces, stop))?;
+        // a copy keeps the file's own times: the window's offset is 0
+        let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
+        Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
+    }
+
+    /// `video` being converted from `from` seconds, on one of the person's
+    /// boxes or here: its pieces, what stops it, and where it is.
+    fn movie_convert_begin(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop, &'static str), String> {
         let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
         // a family library's films are in its namespace: they convert here
         let places = if self.movies_space() == "me" { self.my_box_places().unwrap_or_default() } else { Vec::new() };
@@ -215,35 +226,31 @@ impl MoviesConvertExt for Device {
         let viewer = Viewer { account: account.clone(), others_running: 0, metered_room: false, device_converts: available() };
         let lib = Library::Personal(account);
         let mut tried = Vec::new();
-        let (pieces, stop, on) = loop {
+        loop {
             let left: Vec<BoxFacts> = facts.iter().filter(|f| !tried.contains(&f.id)).cloned().collect();
             match placement::choose(&lib, &Members::default(), &viewer, &left) {
                 Placement::Box(id) => {
                     tried.push(id.clone());
                     let place: u64 = id.parse().map_err(|_| "a box's place")?;
-                    let boxed = match self.movie_convert_on_box(place, &video, from, target, copy, burn) {
+                    let boxed = match self.movie_convert_on_box(place, video, from, target, copy, burn) {
                         Ok(b) => b,
                         Err(e) => { eprintln!("movies: box {place} did not convert: {e}"); continue; }
                     };
-                    let here = || self.movie_convert_here(app, &video, from, target, copy, burn);
+                    let here = || self.movie_convert_here(app, video, from, target, copy, burn);
                     match race(boxed, viewer.device_converts.then_some(here)) {
-                        Ok((p, s, on)) => break (p, s, on),
+                        Ok(begun) => return Ok(begun),
                         Err(e) => eprintln!("movies: box {place} did not convert: {e}"),
                     }
                 }
                 Placement::Device => {
-                    let (p, s) = self.movie_convert_here(app, &video, from, target, copy, burn)?;
-                    break (p, s, "here");
+                    let (p, s) = self.movie_convert_here(app, video, from, target, copy, burn)?;
+                    return Ok((p, s, "here"));
                 }
                 // ffmpeg here, but nothing to contain it: never run bare
                 Placement::Cannot if have_ffmpeg() => return Err(sandbox::UNSAFE.into()),
                 Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
             }
-        };
-        let id = begun(&s, Running::new(pieces, stop))?;
-        // a copy keeps the file's own times: the window's offset is 0
-        let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
-        Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
+        }
     }
 
     // one of the person's boxes converts it: the order signed here, the
@@ -361,22 +368,32 @@ impl Sessions {
 /// What `piece` says of a piece not made yet.
 pub const NOT_YET: &str = "still converting";
 
+/// What `piece` says past the last piece.
+pub const ENDED: &str = "the end";
+
 /// Piece `n` of a conversion's pieces, waited for up to 20 seconds.
-pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> {
+pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> { piece_within(pieces, n, Duration::from_secs(20)) }
+
+/// The same, waited for up to `wait`.
+pub fn piece_within(pieces: &Shared, n: usize, wait: Duration) -> Result<Vec<u8>, String> {
     let (lock, cv) = &**pieces;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
     g.next = g.next.max(n);
     // the producer may go on
     cv.notify_all();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + wait;
     loop {
         if let Some(b) = g.got.get(&n) { return Ok(b.to_vec()); }
-        if g.done { return Err(g.failed.clone().unwrap_or_else(|| "the end".into())); }
+        if g.done { return Err(g.failed.clone().unwrap_or_else(|| ENDED.into())); }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() { return Err(NOT_YET.into()); }
         g = cv.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
+
+/// The pieces before `n` leave memory: their reader has them, and asks for
+/// none twice.
+pub fn let_go(pieces: &Shared, n: usize) { pieces.0.lock().unwrap_or_else(|e| e.into_inner()).got.retain(|k, _| *k >= n); }
 
 /// ffmpeg on this computer, contained, reading the file `read` gives by
 /// ranges from a session that answers only its sockets: its pieces as
@@ -401,9 +418,13 @@ fn first(p: &Shared, until: Instant) -> Option<Result<(), String>> {
 /// stopped. A box refusing, failing, or silent for BOX_FIRST with nothing
 /// here to race it: the error, and the next box is asked.
 fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), here: Option<F>) -> Result<(Shared, Stop, &'static str), String> {
+    race_within(boxed, here, BOX_HEDGE, BOX_FIRST)
+}
+
+fn race_within<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), here: Option<F>, hedge: Duration, most: Duration) -> Result<(Shared, Stop, &'static str), String> {
     let started = Instant::now();
     let stopped = |(pieces, stop): (Shared, Stop)| drop(Running::new(pieces, stop));
-    match first(&boxed.0, started + BOX_HEDGE) {
+    match first(&boxed.0, started + hedge) {
         Some(Ok(())) => return Ok((boxed.0, boxed.1, "box")),
         Some(Err(e)) => { stopped(boxed); return Err(e); }
         None => {}
@@ -424,7 +445,7 @@ fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), he
                     return Ok((b.0, b.1, "box"));
                 }
                 Some(Err(e)) => { eprintln!("movies: a box did not convert: {e}"); if let Some(b) = boxed.take() { stopped(b); } }
-                None if started.elapsed() > BOX_FIRST && local.is_none() => {
+                None if started.elapsed() > most && local.is_none() => {
                     if let Some(b) = boxed.take() { stopped(b); }
                     return Err("no first piece in time".into());
                 }
@@ -530,7 +551,7 @@ pub fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64)
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::Arc;
     use std::time::Duration;
     // a conversion that will send `then` after `after` (a piece, a
@@ -550,13 +571,17 @@ mod tests {
         let serve = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 1, "application/octet-stream", read, commonty_movies_convert::serve::Peer::FirstAddress).unwrap();
         (p, super::Stop::Here { child: Arc::default(), _serve: serve })
     }
-    fn stopped(p: &super::Shared) -> bool { p.0.lock().unwrap().stopped }
+    pub fn push_for_test(p: &super::Shared, next: std::io::Result<Option<Vec<u8>>>) -> bool { super::push(p, next) }
+    pub fn stopped(p: &super::Shared) -> bool { p.0.lock().unwrap().stopped }
+
+    // longer than any machine takes for what is asked to come first
+    const LONG: Duration = Duration::from_secs(600);
 
     // a box that answers at once plays, and this device never starts
     #[test]
     fn a_quick_box_plays() {
         let b = later(Duration::from_millis(50), Some(Ok(())));
-        let (_, _, on) = super::race(b, Some(|| -> Result<_, String> { panic!("this device asked") })).unwrap();
+        let (_, _, on) = super::race_within(b, Some(|| -> Result<_, String> { panic!("this device asked") }), LONG, LONG).unwrap();
         assert_eq!(on, "box");
     }
 
@@ -564,33 +589,34 @@ mod tests {
     // plays, at once, with the box stopped
     #[test]
     fn a_silent_box_is_raced_by_this_device() {
-        let t = std::time::Instant::now();
-        let b = later(Duration::from_secs(30), Some(Ok(())));
+        // the box's piece comes long after BOX_HEDGE and before the time a
+        // silent box has: here only if this device began once that was over
+        let b = later(LONG / 2, Some(Ok(())));
         let bp = b.0.clone();
-        let (_, _, on) = super::race(b, Some(|| Ok(later(Duration::from_millis(100), Some(Ok(())))))).unwrap();
+        let (_, _, on) = super::race_within(b, Some(|| Ok(later(Duration::from_millis(100), Some(Ok(()))))), super::BOX_HEDGE, LONG).unwrap();
         assert_eq!(on, "here");
-        assert!(t.elapsed() < super::BOX_HEDGE + Duration::from_millis(600), "{:?}", t.elapsed());
+        assert!(super::BOX_HEDGE < super::BOX_FIRST);
         assert!(stopped(&bp), "the box's conversion stopped");
     }
 
     // a box that refuses: the next is asked at once, not after BOX_FIRST
     #[test]
     fn a_refusing_box_is_passed_at_once() {
-        let t = std::time::Instant::now();
         let b = later(Duration::from_millis(30), Some(Err("full")));
-        let got = super::race(b, Some(|| -> Result<_, String> { panic!("this device asked") }));
+        // once either time was over, this device would be asked
+        let got = super::race_within(b, Some(|| -> Result<_, String> { panic!("this device asked") }), LONG, LONG);
         assert!(matches!(got, Err(ref e) if e == "full"), "{:?}", got.as_ref().err());
-        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     }
 
     // nothing here to race it: a silent box has BOX_FIRST, then the next
     #[test]
     fn a_silent_box_with_nothing_here_has_its_time() {
         let t = std::time::Instant::now();
-        let b = later(Duration::from_secs(30), None);
+        // its refusal comes only long after its time
+        let b = later(LONG, Some(Err("full")));
         let got = super::race(b, None::<fn() -> Result<(super::Shared, super::Stop), String>>);
-        assert!(got.is_err());
-        assert!(t.elapsed() >= super::BOX_FIRST && t.elapsed() < super::BOX_FIRST + Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(got.err().as_deref(), Some("no first piece in time"));
+        assert!(t.elapsed() >= super::BOX_FIRST, "{:?}", t.elapsed());
     }
 
     // ffmpeg that never ends, or that pours out bytes: stopped, nothing kept

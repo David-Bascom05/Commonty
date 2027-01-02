@@ -6,11 +6,35 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Every app the window knows, in Home's order
-pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "sites", "passwords"];
+pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "dictation", "projects", "ai", "games", "computers", "sites", "passwords", "translate"];
 
 /// Those this build has: the others are listed once they are built
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "passwords"];
+pub const BUILT: &[&str] = &[
+    "mail", "files", "photos", "movies", "music", "pages", "git", "dictation", "projects", "ai", "games", "computers", "passwords",
+    // the translator listens on a phone only, so far
+    #[cfg(target_os = "android")]
+    "translate",
+];
 
+/// The least memory the translator needs, as a phone reports it: on one sold
+/// as 12 GB the engine's 1.9 GB and the voice beside it only just fit
+pub const TRANSLATE_MEMORY: u64 = 11_000_000_000;
+
+/// Where the translator's model files are downloaded from, each by its name:
+/// ends in a slash. Our own release, whose NOTICE.txt and licences lie beside
+/// them; another version of the files gets another tag. Empty: no phone is
+/// offered the translator
+pub const TRANSLATE_FILES: &str = "https://github.com/David-Bascom05/Commonty/releases/download/translate-models-1/";
+
+/// Whether a phone with this much memory, if it says, is offered `app`: the
+/// translator only once its files can be had
+pub fn fits(app: &str, memory: Option<u64>) -> bool {
+    offered(app, memory, TRANSLATE_FILES)
+}
+
+fn offered(app: &str, memory: Option<u64>, files: &str) -> bool {
+    app != "translate" || (!files.is_empty() && memory.is_none_or(|m| m >= TRANSLATE_MEMORY))
+}
 
 /// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";
@@ -97,11 +121,14 @@ pub struct Order {
     pub at: u64,
 }
 
-/// An order as the window sends it: known apps only, each once
+/// Home's tile that is no app to turn off: Friends (docs/design/people.md)
+pub const FRIENDS: &str = "friends";
+
+/// An order as the window sends it: known apps and Friends only, each once
 pub fn order_of(keys: &[String], at: u64) -> Order {
     let mut out: Vec<String> = Vec::new();
     for k in keys {
-        if known(k) && !out.contains(k) {
+        if (known(k) || k == FRIENDS) && !out.contains(k) {
             out.push(k.clone());
         }
     }
@@ -178,12 +205,13 @@ mod tests {
             format!("music/t/{id}"), format!("music/o/{id}"), format!("music/gone/{id}"), format!("music/art/{}", &id[..24]),
             format!("music/t/{id} (conflict from desk)"), format!("music/p/pl/{id}"), "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(),
             "music/p/settings".into(), "music/p/folders".into(), "music/p/saved".into(), "music/p/free".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
+            format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), format!("ai/salts/{id}"), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/monty".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(), "ai/programs/0123456789abcdef".into(), "ai/chatgpt/0123456789abcdef".into(),
             format!("projects/teams/{id}/0123456789abcdef/0"), format!("projects/money/{id}/0123456789abcdef/12"),
         ] {
             assert!(own_file(&own) && hidden_from_files(&own), "{own}");
         }
         for theirs in [
-            "music", "projects", "music/song.mp3", "music/t/notes.txt", "music/t/notes", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3",
+            "music", "projects", "ai", "ai/keys.txt", "ai/chats/notes", "ai/paper.pdf", "ai/drafts/plan", "music/song.mp3", "music/t/notes.txt", "music/t/notes", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3",
             "music/art/cover", "music/settings.txt", "projects/house/plan.pdf", "projects/teams/notes", "projects/teams/house/plan/3",
             "projects/teams/house/0123456789abcdef/03", "projects/you.txt", "projects/you/a.txt", "music/song (conflict from desk).mp3", "Music/t/x", "photos/1",
         ] {
@@ -191,6 +219,12 @@ mod tests {
         }
         assert!(!own_file(&format!("music/t/{id}/a")) && !own_file(&format!("music/t/{id}.mp3")));
         assert!(hidden_from_files("mail/index.json") && hidden_from_files(FILE));
+    }
+
+    #[test]
+    fn friends_keeps_its_place_on_home_and_is_no_app() {
+        assert_eq!(order_of(&["friends".into(), "mail".into(), "friends".into()], 1).keys, ["friends", "mail"]);
+        assert!(!known(FRIENDS), "nothing to turn off in Settings, Apps");
     }
 
     #[test]
@@ -226,7 +260,7 @@ mod tests {
     fn home_s_order_is_the_later_one_and_every_app_has_a_place() {
         let mine = order_of(&["git".into(), "mail".into(), "git".into(), "../x".into()], 10);
         assert_eq!(mine.keys, vec!["git", "mail"]);
-        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "music", "pages", "projects", "games", "computers", "sites", "passwords"]);
+        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "music", "pages", "dictation", "projects", "ai", "games", "computers", "sites", "passwords", "translate"]);
         let later = order_of(&["photos".into()], 20);
         assert_eq!(merge_order(&mine, &later), later);
         assert_eq!(merge_order(&later, &mine), later, "either way round");
@@ -243,5 +277,15 @@ mod tests {
         assert_eq!(far["git"].at, 1000 + SKEW);
         let later: Choices = [("git".into(), c(true, 1000 + SKEW + 1))].into();
         assert!(on(&merge(&far, &later), "git"));
+    }
+
+    #[test]
+    fn translate_is_offered_only_where_it_fits() {
+        let files = "https://files.invalid/";
+        assert!(offered("translate", Some(TRANSLATE_MEMORY), files) && offered("translate", None, files));
+        assert!(!offered("translate", Some(8_000_000_000), files));
+        // no files to be had: no tile
+        assert!(!offered("translate", Some(TRANSLATE_MEMORY), "") && offered("mail", None, ""));
+        assert!(fits("mail", Some(1)));
     }
 }

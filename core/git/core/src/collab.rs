@@ -155,6 +155,10 @@ pub enum Field {
     Block = 35,
     // key: a ruleset's name; its encoded rules (protect.rs), empty deletes it
     Ruleset = 36,
+    // a member's star on the repository, one register per account: 0 none,
+    // 1 starred, 2 starred and left out of the list on their own page. In a
+    // batch of its own: a reader from before it drops the whole batch
+    Star = 37,
 }
 
 impl Field {
@@ -183,6 +187,7 @@ impl Field {
             34 => Field::Posting,
             35 => Field::Block,
             36 => Field::Ruleset,
+            37 => Field::Star,
             _ => return None,
         })
     }
@@ -192,9 +197,9 @@ impl Field {
         (self as u8) >= 32
     }
 
-    // one register per author (reactions), not one shared
+    // one register per author (reactions, stars), not one shared
     pub fn per_author(self) -> bool {
-        self == Field::Reaction
+        matches!(self, Field::Reaction | Field::Star)
     }
 }
 
@@ -566,6 +571,7 @@ fn value_ok(s: &Set) -> bool {
         Field::MilestoneDef => {
             !k.is_empty() && k.len() <= MOST_TITLE && line_ok(k) && (v.is_empty() || milestone(v).is_some())
         }
+        Field::Star => k.is_empty() && one_byte(v, 2),
         Field::Posting => v.len() == 2 && v[0] <= 3 && v[1] <= 1 && k.is_empty(),
         Field::Ruleset => !k.is_empty() && k.len() <= 100 && line_ok(k) && (v.is_empty() || crate::protect::Ruleset::decode(v).is_some()),
     }
@@ -858,6 +864,12 @@ pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
     best
 }
 
+// the highest (number, record) of the allowed writes, whatever is missing
+// before it
+fn newest(writes: &[(u64, Ref, bool)]) -> Option<usize> {
+    (0..writes.len()).filter(|&i| writes[i].2 && writes[i].0 > 0).max_by_key(|&i| (writes[i].0, writes[i].1))
+}
+
 // the most writes one author's are taken of in one register; the rest of
 // theirs (past their lowest numbers) are passed over, so nobody makes a
 // register slow for everyone
@@ -965,6 +977,14 @@ pub struct Milestone {
     pub description: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Star {
+    pub who: Key,
+    pub time: u64,
+    // whether the member's own page lists it
+    pub listed: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fold {
     pub threads: Vec<Thread>,
@@ -978,6 +998,8 @@ pub struct Fold {
     pub blocked: Vec<Key>,
     // (name, encoded ruleset)
     pub rulesets: Vec<(Vec<u8>, Vec<u8>)>,
+    // who starred it, each account once, by key: none who is blocked
+    pub stars: Vec<Star>,
     // the highest number taken, by any record held
     pub last_number: u64,
     // every register's counted winner: (register, number, record)
@@ -1006,6 +1028,8 @@ fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_auth
         },
         Field::Resolved => own_thread || own_target || r >= Rung::Write,
         Field::Reaction => acc.posts_as(r),
+        // whoever may read it
+        Field::Star => r >= Rung::Read,
         Field::LabelDef | Field::MilestoneDef => r >= Rung::Comment,
         Field::Posting | Field::Block | Field::Ruleset => r >= Rung::Manage,
     }
@@ -1241,7 +1265,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                 }
             }
         }
-        if let Some(w) = register(&writes) {
+        // a star is its writer's alone, so there is nobody to pin it for: the
+        // newest counts without those before it, which a box keeps no more
+        let counted = if field == Field::Star { newest(&writes) } else { register(&writes) };
+        if let Some(w) = counted {
             let (_, r, s) = group[w];
             out.regs.push((reg.clone(), s.seq, r.at));
             apply(&mut out, thread, field, &s.key, &s.value, r);
@@ -1277,6 +1304,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
     out.milestones.sort_by(|a, b| a.title.cmp(&b.title));
     out.blocked.sort();
     out.rulesets.sort();
+    let blocked = std::mem::take(&mut out.blocked);
+    out.stars.retain(|s| blocked.binary_search(&s.who).is_err());
+    out.blocked = blocked;
+    out.stars.sort_by_key(|s| s.who);
     out
 }
 
@@ -1419,6 +1450,7 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
                 out.blocked.push(k);
             }
         }
+        Field::Star if value[0] != 0 => out.stars.push(Star { who: r.author, time: r.time, listed: value[0] == 1 }),
         Field::Ruleset if !value.is_empty() => {
             out.rulesets.push((key.to_vec(), value.to_vec()));
         }
