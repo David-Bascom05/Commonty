@@ -37,7 +37,8 @@ code of Photos' own.
 | Field | Kind | Holds |
 | --- | --- | --- |
 | `file` | one value | what its file is: fingerprint, original's name, bytes, size, kind, name, camera, place, length, source, whether the file says a date; a version number first |
-| `remade` | one value | the same of a saved copy that became a file of its own; with the edits of that one in `redrawn`, as `edits` holds those of `file` |
+| `remade` | one value | the same of a saved copy that became a file of its own: it is that from then on, but for an edit of another file |
+| `files` | set | each file a saved copy ever became, as `remade` has it, for the edits that are of it |
 | `made` | set | every file a saved copy was to be made, written before it is stored: one that is not its file, as after a cut-off, may go |
 | `taken`, `caption`, `favourite`, `hidden`, `where` | newest | the date and its offset; the words; yes or no; a place put right |
 | `own`, `right`, `date`, `stands` | newest | what the file said before the first correction; "this date is right"; the date and the place a person said |
@@ -45,7 +46,7 @@ code of Photos' own.
 | `people`, `archived`, `with`, `bare`, `import`, `touched`, `copyOf`, `approved`, `series`, `collage` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
 | `in` | set | `library` and `kept`: see below |
 | `trashed` | newest | when it went to Trash; means something only while it is there |
-| `edits` | kept | the whole recipe. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |
+| `edits` | kept | the whole recipe, and before it the name of the original it was drawn on where that is not the one in `file`. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |
 | `gone` | kept | deleted for good: when, and by which device ("<seconds> <device>") |
 
 **Newest** means: of two values written apart, the one written later by its writer's
@@ -84,11 +85,14 @@ record with a fixed id.
 **A saved copy** (`copyOf`) names its original's bytes as its own file, so they are needed
 for as long as it does. When the photo it was made from is gone for good, the copy is drawn
 and becomes a file of its own in one write: `remade` set, its edits and `copyOf` taken off.
-An edit belongs to the file it was drawn on. One that a device saved on the file before,
-not knowing, is a person's: the copy is that file with that edit again until it is drawn too,
-and needs both files meanwhile. Where the file before is nowhere any more, not in storage's
-history either, the edit is taken off and the picture there is stays. An edit of the new file
-stands over one of the old. What is not kept: an edit *taken off* a copy by a device that did
+An edit belongs to the file it was drawn on, and names it. So one that a device saved just
+then, not knowing, or on the file that another device's took the place of, shows on the
+picture its maker saw: the entry is that file until the edit is drawn too, and the file is
+needed meanwhile. Where it is nowhere any more, not in storage's history either, the edit is
+taken off and the picture there is stays. Of two edits of different files one shows, the same
+on every device; the other is not offered, for it is of another picture, and the next save
+takes its place.
+What is not kept: an edit *taken off* a copy by a device that did
 not know the copy was drawn with it at that moment. "No edit" cannot be told from none, and
 the original is one the person deleted for good.
 A copy counts as left alone only where its original is surely deleted: one whose entry has

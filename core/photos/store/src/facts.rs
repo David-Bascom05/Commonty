@@ -50,9 +50,8 @@ const SAID: Set = Set::new("said");
 // the file of a saved copy whose original is gone: it is this from then on,
 // whatever a device that did not know of it writes of the one before
 const REMADE: Bytes = Bytes::new("remade");
-// the edits of that one: an edit belongs to the file it was drawn on, and one
-// in `edits` after that was made by a device that did not know of it
-const REDRAWN: Kept = Kept::new("redrawn");
+// each file it ever became, as `remade` has it: an edit may be of any (`drawn_on`)
+const FILES: Set = Set::new("files");
 // every file it was to be made, and when: one that is not its file may go
 const MADE: Set = Set::new("made");
 const GONE: Kept = Kept::new("gone");
@@ -214,12 +213,35 @@ impl File<'_> {
     }
 }
 
-// which file an entry is now, and where the edits of that are: an edit of the
-// file before, made apart, is a person's and stands over the copy's picture
-// until it is drawn too (`remade`)
-fn stands_on(remade: bool, edits: bool, redrawn: bool) -> (Bytes, Kept) { if remade && (redrawn || !edits) { (REMADE, REDRAWN) } else { (FILE, EDITS) } }
-fn on_in(db: &Db, r: RecordId) -> (Bytes, Kept) { let has = |f| !db.kept(&ENTRIES, r, f).is_empty(); stands_on(db.bytes(&ENTRIES, r, REMADE).is_some(), has(EDITS), has(REDRAWN)) }
-fn on_edit(e: &Edit, r: RecordId) -> (Bytes, Kept) { let has = |f| !e.kept(r, f).is_empty(); stands_on(e.bytes(r, REMADE).is_some(), has(EDITS), has(REDRAWN)) }
+// An edit belongs to the file it was drawn on, and says which where that is not
+// `file`: "<the original's name> <recipe>". So one saved on another device just
+// as the copy became a file of its own is drawn on the picture its maker saw
+fn drawn_on(edit: &[u8]) -> (Option<&str>, &[u8]) {
+    match edit.iter().position(|b| *b == b' ').filter(|_| !edit.starts_with(b"{")) {
+        Some(n) => (std::str::from_utf8(&edit[..n]).ok(), &edit[n + 1..]),
+        None => (None, edit),
+    }
+}
+fn original_in(r: &RecordId, file: &[u8]) -> Option<String> { item(r, file).map(|i| i.0.content) }
+fn unhex(m: &[u8]) -> Option<Vec<u8>> { hex::decode(m).ok() }
+
+// the file an entry is now: the one its edit is of, or else what it became
+fn file_now<'a>(r: &RecordId, file: &'a [u8], remade: &'a [u8], edit: &[u8], files: &[u8]) -> Option<std::borrow::Cow<'a, [u8]>> {
+    if edit.is_empty() { return Some(if remade.is_empty() { file } else { remade }.into()); }
+    let Some(on) = drawn_on(edit).0 else { return Some(file.into()) };
+    if original_in(r, remade).as_deref() == Some(on) { return Some(remade.into()); }
+    members(files).filter_map(unhex).find(|f| original_in(r, f).as_deref() == Some(on)).map(Into::into)
+}
+fn file_in(db: &Db, r: RecordId) -> Option<Vec<u8>> {
+    let v = db.row(&ENTRIES, r, &[FILE.name(), REMADE.name(), EDITS.name(), FILES.name()]);
+    file_now(&r, &v[0], &v[1], &v[2], &v[3]).map(|f| f.into_owned())
+}
+// its original's name alone, as the store is in a change
+fn original_now(e: &Edit, r: RecordId) -> Option<String> {
+    let edit = e.bytes(r, EDITS).unwrap_or_default();
+    if let Some(on) = drawn_on(&edit).0 { return Some(on.into()); }
+    original_in(&r, &e.bytes(r, REMADE).filter(|_| edit.is_empty()).or_else(|| e.bytes(r, FILE))?)
+}
 
 // with whether nothing in the file says its date
 fn item(r: &RecordId, b: &[u8]) -> Option<(Item, bool)> {
@@ -246,7 +268,7 @@ fn edit_number(text: &[u8]) -> i64 {
 
 /// An edit this version does not read shows as one with nothing in it: it is
 /// never opened, drawn or saved over (`edits`)
-fn recipe(text: &[u8]) -> Recipe { serde_json::from_slice(text).unwrap_or_default() }
+fn recipe(text: &[u8]) -> Recipe { serde_json::from_slice(drawn_on(text).1).unwrap_or_default() }
 fn text_of(r: &Recipe) -> Result<String, String> { serde_json::to_string(r).map_err(|e| e.to_string()) }
 
 fn to_fact(b: &[u8]) -> Option<Value> { serde_json::from_slice(b).ok() }
@@ -330,7 +352,7 @@ impl std::ops::DerefMut for Read { fn deref_mut(&mut self) -> &mut Library { &mu
 
 // what an entry is read from, in `entry`'s order
 fn fields() -> Vec<&'static str> {
-    let mut all = vec![FILE.name(), TAKEN.name(), CAPTION.name(), FAVOURITE.name(), HIDDEN.name(), WHERE.name(), EDITS.name(), GONE.name(), IN.name(), TRASHED.name(), REMADE.name(), OWN.name(), RIGHT.name(), DATE.name(), STANDS.name(), SAID.name(), REDRAWN.name()];
+    let mut all = vec![FILE.name(), TAKEN.name(), CAPTION.name(), FAVOURITE.name(), HIDDEN.name(), WHERE.name(), EDITS.name(), GONE.name(), IN.name(), TRASHED.name(), REMADE.name(), OWN.name(), RIGHT.name(), DATE.name(), STANDS.name(), SAID.name(), FILES.name()];
     all.extend(FACTS.iter().map(|f| f.name()));
     all
 }
@@ -339,11 +361,9 @@ enum Entry { There(Box<Item>), Gone, Unread }
 
 // one entry of its fields' bytes, each empty where it has none
 fn entry(r: &RecordId, v: &[&[u8]]) -> Option<Entry> {
-    let &[file, taken, caption, favourite, hidden, place, edits, gone, held, trashed, remade, own, right, date, stands, said, redrawn, ref facts @ ..] = v else { return None };
+    let &[file, taken, caption, favourite, hidden, place, edits, gone, held, trashed, remade, own, right, date, stands, said, files, ref facts @ ..] = v else { return None };
     if file.is_empty() { return None; }
-    let as_made = stands_on(!remade.is_empty(), !edits.is_empty(), !redrawn.is_empty()).0.name() == REMADE.name();
-    let (file, edits) = if as_made { (remade, redrawn) } else { (file, edits) };
-    let Some((mut i, undated)) = item(r, file) else { return Some(Entry::Unread) };
+    let Some((mut i, undated)) = file_now(r, file, remade, edits, files).and_then(|f| item(r, &f)) else { return Some(Entry::Unread) };
     match Holds::of(&mut members(held)).state(!gone.is_empty()) {
         State::Gone => return Some(Entry::Gone),
         State::Trash => i.trashed = Some(to_number(trashed).unwrap_or(0)),
@@ -581,7 +601,11 @@ impl Facts {
         if before.edits != after.edits { return Err("a photo's edits are saved by themselves".into()); }
         let r = record(&after.id);
         // a copy that became a file of its own has it there
-        let (there, field) = self.read(|db| { let (file, _) = on_in(db, r); (db.bytes(&ENTRIES, r, file), file) })?;
+        let (there, field) = self.read(|db| {
+            let now = file_in(db, r);
+            let is = now.is_some() && now == db.bytes(&ENTRIES, r, REMADE);
+            (now, if is { REMADE } else { FILE })
+        })?;
         // a place put right is a field of its own: `file` keeps the one it came with
         let came = there.as_deref().and_then(|b| item(&r, b)).map_or_else(|| before.place.clone(), |i| i.0.place);
         let file = |i: &Item| file(&Item { place: came.clone(), ..i.clone() });
@@ -590,6 +614,7 @@ impl Facts {
         self.edit(&ENTRIES, |e| {
             // deleted for good by another device since it was shown
             if state_in(e, r) == State::Gone { return Err(GONE_FOR_GOOD.to_string()); }
+            if file(before) != file(after) && original_in(&r, &e.bytes(r, field).unwrap_or_default()).is_some_and(|c| c != before.content) { return Err("this photo's file is changing".into()); }
             if file(before) != file(after) { e.put(r, field, file(after)); }
             if before.place != after.place { e.put(r, WHERE, place_now(after.place.as_ref())); }
             write_facts(e, r, &before.other, &after.other)?;
@@ -624,18 +649,15 @@ impl Facts {
 
     /// A saved copy is a file of its own from now on, `new`, with nothing of
     /// its edits left to draw; all or nothing. Whether it was written: not
-    /// where its edits are others by now than `seen`
-    pub(crate) fn remade(&self, was: &Item, new: &Item, seen: &Edits) -> Result<bool, String> {
+    /// where its edits are others by now than `seen` (`edits_as_kept`)
+    pub(crate) fn remade(&self, was: &Item, new: &Item, seen: &[String]) -> Result<bool, String> {
         let r = record(&was.id);
         let wrote = self.edit(&ENTRIES, |e| {
             if state_in(e, r) == State::Gone { return Err(GONE_FOR_GOOD.to_string()); }
-            let (on, edits) = on_edit(e, r);
-            let now = Edits::of(e.kept(r, edits), Vec::new())?;
-            // (another file by now: these edits are not of it)
-            let same = e.bytes(r, on).and_then(|b| item(&r, &b)).is_some_and(|i| i.0.content == was.content);
-            if !same || now.edits != seen.edits || !now.unseen(&seen.unseen(&[])).is_empty() { return Ok(false); }
+            if e.kept(r, EDITS) != seen || original_now(e, r).as_ref() != Some(&was.content) { return Ok(false); }
             e.put(r, REMADE, file(new));
-            for f in [EDITS, REDRAWN] { if !e.kept(r, f).is_empty() { e.put(r, f, ""); } }
+            e.add(r, FILES, &hex::encode(file(new)));
+            e.put(r, EDITS, "");
             write_facts(e, r, &was.other, &new.other)?;
             write_dates(e, r, was, new)?;
             Ok(true)
@@ -646,21 +668,30 @@ impl Facts {
         Ok(wrote)
     }
 
-    /// The copies with a file of their own and an edit of the file before,
-    /// made by a device that did not know of it: to be drawn too
+    /// The edits as the record has them, to see whether another came since
+    pub(crate) fn edits_as_kept(&self, id: &Id) -> Result<Vec<String>, String> { self.read(|db| db.kept(&ENTRIES, record(id), EDITS)) }
+
+    /// The copies that became a file and show an edit of another, made by a
+    /// device that did not know of it: to be drawn too
     pub(crate) fn redrawn(&self) -> Result<Vec<Id>, String> {
-        self.read(|db| db.column(&ENTRIES, REMADE, |_| Some(())).into_iter().filter(|(r, ())| on_in(db, *r).0.name() == FILE.name()).filter_map(|(r, ())| one(db, &db_id(db, r)?).map(|i| i.id)).collect())
+        self.read(|db| db.column(&ENTRIES, REMADE, |_| Some(())).into_iter().filter(|(r, ())| {
+            let of = |f: Option<Vec<u8>>| f.and_then(|f| original_in(r, &f));
+            of(file_in(db, *r)) != of(db.bytes(&ENTRIES, *r, REMADE))
+        }).filter_map(|(r, ())| one(db, &db_id(db, r)?).map(|i| i.id)).collect())
     }
 
     /// That edit taken off, for the file it is of, `content`, is nowhere any
-    /// more: the picture there is stays. Whether it was so
+    /// more: the picture there is stays, or another edit that was there beside
+    /// it. Whether it was so
     pub(crate) fn undrawn(&self, id: &Id, content: &str) -> Result<bool, String> {
         let r = record(id);
         self.edit(&ENTRIES, |e| {
-            let of_it = e.bytes(r, FILE).and_then(|b| item(&r, &b)).is_some_and(|i| i.0.content == content);
-            let is = of_it && e.bytes(r, REMADE).is_some() && on_edit(e, r).0.name() == FILE.name();
-            if is { e.put(r, EDITS, ""); }
-            is
+            let Some(became) = e.bytes(r, REMADE).and_then(|b| original_in(&r, &b)) else { return false };
+            if became == content || original_now(e, r).as_deref() != Some(content) { return false; }
+            let on = |t: &str| drawn_on(t.as_bytes()).0.map_or_else(|| original_in(&r, &e.bytes(r, FILE).unwrap_or_default()), |c| Some(c.into()));
+            let other = e.kept(r, EDITS).into_iter().rev().find(|t| on(t).is_some_and(|c| c != content));
+            e.put(r, EDITS, other.unwrap_or_default());
+            true
         })
     }
 
@@ -681,7 +712,7 @@ impl Facts {
                 if state_in(e, r) != State::Trash { continue; }
                 let at = e.bytes(r, TRASHED).and_then(|b| to_number(&b)).unwrap_or(0);
                 // a collage kept its picture as it was then
-                let edited = e.bytes(r, on_edit(e, r).1).filter(|x| !x.is_empty()).map(|x| edit_number(&x));
+                let edited = e.bytes(r, EDITS).map(|x| edit_number(&x));
                 if at != *since || e.bytes(r, HIDDEN).is_some_and(|b| !given(&b).is_empty()) != *hidden || edited != *edits { continue; }
                 goes(e, r, now, &me);
                 gone.push(*id);
@@ -730,7 +761,9 @@ impl Edits {
 
     fn of(texts: Vec<String>, aside: Vec<Recipe>) -> Result<Edits, String> {
         let mut all = Vec::new();
-        for t in texts { all.push(serde_json::from_str::<Recipe>(&t).map_err(|_| "this photo's edits do not read: a later version of the app saved them")?); }
+        // an edit of another file than the one shown can't be chosen over this
+        let on = texts.last().and_then(|t| drawn_on(t.as_bytes()).0.map(String::from));
+        for t in texts.iter().filter(|t| drawn_on(t.as_bytes()).0 == on.as_deref()) { all.push(serde_json::from_slice::<Recipe>(drawn_on(t.as_bytes()).1).map_err(|_| "this photo's edits do not read: a later version of the app saved them")?); }
         // the last is the one every device shows
         let edits = all.pop();
         let mut apart: Vec<Recipe> = Vec::new();
@@ -744,7 +777,7 @@ fn aside_id(photo: RecordId, text: &str) -> RecordId { commonty_records::hash(&[
 impl Facts {
     pub(crate) fn edits(&self, id: &Id) -> Result<Edits, String> {
         let r = record(id);
-        self.read(|db| Edits::of(db.kept(&ENTRIES, r, on_in(db, r).1), asides(db, r).into_iter().map(|a| a.1).collect()))?
+        self.read(|db| Edits::of(db.kept(&ENTRIES, r, EDITS), asides(db, r).into_iter().map(|a| a.1).collect()))?
     }
 
     /// `to` in the place of `seen`, the edits its maker was shown; any other
@@ -756,6 +789,12 @@ impl Facts {
         let r = record(id);
         let text = to.map(text_of).transpose()?.unwrap_or_default();
         let has = self.edits(id)?;
+        // of the file it is now: one of the first file says nothing of it
+        let (kept, on) = self.read(|db| {
+            let now = file_in(db, r).and_then(|f| original_in(&r, &f));
+            let first = db.bytes(&ENTRIES, r, FILE).and_then(|f| original_in(&r, &f));
+            (db.kept(&ENTRIES, r, EDITS), now.filter(|n| Some(n) != first.as_ref()))
+        })?;
         let asks = |has: &Edits| over.is_some_and(|over| !has.unseen(seen).is_empty() || (has.edits.as_ref() != over && has.edits.as_ref() != to));
         if asks(&has) { return Ok(Some(has)); }
         // put aside before the edit takes their place: broken off between, one
@@ -772,13 +811,10 @@ impl Facts {
         let wrote = self.edit(&ENTRIES, |e| {
             if state_in(e, r) == State::Gone { return Err(GONE_FOR_GOOD.to_string()); }
             // another device's came since it was looked at
-            let edits = on_edit(e, r).1;
-            let now = Edits::of(e.kept(r, edits), Vec::new())?;
-            if now.edits != has.edits || !now.unseen(&has.unseen(&[])).is_empty() { return Ok(false); }
+            if e.kept(r, EDITS) != kept { return Ok(false); }
+            let now = Edits::of(e.kept(r, EDITS), Vec::new())?;
             if now.edits.as_ref() != to || !now.apart.is_empty() {
-                e.put(r, edits, &text);
-                // one of the file before is over with a change of this one
-                if edits.name() == REDRAWN.name() && !e.kept(r, EDITS).is_empty() { e.put(r, EDITS, ""); }
+                e.put(r, EDITS, match &on { Some(on) if !text.is_empty() => format!("{on} {text}"), _ => text });
                 // a person's (`Item::touch`): edits taken off again, it still is one they changed
                 let has = |f: &'static str| e.bytes(r, Latest::new(f)).is_some_and(|b| !given(&b).is_empty());
                 if has(IMPORT) && !has(TOUCHED) { e.put(r, Latest::new(TOUCHED), "true"); }
@@ -943,12 +979,14 @@ pub(crate) fn originals(db: &Db) -> Result<BTreeMap<String, Original>, String> {
     drop(db.store().map_err(|e| e.to_string())?);
     let mut items: BTreeMap<RecordId, Item> = BTreeMap::new();
     for (r, i) in db.column_by(&ENTRIES, FILE, |r, b| Some(item(r, b))) { items.insert(r, i.ok_or_else(unsure)?.0); }
-    // the file a saved copy was made from is no more its own, but where an edit
-    // of it is still to be drawn: then it needs both
+    // what a saved copy became, and the file its edit is of where that is
+    // another, still to be drawn
     let mut both: Vec<(RecordId, Item)> = Vec::new();
     for (r, i) in db.column_by(&ENTRIES, REMADE, |r, b| Some(item(r, b))) {
         let i = i.ok_or_else(unsure)?.0;
-        if on_in(db, r).0.name() == FILE.name() { both.push((r, i)); } else { items.insert(r, i); }
+        let now = file_in(db, r).and_then(|f| item(&r, &f)).ok_or_else(unsure)?.0;
+        if now.content != i.content { both.push((r, now)); }
+        items.insert(r, i);
     }
     if db.list(&ENTRIES, usize::MAX).iter().any(|r| !items.contains_key(r)) { return Err(unsure()); }
     if unread_members(db) { return Err("an album's record does not read, so no original goes".into()); }

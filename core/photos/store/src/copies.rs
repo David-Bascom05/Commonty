@@ -104,7 +104,7 @@ pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], no
             if !stored(b, &was.content)? { return Ok(false); }
         }
     }
-    let edits = lib.edits(id)?;
+    let (edits, kept) = (lib.edits(id)?, lib.facts.edits_as_kept(id)?);
     // from now on nothing of it shows that it was a copy: the mark that keeps it
     // out of every family library is there first, or it stays a copy
     crate::giving::gave(b, crate::giving::COPIES, &[*id])?;
@@ -127,7 +127,7 @@ pub fn write_out(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, id: &[u8; 32], no
     drop(lib);
     let done = store(b, made, placed).and_then(|ready| {
         b.sources_done()?;
-        p.write().become_own(b, &was, &edits, ready)
+        p.write().become_own(b, &was, &kept, ready)
     });
     if let (false, Some(s)) = (done == Ok(true), pictures) {
         // the edit is still laid over the picture as it was taken
@@ -152,7 +152,7 @@ pub fn write_out_all(p: &Shared, b: &dyn Blobs, shelf: &dyn Shelf, now: i64) -> 
 impl Photos {
     // (the small pictures go first: until the entry is written too, this is
     // found again and done again)
-    fn become_own(&mut self, b: &dyn Blobs, was: &Item, edits: &Edits, new: Ready) -> Result<bool, String> {
+    fn become_own(&mut self, b: &dyn Blobs, was: &Item, edits: &[String], new: Ready) -> Result<bool, String> {
         Self::original_kept(b, &new.item.content)?;
         for n in [screen_name(&was.id), half_name(&was.id)] { self.let_go(&n); }
         if let Some((g, g2)) = new.grid {

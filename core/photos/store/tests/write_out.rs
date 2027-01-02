@@ -123,23 +123,58 @@ fn an_edit_is_drawn_once_whoever_wrote_the_copy_out() {
 }
 
 // edited again once it is a file of its own: that edit is of the picture as it
-// is now, and one of the file before does not come back with its going
+// is now. Of it and one of the file before, saved apart, one shows, the same on
+// every device and on its own picture, and taken off neither comes back
 #[test]
-fn an_edit_of_the_new_file_stands_over_one_of_the_old() {
-    let b = Mem::default();
-    let Left { p, id, dir } = orphan(&b);
-    let mut q = fresh(&b);
-    assert_eq!(write_out(&Shared::new(p), &b, &Bare, &id, T + 100), Ok(true));
-    let mut p = open(&b, &dir);
-    p.edit(&b, &id, T + 110, Some(crop(0.5))).unwrap();
-    assert_eq!(shown(&b, &p, &id), (100, 200));
-    q.edit(&b, &id, T + 120, Some(crop(0.9))).unwrap();
-    b.of.world.sync_all();
-    let mut r = fresh(&b);
-    assert_eq!((shown(&b, &r, &id), waiting(&r)), ((100, 200), false));
-    r.edit(&b, &id, T + 130, Some(crop(0.25))).unwrap();
-    r.edit(&b, &id, T + 140, None).unwrap();
-    assert_eq!((shown(&b, &r, &id), waiting(&r)), ((200, 200), false));
+fn an_edit_of_the_new_file_and_one_of_the_old() {
+    for first in [true, false] {
+        let b = Mem::default();
+        let Left { p, id, dir } = orphan(&b);
+        let mut q = fresh(&b);
+        assert_eq!(write_out(&Shared::new(p), &b, &Bare, &id, T + 100), Ok(true));
+        let mut p = open(&b, &dir);
+        for new in [first, !first] {
+            if new { p.edit(&b, &id, T + 110, Some(crop(0.5))).unwrap(); } else { q.edit(&b, &id, T + 120, Some(crop(0.9))).unwrap(); }
+        }
+        assert_eq!((shown(&b, &p, &id), shown(&b, &q, &id)), ((100, 200), (360, 200)));
+        b.of.world.sync_all();
+        let mut r = fresh(&b);
+        assert!([((100, 200), false), ((360, 200), true)].contains(&(shown(&b, &r, &id), waiting(&r))));
+        assert_eq!(shown(&b, &r, &id), shown(&b, &open(&b, &dir), &id));
+        assert!(r.edits(&id).unwrap().apart.is_empty(), "one of another picture can't be chosen");
+        r.edit(&b, &id, T + 130, Some(crop(0.25))).unwrap();
+        r.edit(&b, &id, T + 140, None).unwrap();
+        assert_eq!((shown(&b, &r, &id), waiting(&r)), ((200, 200), false));
+    }
+}
+
+// two write it out at once with another edit each, so there are two files:
+// what is saved on one of them next is drawn on that one
+#[test]
+fn an_edit_of_a_file_another_took_the_place_of() {
+    for late in [false, true] {
+        let b = Mem::default();
+        let Left { p, id, dir } = orphan(&b);
+        let there = b.of.world.dir();
+        b.of.world.home(&there);
+        b.of.world.sync_all();
+        let mut q = open(&b, &there);
+        q.edit(&b, &id, T + 20, Some(crop(0.9))).unwrap();
+        let (p, q) = (Shared::new(p), Shared::new(q));
+        for w in if late { [&p, &q] } else { [&q, &p] } { assert_eq!(write_out(w, &b, &Bare, &id, T + 100), Ok(true)); }
+        // on the one whose file gives way, whichever that is
+        let (mut p, mut q) = (open(&b, &dir), open(&b, &there));
+        p.edit(&b, &id, T + 200, Some(crop(0.5))).unwrap();
+        q.edit(&b, &id, T + 210, Some(crop(0.5))).unwrap();
+        b.of.world.sync_all();
+        let r = fresh(&b);
+        assert!([(100, 200), (180, 200)].contains(&shown(&b, &r, &id)));
+        let want = shown(&b, &r, &id);
+        let r = Shared::new(freed(&b, 1));
+        write_out_all(&r, &b, &Bare, T + 50 * DAY);
+        let r = freed(&b, 51);
+        assert_eq!((shown(&b, &r, &id), waiting(&r), b.count("photos/o/")), (want, false, 1));
+    }
 }
 
 // the other device was away for so long that the old original was freed: it is
@@ -253,4 +288,74 @@ fn two_devices_that_write_it_out_at_once_leave_one_file() {
         assert_eq!((b.count("photos/o/"), r.get(&id, true).unwrap().edits.is_none()), (1, true));
         assert!(b.list("photos/o/").unwrap().iter().all(|(n, _)| read_original(&b, n).is_ok()));
     }
+}
+
+fn there(b: &Mem, p: &Photos, id: &[u8; 32]) -> bool { b.count(&format!("photos/o/{}", p.get(id, true).unwrap().content)) > 0 }
+
+// Random histories of one copy on three devices: edited, its edit taken off,
+// written out and cut off anywhere, heard of late, with weeks between. However
+// it goes, drawing a copy changes nothing a person sees, nobody is left with a
+// picture that no device ever showed, and one file is stored in the end.
+// `PHOTOS_SEEDS` runs more.
+#[test]
+fn whatever_three_devices_do_to_a_copy() {
+    let (mut edits, mut wrote, mut cut, mut both) = (0u64, 0, 0, 0);
+    let seeds = std::env::var("PHOTOS_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(20u64);
+    for seed in 0..seeds {
+        let mut n = 0u64;
+        let mut below = |of: u64| { n += 1; u64::from_le_bytes(blake3::hash(&[seed, n].map(u64::to_le_bytes).concat()).as_bytes()[..8].try_into().unwrap()) % of };
+        let b = Mem::default();
+        let Left { p, dir, id } = orphan(&b);
+        let mut all = vec![(dir, p)];
+        for _ in 0..2 { let dir = b.of.world.dir(); b.of.world.home(&dir); all.push((dir, fresh(&b))); }
+        b.of.world.sync_all();
+        for (dir, p) in &mut all { *p = open(&b, dir); }
+        let (mut seen, mut day) = (vec![(200, 200)], 0);
+        for _ in 0..25 {
+            let d = below(3) as usize;
+            let (dir, p) = &mut all[d];
+            let now = T + day * DAY + 100;
+            b.of.now.store(now, std::sync::atomic::Ordering::SeqCst);
+            match below(20) {
+                0..=6 => {
+                    let to = (below(5) > 0).then(|| crop(0.3 + 0.1 * below(7) as f32));
+                    p.edit(&b, &id, now, to).unwrap();
+                    edits += 1;
+                    if there(&b, p, &id) { seen.push(shown(&b, p, &id)); }
+                }
+                7..=12 => { b.of.world.sync(dir); p.refresh(&b).unwrap(); }
+                13..=18 => {
+                    // where the file is away for now, nothing is drawn
+                    p.refresh(&b).unwrap();
+                    let before = there(&b, p, &id).then(|| shown(&b, p, &id));
+                    both += usize::from(waiting(p) && copies::original_of(p.get(&id, true).unwrap()).is_none());
+                    let left = (below(3) == 0).then(|| below(8) as usize);
+                    *b.left.lock().unwrap() = left;
+                    let s = Shared::new(open(&b, dir));
+                    wrote += write_out_all(&s, &b, &Bare, now);
+                    cut += usize::from(*b.left.lock().unwrap() == Some(0));
+                    *b.left.lock().unwrap() = None;
+                    *p = open(&b, dir);
+                    if let Some(was) = before { assert_eq!(shown(&b, p, &id), was, "{seed}"); }
+                }
+                _ => for _ in 0..below(50) { day += 1; open(&b, dir).letting().run(&b.of, T + day * DAY).unwrap(); },
+            }
+        }
+        // all hear of all, a pass brings back what is needed, and it is drawn
+        for _ in 0..2 {
+            b.of.world.sync_all();
+            day += 1;
+            open(&b, &all[0].0).letting().run(&b.of, T + day * DAY).unwrap();
+            write_out_all(&Shared::new(open(&b, &all[0].0)), &b, &Bare, T + day * DAY);
+        }
+        b.of.world.sync_all();
+        for _ in 0..80 { day += 1; open(&b, &all[0].0).letting().run(&b.of, T + day * DAY).unwrap(); }
+        let of = |dir: &Path| { let p = open(&b, dir); (p.get(&id, true).unwrap().clone(), shown(&b, &p, &id), waiting(&p)) };
+        let one = of(&all[0].0);
+        for (dir, _) in &all { assert_eq!(of(dir), one, "{seed}"); }
+        assert!(seen.contains(&one.1) && !one.2, "{seed}: {:?} of {seen:?}", one.1);
+        assert_eq!(b.count("photos/o/"), 1, "{seed}");
+    }
+    eprintln!("{edits} edits, {wrote} written out, {cut} cut off, {both} with an edit of the file before");
+    assert!(edits >= 5 * seeds && wrote as u64 > seeds && cut > 5 && both > 5, "{edits} {wrote} {cut} {both}");
 }
