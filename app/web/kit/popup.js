@@ -5,7 +5,7 @@
 //   p.close();
 "use strict";
 
-import { el, icon } from "./dom.js";
+import { el, icon, focusFirst } from "./dom.js";
 
 export function popup({ title, body, foot = null, className = "", onclose = null }) {
   let open = true;
@@ -29,7 +29,7 @@ export function popup({ title, body, foot = null, className = "", onclose = null
   const veil = el("div", { className: "c-veil", onmousedown: (e) => { if (e.target === veil) close(); } }, box);
   (document.getElementById("view") ?? document.body).append(veil);
   document.addEventListener("keydown", keys, true);
-  (box.querySelector("[autofocus]") ?? box.querySelector("input, button:not(.c-popup-x)"))?.focus();
+  focusFirst(box.querySelector("[autofocus]") ?? box.querySelector("input, button:not(.c-popup-x)"));
   return { el: box, close };
 }
 

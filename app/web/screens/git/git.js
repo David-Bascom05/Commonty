@@ -7,7 +7,7 @@
 // kit/markdown.js, which never reads markup
 "use strict";
 
-import { el, icon, link } from "../../kit/dom.js";
+import { el, icon, link, focusFirst } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import "../../kit/badge.js";
 import "../../kit/repohead.js";
@@ -228,7 +228,7 @@ function popup(button, panel) {
     keepInView(panel);
     button.ariaExpanded = "true";
     wrap.dispatchEvent(new Event("open"));
-    panel.querySelector("input, a, button")?.focus();
+    focusFirst(panel.querySelector("input, a, button"));
   };
   panel.addEventListener("close", close);
   button.addEventListener("click", () => (panel.hidden ? open() : close()));

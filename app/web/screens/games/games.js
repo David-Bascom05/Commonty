@@ -5,7 +5,7 @@
 // over it. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon, focusFirst } from "../../kit/dom.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
 let library = null;
@@ -186,7 +186,7 @@ export const games = {
     const none = el("p", { className: "empty", text: "No game by that name here.", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
-    const close = () => { open?.forEach((n) => n.remove()); open = null; page.classList.remove("veiled"); document.removeEventListener("keydown", onKey); q.focus(); };
+    const close = () => { open?.forEach((n) => n.remove()); open = null; page.classList.remove("veiled"); document.removeEventListener("keydown", onKey); focusFirst(q); };
     const onKey = (e) => { if (e.key === "Escape") close(); };
     const show = (g) => {
       close();
@@ -194,7 +194,7 @@ export const games = {
       page.append(...open);
       page.classList.add("veiled");
       document.addEventListener("keydown", onKey);
-      (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus();
+      focusFirst(open[1].querySelector("input, select") ?? open[1].querySelector(".close"));
     };
     const tiles = [];
     const draw = (l) => {

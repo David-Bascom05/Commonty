@@ -1,11 +1,15 @@
 // Building the page's elements: properties only, never markup
 "use strict";
 
+export const touch = () => globalThis.matchMedia?.("(pointer: coarse)").matches === true;
+
 // el("button", { className: "act", text: "Save", onclick }, child, ...)
 export function el(tag, props = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (v === undefined) continue;
+    // a search is rarely what a screen was opened for (focusFirst)
+    if (k === "autofocus" && props.type === "search" && touch()) continue;
     if (k === "text" && !tag.includes("-")) e.textContent = v;
     else if (k === "dataset") Object.assign(e.dataset, v);
     else if (k.startsWith("on") && typeof v === "function") e.addEventListener(k.slice(2), v);
@@ -16,6 +20,13 @@ export function el(tag, props = {}, ...children) {
     e.append(typeof c === "string" ? document.createTextNode(c) : c);
   }
   return e;
+}
+
+// Focus what a page or a panel starts with. Under a finger a field nobody
+// asked for waits for a tap: it would bring the keyboard up over the rest
+export function focusFirst(e) {
+  if (touch() && e?.matches("input:not([autofocus])")) return;
+  e?.focus();
 }
 
 // an icon from kit/icons, coloured by the text around it

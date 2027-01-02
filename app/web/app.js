@@ -16,7 +16,7 @@ import "./kit/row.js";
 import "./kit/badge.js";
 import "./kit/toggle.js";
 import "./kit/stage.js";
-import { el } from "./kit/dom.js";
+import { el, focusFirst } from "./kit/dom.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
@@ -127,8 +127,7 @@ export function go(name, params = {}) {
   const view = $("view");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
-  const first = view.querySelector("[autofocus]");
-  first?.focus();
+  focusFirst(view.querySelector("[autofocus]"));
   if (screen.frame === "app") askCrash(invoke, status, toast);
 }
 
