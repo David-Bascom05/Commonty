@@ -47,8 +47,7 @@ const SEEN = `(() => {
     .filter(([, r]) => r.height > 0)
     .filter(([t, r]) => { const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && t.contains(at); });
   const menu = [...document.querySelectorAll(".ph-nav button")].filter((b) => b.checkVisibility()), one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
-  const foot = menu.length > 0 && menu.every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.bottom > innerHeight - 20 && r.x >= 0 && r.right <= innerWidth; });
-  return { foot, top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
+  return { top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
 })()`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -118,9 +117,9 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
     hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
-    // on a phone Favourites and Trash are under the bar's More
-    if (width > 720 || view === "timeline") hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
-    if (width <= 720) hold(seen.menu === 4 && seen.rows === 1 && seen.foot, `${where}: the bar at the foot has ${seen.menu} in ${seen.rows} rows, at the foot: ${seen.foot}`);
+    // on a phone no bar of sections takes from the photos: the list opens from the header
+    if (width > 720) hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
+    if (width <= 720) hold(seen.menu === 0 && seen.end >= height - 130, `${where}: ${seen.menu} sections on the page, the photos end at ${Math.round(seen.end)}`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${view}-${width}.png`), await p.shot()); }
     if (!seen.n) continue;
     await p.run("document.querySelector('.ph-scroll').scrollTop = 6000");
@@ -143,7 +142,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
   await p.close();
 }
-// the last album scrolls clear of Monty's corner, or of a phone's bar: the page is as high as what
+// the last album scrolls clear of Monty's corner, where he is: the page is as high as what
 // is on it, never squeezed into the window with its cards over its own end
 for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
   const p = await page(b, { width, height, script: APP });
@@ -157,9 +156,8 @@ for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
     grid.replaceChildren(...Array.from({ length: 9 }, (_, i) => { const c = document.createElement("button"); c.className = "ph-album"; c.innerHTML = '<span class="ph-cover"></span><span class="name">Album ' + i + "</span>"; return c; }));
     const view = document.querySelector("#view");
     view.scrollTop = view.scrollHeight;
-    // Monty's corner, or on a phone the bar at the foot, which has him under More
-    const bar = document.querySelector("c-sidenav.foot"), low = bar && getComputedStyle(bar).position === "fixed";
-    return [grid.getBoundingClientRect().bottom, low ? bar.getBoundingClientRect().top : innerHeight - 84];
+    // on a phone he is in the list
+    return [grid.getBoundingClientRect().bottom, innerWidth > 720 ? innerHeight - 84 : innerHeight];
   })()`);
   hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, what lies over the page begins at ${clear}`);
   await p.close();

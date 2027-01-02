@@ -190,9 +190,9 @@
   .ph-full .ph-main { height: auto; }
   .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .ph-cards { align-content: start; }
-  /* the menu is the bar at the foot (kit/sidenav.js) */
+  /* no second bar: the list opens from the header (kit/header.js) */
   .ph-page { flex-direction: column; }
-  .ph-page .ph-nav { flex: none; }
+  .ph-page .ph-nav { display: none; }
   .ph-add .ph-btn { display: none; }
   .ph-full .ph-main { padding: 12px 12px 20px; gap: 12px; }
   /* Trash's own two things under its name */
@@ -370,7 +370,6 @@
   .ph-album-page .ph-head, .ph-album-words, .ph-order, .ph-day h3 { padding-inline: 12px; }
   .ph-album-bar, .ph-pick-bar { gap: 6px; }
   .ph-album-head { flex-direction: column; align-items: stretch; gap: 12px; }
-  .ph-page:has(> .ph-album-page) .ph-nav { display: none; }
   .ph-album-cover { width: 100%; height: 62vw; border-radius: 0; }
   .ph-sq-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
   .ph-add-first { margin-top: 10vh; }

@@ -5,7 +5,7 @@ description: Have new photos and videos added by themselves.
 
 ## On a phone
 
-1. Open **Photos**, then **More** and **Backup**.
+1. Open **Photos**, then **Backup** in the list. On a phone the list opens with the button left of **Photos**.
 2. Turn on **Back up new photos and videos**. Android asks whether Commonty may see your photos: pick **Allow all**.
 
 The camera's folder is chosen at first. Turn on the others you want under it, such as screenshots.
