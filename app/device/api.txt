@@ -173,6 +173,7 @@ crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
+crate::apps: impl OfSitting for Fetching
 crate::ask_pace: impl Device
 crate::ask_pace: impl Device :: pub fn ssh_key(&self) -> Result<SigningKey, String>
 crate::ask_pace: pub const BUSY_FOR: u64
