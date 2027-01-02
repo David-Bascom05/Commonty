@@ -191,6 +191,13 @@ def to_start(f, rev, app):
     return [args for args, name, title in wanted if state(newest_run(f["runs"], name, rev, title)) not in done]
 
 
+def app_tag(version):
+    """0.14.0 is released as app-v0.14, its patch 0.14.3 as app-v0.14.3"""
+    if not re.fullmatch(r"0\.[1-9]\d*\.(0|[1-9]\d*)", version):
+        raise Refused(f"the app's version {version} is not 0.N.0, nor a patch 0.N.P")
+    return f"app-v{version.removesuffix('.0')}"
+
+
 def start(gh, app):
     rev = gh.get(f"repos/{REPO}/branches/main")["commit"]["sha"]
     f = facts(gh, rev)
@@ -200,7 +207,7 @@ def start(gh, app):
     if app:
         conf = gh.get(f"repos/{REPO}/contents/app/tauri/tauri.conf.json?ref={rev}")
         version = json.loads(base64.b64decode(conf["content"]))["version"]
-        tag = f"app-v{version.removesuffix('.0')}"
+        tag = app_tag(version)
         if any(t.get("ref") == f"refs/tags/{tag}" for t in gh.get(f"repos/{REPO}/git/matching-refs/tags/{tag}")):
             raise Refused(f"{tag} exists: raise the app's version first")
         print(f"the app's version: {version}")

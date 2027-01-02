@@ -7,12 +7,13 @@ use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// A release's number. Tags carry major.minor; Tauri wants a whole semver,
-/// which is major.minor.0
+/// A release's number. Tags carry major.minor, and a patch's its patch too
+/// (`0.3.1`); Tauri wants a whole semver, where a release's patch is 0
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,
+    pub patch: u64,
 }
 
 fn number(s: &str) -> Option<u64> {
@@ -25,32 +26,32 @@ fn number(s: &str) -> Option<u64> {
 }
 
 impl Version {
-    /// `0.3`
+    /// `0.3`, or a patch of it: `0.3.1`. `0.3.0` is `0.3`, and said so
     pub fn parse(s: &str) -> Option<Version> {
-        let (major, minor) = s.split_once('.')?;
-        Some(Version {
-            major: number(major)?,
-            minor: number(minor)?,
-        })
+        let whole = match s.matches('.').count() {
+            1 => format!("{s}.0"),
+            _ => s.to_string(),
+        };
+        Version::from_semver(&whole).filter(|v| v.to_string() == s)
     }
 
-    /// `0.3.0`; any other patch, pre-release or build is not one of ours
+    /// `0.3.0`, `0.3.1`; a pre-release or build is not one of ours
     pub fn from_semver(s: &str) -> Option<Version> {
-        let (head, patch) = s.rsplit_once('.')?;
-        if patch != "0" {
-            return None;
-        }
-        Version::parse(head)
+        let mut parts = s.split('.').map(number);
+        let v = Version { major: parts.next()??, minor: parts.next()??, patch: parts.next()?? };
+        parts.next().is_none().then_some(v)
     }
 
     pub fn semver(&self) -> String {
-        format!("{}.{}.0", self.major, self.minor)
+        format!("{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
+        write!(f, "{}.{}", self.major, self.minor)?;
+        if self.patch > 0 { write!(f, ".{}", self.patch)? }
+        Ok(())
     }
 }
 
@@ -202,14 +203,18 @@ mod tests {
 
     #[test]
     fn versions_have_one_spelling() {
-        assert_eq!(v("0.3"), Version { major: 0, minor: 3 });
-        assert_eq!(v("1.12"), Version { major: 1, minor: 12 });
-        for bad in ["", "0", "0.", ".1", "0.03", "00.3", "0.3.0", "0.-1", "0.+1", "0.1a", " 0.1"] {
+        assert_eq!(v("0.3"), Version { major: 0, minor: 3, patch: 0 });
+        assert_eq!(v("1.12"), Version { major: 1, minor: 12, patch: 0 });
+        assert_eq!(v("0.3.12"), Version { major: 0, minor: 3, patch: 12 });
+        for bad in ["", "0", "0.", ".1", "0.03", "00.3", "0.3.0", "0.3.01", "0.3.", "0.3.1.2", "0.-1", "0.+1", "0.1a", " 0.1"] {
             assert_eq!(Version::parse(bad), None, "{bad:?}");
         }
         assert!(v("0.10") > v("0.9"));
         assert_eq!(Version::from_semver("0.3.0"), Some(v("0.3")));
-        for bad in ["0.3.1", "0.3.0-rc1", "0.3.0+x", "0.3", "v0.3.0"] {
+        assert_eq!(Version::from_semver("0.3.1"), Some(v("0.3.1")));
+        assert!(v("0.3") < v("0.3.1") && v("0.3.9") < v("0.3.10") && v("0.3.10") < v("0.4"));
+        assert_eq!((v("0.3.1").semver(), Kind::App.tag(v("0.3.1"))), ("0.3.1".into(), "app-v0.3.1".into()));
+        for bad in ["0.3.0-rc1", "0.3.1-rc1", "0.3.0.0", "0.3.0+x", "0.3", "v0.3.0"] {
             assert_eq!(Version::from_semver(bad), None, "{bad:?}");
         }
         assert_eq!(v("0.3").semver(), "0.3.0");

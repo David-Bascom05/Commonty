@@ -5,14 +5,16 @@
 # the update key for its version (docs/internal/releases.md, App releases).
 # No APK from elsewhere is signed. The tools come from the repository's own
 # pinned nixpkgs.
-#   app/android/sign-release.sh <0.N> <commit>
-# Writes commonty-0.N.apk, commonty-0.N-tv32.apk and a .sig of each here, and
+#   app/android/sign-release.sh <0.N or 0.N.P> <commit>
+# Writes commonty-<version>.apk, commonty-<version>-tv32.apk and a .sig of each here, and
 # prints their entries for update.json's platforms.
 set -euo pipefail
-[ "$#" -eq 2 ] || { echo "usage: $0 <0.N> <commit>" >&2; exit 2; }
+[ "$#" -eq 2 ] || { echo "usage: $0 <0.N or 0.N.P> <commit>" >&2; exit 2; }
 version=$1
 rev=$2
-[[ $version =~ ^0\.[1-9][0-9]*$ ]] || { echo "the version is 0.N" >&2; exit 1; }
+[[ $version =~ ^0\.[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] || { echo "the version is 0.N, or 0.N.P for a patch" >&2; exit 1; }
+# the whole number the app and its files carry: 0.14 is 0.14.0, a patch has its own
+case $version in *.*.*) semver=$version;; *) semver=$version.0;; esac
 [[ $rev =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "the commit is a full id" >&2; exit 1; }
 repo=$(git rev-parse --show-toplevel)
 keys=${COMMONTY_KEYS:-$HOME/.config/commonty-os/keys}
@@ -43,7 +45,7 @@ sign() {
   # password: given on stdin, so the script runs without a terminal. The
   # trusted comment names the version, which the app requires, and the commit
   echo | tools minisign -S -s <(base64 -d "$keys/app-update") -m "$apk" -x "$apk.minisig" \
-    -t "timestamp:$(date +%s)	file:$apk	version:$version.0	rev:$rev"
+    -t "timestamp:$(date +%s)	file:$apk	version:$semver	rev:$rev"
   # checked against the update key the app holds
   pub=$(python3 -c 'import json,sys,base64; print(base64.b64decode(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"]).decode().splitlines()[1])' \
     "$repo/app/tauri/tauri.conf.json")

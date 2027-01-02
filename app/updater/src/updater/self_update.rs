@@ -80,7 +80,7 @@ fn as_the_installed_app() {
     updater["pubkey"] = key.clone().into();
     updater["dangerousInsecureTransportProtocol"] = true.into();
     context.config_mut().plugins.0.insert("updater".into(), updater);
-    context.package_info_mut().version = format!("{version}.0").parse().unwrap();
+    context.package_info_mut().version = Version::parse(&version).unwrap().semver().parse().unwrap();
     let app = tauri::test::mock_builder().plugin(plugin()).build(context).unwrap();
     tls();
     let client = reqwest::Client::new();
@@ -125,19 +125,20 @@ fn answer(mut s: TcpStream, body: &[u8], send: usize) -> std::io::Result<()> {
     s.flush()
 }
 
-fn stand_in(new_app: Vec<u8>, key: &minisign::SecretKey) -> StandIn {
+fn stand_in(new_app: Vec<u8>, version: &str, key: &minisign::SecretKey) -> StandIn {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let sign = |bytes: &[u8], comment: &str| {
         let sig = minisign::sign(None, key, bytes, Some(comment), None).unwrap();
         base64::engine::general_purpose::STANDARD.encode(sig.to_string())
     };
-    let index = serde_json::to_vec(&AppIndex::new(REPO, Version::parse("0.14").unwrap())).unwrap();
+    let version = Version::parse(version).unwrap();
+    let index = serde_json::to_vec(&AppIndex::new(REPO, version)).unwrap();
     let index_signature = sign(&index, "timestamp:1700000000\tfile:app.json").into_bytes();
-    let signature = sign(&new_app, "timestamp:1700000000\tfile:app.AppImage\tversion:0.14.0");
+    let signature = sign(&new_app, &format!("timestamp:1700000000\tfile:app.AppImage\tversion:{}", version.semver()));
     let platform = serde_json::json!({ "url": format!("{url}/package"), "signature": signature });
     let manifest = serde_json::to_vec(&serde_json::json!({
-        "version": "0.14.0",
+        "version": version.semver(),
         "platforms": { "linux-x86_64": platform, "linux-aarch64": platform }
     }))
     .unwrap();
@@ -261,8 +262,8 @@ fn an_installed_app_updates_itself_and_a_cut_leaves_one_that_starts() {
         .unwrap();
 
     let keys = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-    let server = stand_in(new.clone(), &keys.sk);
-    let app = Installed {
+    let server = stand_in(new.clone(), "0.14", &keys.sk);
+    let mut app = Installed {
         image: image.clone(),
         data,
         from: server.url.clone(),
@@ -308,4 +309,17 @@ fn an_installed_app_updates_itself_and_a_cut_leaves_one_that_starts() {
 
     let (ok, said) = app.run(true, None);
     assert!(ok && said.contains("NOTHING 0.14 is the newest"), "{said}");
+
+    // a patch of it, and the release after that
+    for (is, next) in [("0.14", "0.14.3"), ("0.14.3", "0.15")] {
+        let app_of = version(next);
+        let server = stand_in(app_of.clone(), next, &keys.sk);
+        app.from = server.url.clone();
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains(&format!("INSTALLED {next}\n")), "{is}: {said}");
+        assert!(std::fs::read(&image).unwrap() == app_of, "not the signed {next}");
+        app.starts_as(next);
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains(&format!("NOTHING {next} is the newest")), "{said}");
+    }
 }

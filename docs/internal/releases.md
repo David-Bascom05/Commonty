@@ -4,8 +4,8 @@ Releases are GitHub releases of `David-Bascom05/Commonty`:
 
 - `v0.N`: an OS release. `release.json` and its signature, and what the boxes
   need that no public cache has.
-- `app-v0.N`: an app release. The installers, the updater's packages and
-  `update.json`.
+- `app-v0.N`: an app release, and `app-v0.N.P` a patch of one. The installers,
+  the updater's packages and `update.json`.
 - `map`: never a release either. The fleet's public files (the map):
   `map.signed`, the records, the glyph pack (`commonty map`, below).
 - `index`: one release that is never a release. It holds `os.json` and
@@ -379,7 +379,19 @@ SSH release key. It was made on the admin's laptop (2026-12-03) and is kept
 with the release spare, in `~/.config/commonty-os/keys/app-update`; its public
 half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
-1. Set the version, `0.N.0`, in `app/tauri/Cargo.toml` and
+A release is `0.N`, a patch of it `0.N.P`: 0.15, then 0.15.1. Everywhere below
+`0.N` stands for either. A release has one spelling: `0.15` in tags, `app.json`
+and the APK's name, never `0.15.0`. Cargo, Tauri, the other files' names and the
+signatures have the whole number: `0.15.0` and `0.15.1`.
+
+An app up to 0.14 does not read an `app.json` that names a patch. So:
+
+- The index names a whole release, 0.15, before it names any patch.
+- An app that was not opened while the index named 0.15 finds no update as long
+  as it names a patch of it. The next whole release reaches it. Leave 0.15 in the
+  index until the apps in use are on it.
+
+1. Set the version, `0.N.0` or a patch's `0.N.P`, in `app/tauri/Cargo.toml` and
    `app/tauri/tauri.conf.json`, and merge it with the last change: it changes
    `Cargo.lock`, which every app test reads.
 2. On that commit of main: `.github/release/gate.py start --app`. It asks what
@@ -398,7 +410,7 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    ```
 
    It signs only GitHub's own package: `commonty checks <commit>` must pass,
-   the commit's app must be version `0.N.0`, `package.yml`'s newest run for
+   the commit's app must be version `0.N.0` or the patch's `0.N.P`, `package.yml`'s newest run for
    that platform on main at that commit must have succeeded, and the artifact
    must match the SHA-256 digest GitHub recorded at upload. It takes the one
    file named out of it and signs that. The trusted comment names the file,
@@ -453,7 +465,7 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
    every file commonty.org offers (installers, packages, the Mac disk
    images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
-   version:0.N.0` in the trusted comment; upload both to the `app-v0.N`
+   version:0.N.0` (a patch's `0.N.P`) in the trusted comment; upload both to the `app-v0.N`
    draft, check its files, then publish it:
    `gh release edit app-v0.N --draft=false --latest=false`. It
    signs nothing blind: every file, the disk images included, must carry
