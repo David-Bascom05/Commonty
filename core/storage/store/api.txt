@@ -549,6 +549,7 @@ crate::client: impl Client :: pub fn held_at(&self, place: u64) -> u64
 crate::client: impl Client :: pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error>
 crate::client: impl Client :: pub fn history_alert(h: &HistoryUse, min_bytes: u64, percent: u64) -> Option<String>
 crate::client: impl Client :: pub fn history_use(&self) -> HistoryUse
+crate::client: impl Client :: pub fn hold(&mut self, place: u64, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn home_label(&self, name: &str) -> String
 crate::client: impl Client :: pub fn init(dir: &Path, device_name: &str) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn init_keys_with(dir: &Path, device_name: &str, keys: &Keys, device: Arc<dyn DeviceKey>, fleet: FleetConfig) -> Result<Client, Error>

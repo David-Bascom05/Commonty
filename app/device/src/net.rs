@@ -219,6 +219,8 @@ pub struct Net {
     pinned: Mutex<Vec<commonty_transport::RelaySpec>>,
     // each box's place and transport address, for the live change feed
     feed_boxes: Mutex<BTreeMap<u64, commonty_transport::NodeAddr>>,
+    // boxes an unlock only held (`hold`), to attach at the next connect
+    held: Mutex<BTreeSet<u64>>,
 }
 
 #[derive(Default)]
@@ -614,12 +616,16 @@ impl Net {
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
         self.tell(c);
-        self.attach(c)
+        self.boxes_to(c, true)
     }
 
-    /// The boxes of the catalog attached to `c`, nothing asked of the
-    /// network: a read from here on has somewhere to go
-    pub fn attach(&self, c: &mut Client) -> usize {
+    /// The boxes of the catalog where `c`'s reads find them, nothing asked
+    /// of the network: what an unlock does, the device's state held
+    pub fn hold(&self, c: &mut Client) {
+        self.boxes_to(c, false);
+    }
+
+    fn boxes_to(&self, c: &mut Client, ask: bool) -> usize {
         let access = c.access();
         self.show_chain(access.account.as_deref());
         let me = access.signer.public();
@@ -627,6 +633,7 @@ impl Net {
         if reached.0 != Some(me) {
             *reached = (Some(me), BTreeMap::new());
         }
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
         // the feed's boxes, made anew from the catalog each time: a box taken
         // off it is followed no more
@@ -647,7 +654,8 @@ impl Net {
                 }
             }
             if let Some(r) = reached.1.get(&b.place) {
-                if c.store(b.place).is_none() {
+                // one only held is attached now, and learns the account
+                if c.store(b.place).is_none() || (ask && held.remove(&b.place)) {
                     c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
                 }
                 continue;
@@ -668,7 +676,12 @@ impl Net {
             };
             let reach = Arc::new(Reach::new(store));
             reached.1.insert(b.place, reach.clone());
-            c.attach(b.place, &b.region, &b.home, &b.name, reach);
+            if ask {
+                c.attach(b.place, &b.region, &b.home, &b.name, reach);
+            } else {
+                c.hold(b.place, reach);
+                held.insert(b.place);
+            }
         }
         c.ranker = self.nearest.clone();
         // the private networks reach a box carrying a node where the feed does

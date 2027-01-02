@@ -582,7 +582,7 @@ impl Device {
             let mut inner = self.inner();
             if inner.lock.epoch() == epoch && inner.lock.is_unlocked() {
                 if let Some(c) = inner.client.as_mut() {
-                    self.net.attach(c);
+                    self.net.hold(c);
                     self.views.changed(c, epoch);
                 }
             }
@@ -2481,7 +2481,10 @@ pub(crate) mod tests {
         d.unlock(Some("654321")).unwrap();
         let key = [7; 32];
         let place = commonty_storage_net::config::place_id(&key);
-        let path = commonty_storage_net::remote::spec(&key, &[commonty_storage_net::remote::Route::Direct("http://127.0.0.1:9".into())]);
+        // a box that takes the call and never answers, as one away seems to
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let path = commonty_storage_net::remote::spec(&key, &[commonty_storage_net::remote::Route::Direct(format!("http://{}", silent.local_addr().unwrap()))]);
         d.with_client_mut(|c| {
             c.cat.boxes.push(commonty_storage::catalog::BoxRec { place, path, region: "r".into(), home: "h".into(), name: "box".into() });
             c.save().map_err(|e| e.to_string())
@@ -2490,6 +2493,7 @@ pub(crate) mod tests {
         // what the window calls: nothing behind Home has run yet
         d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
         assert!(d.read_copy().unwrap().store(place).is_some());
+        assert!(silent.accept().is_err(), "the unlock asked the box something");
     }
 
     #[test]
