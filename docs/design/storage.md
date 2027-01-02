@@ -127,6 +127,85 @@ These diagnostic clocks never authorize retention expiry. See
 [retention protocol](storage-retention-protocol.md) for persisted results and
 independent expiry evidence.
 
+## Testing a restore
+
+A backup counts once it has been brought back. `restore::restore`
+(`core/storage/store/src/restore.rs`) does that from the recovery key and the
+boxes alone, holding nothing of the account beforehand. It is one piece of
+code for the scheduled run and for a person who asks. The scheduled run
+([restore-test](../internal/restore-test.md)) finds the boxes from the
+recovery key too (`core/storage/net/src/bare.rs`): the storage Worker's signed
+list, then where each answers in the boxes' own words.
+
+It takes the newest valid account chain any box has, opens every key
+generation with the recovery key, takes in the devices' catalogs by the app's
+rules (none of a retired device's, no version deleted for good), and picks
+files: a random sample up to a number of bytes, or everything, older versions
+included. For each bundle of those files it reads every piece, the spares too,
+rebuilds the bundle, and compares each file with its recorded hash. Recovery
+commits are not needed: they exist only with home-loss protection on.
+
+| Threat | Met by |
+| --- | --- |
+| The test itself harms the account | the boxes are reached through a type that can only fetch and list; nothing is written on the device |
+| A green result over a loss | every piece is read, not just enough of them; an account with no file to bring back is never good |
+| A cleanup took a file's records, and it looks like one still being sent | a current file not whole on the boxes a day after it was saved has failed |
+| A box lost a device's catalog | named while another box has it, if the device is on the account and knew the box |
+| A box gives back an older state | each box's chain and catalogs are held against the other boxes', each catalog's mark, what other devices took in, and what the asker knew before |
+| All boxes give back the same older state | found only by what the asker knew before; said as not proved |
+| A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
+| A log or an artifact tells of the person | what is printed has no key and no name of a file, a device or a box |
+| The scheduled run is given a person's key | refused unless the users log says it is a declared test account's |
+| The app's test holds up a sync or a save | it takes no lock on the storage client, and its requests are background ones |
+| The key stays behind after the app's test | held by its thread alone; a lock ends it, and nothing of it is kept |
+| "Good" in the app is read as more than it says | files not whole on the boxes stand beside it, and all it did not prove on its page |
+| Boxes not asked, to save Cloudflare's day, look lost | then the app says "not tested" |
+| The scheduled run uses up Cloudflare's day | its relay requests are capped, and what was not asked is said |
+
+It ends in one of: good; weakened (every file came back, and something is
+wrong: a missing or altered piece, a silent box, an old or altered record);
+failed (a file or an older version did not come back, or a current file is not
+whole on the boxes a day after it was saved); nothing to test. Without a
+readable account it says why: no box answered, a wrong key, a replaced key, or
+an altered record. With each result it says what it did not prove: files not
+read, newer files and older versions not whole on the boxes, the loss of a
+home, what others share with the account, and anything newer that every box
+holds back.
+
+A person runs it with **Test my recovery** (Settings, Account): the recovery
+key typed, a random sample of at most 64 MB (32 on a phone), behind the window
+(`app/device/src/recovery_test.rs`). It uses nothing the device holds to reach
+or open a file; the device adds only how far it knows the others had come. The
+result stays on that device, sealed, with when it was and what it did not
+prove.
+
+A silent box is asked twice, then not waited for again. The boxes know the
+account by its first root, so after a replaced recovery key the account's name
+is needed beside the key.
+
+Tests: `core/storage/store/tests/restore.rs` puts in each fault;
+`core/storage/net/tests/net.rs` runs it over real box servers and compares
+their disks before and after; `core/storage/net/tests/restore_run.rs` runs the
+scheduled command whole, against the stand-in Workers, and with a missing piece,
+an altered one, an old catalog, a wrong key and a silent box.
+`app/device/src/e2e_homes.rs` runs the app's test on the real path.
+
+Files that come back are not yet apps that work. In
+`app/tauri/src/e2e_every_device_lost.rs` a person has something of every kind in
+Files, Photos, Pages, Passwords, Mail, Projects, Git and Music, loses every
+device, and signs in on a new one with the recovery key: each app must show
+what it showed before, by content. `shared` beside it does the same for spaces
+of several people. What they leave out is said there.
+
+`away` beside it is the opposite case: a device is changed offline in every
+app, is off for 200 days while the person goes on elsewhere, and comes back.
+Nothing it had not sent is lost, and nothing old takes the place of something
+newer. The
+same for a member of a shared space (`away/member.rs`), from which another
+member is taken out meanwhile. The new device an Android phone, on an
+emulator: `phone.rs` with `tests/android/lost.sh`, once a day in
+`.github/workflows/android-lost.yml`, which opens an issue when it fails.
+
 ## How it is built
 
 - Our own thin layer, in Rust. Nothing existing fits: the systems that encrypt
@@ -169,6 +248,26 @@ independent expiry evidence.
   target is reached. On one disk, one whole encrypted copy. The folder's
   ratio is kept as the target, and bundles are re-encoded up to it as places
   are added.
+
+### Taking in a large file
+
+A file saved from a reader (a film, an import, a program's Files write) is
+taken in step by step (`store/src/take.rs`). It is read, cut and sealed with
+no client. The client is held only to ask which chunks are new, to enter at
+most 4 MiB of them at a time, each step on the disk when it ends, and at the
+end to add the file. In the app a step lets whoever waits for the device go
+first, so a save, a sync and a lock wait for one step at most.
+
+- A lock or a crash leaves no file. The same file given again finds what was
+  stored of it: none of that is stored or sent twice.
+- Each chunk is pinned for a day from when it is entered. Pins are written
+  with the whole catalog and not with the log, so a crash can lose them, and an
+  error lets go of them at once. So a file that takes longer than a day, or is
+  paused longer, may be refused at its end and must then be given again.
+- A save of the same name made meanwhile stays beside the file. One taken in
+  as a new file (`take_reader_on`) goes beside whatever has its name by its
+  end, also what a sync brought in between two steps.
+- One of at most 4 MiB goes in with a single step.
 
 ## Devices
 
@@ -566,6 +665,125 @@ with them is the accepted residual risk; re-encrypting would only have
 helped against a box that was honest, threw the old pieces away, and only
 then turned. They never get a key of an epoch at or after their removal, so
 nothing written after it.
+
+### What a device that left had signed
+
+Decided 2026-12-28, not built yet. A record signed by a device (a branch, a
+release, an edit of a page) counts while the account lists that device. When
+the device leaves, the device that takes it off writes one more file: a line
+that says which of its records count from then on. What the person made stays
+theirs, and what is signed with that device's key afterwards counts for
+nothing, whatever date it carries.
+
+**What it says.** "Of what this device signed, these count": the account, the
+device's key, the number of the account's link that took it off, and the
+BLAKE3 hashes of the records, each hash of the whole record as stored. No
+dates, and no names of repositories or pages. A line holds at most 100,000
+hashes; more records make more lines, and what counts is every line's hashes
+together. A line is never changed or taken back; one found later is added.
+
+**Where it is.** `.commonty/left/<device key>/<hash of the line>`, sealed in
+personal storage like any file. For a public repository the hashes of its own
+records are also in a line at `git/pub/<repo>/left/<hash>`, for the boxes and
+for readers. It names no private record, and not that there are any.
+
+**Who signs it.** A device the account lists, under the label "commonty left
+v1". Usually that is the device that took the other off. When a device that
+signed lines leaves in turn, its lines count no more, and nothing is confirmed
+on its word: not what it said of others, and not what it may have said of its
+own records before it left. Each app looks again at the devices its lines were
+about and says in a line of its own what it finds there. Of a public record,
+the old line helps only where the boxes named that record when the line's
+signer was taken off. A line that cannot be read keeps that look open: the
+work is not done until it was read.
+
+**When it is made.** What the list holds of the device's records, its last
+catalog taken in (Revoking), is read before the link is made. The removal
+never waits for the line. It is written down on the device first, so an app
+closed part way or offline finishes at its next sync. A record of that device
+that turns up later is kept and does not count; the app shows it and asks.
+
+| Taken off by | Who makes the line |
+| --- | --- |
+| Another device | that device, at once |
+| "Forgot PIN" | the same device under its new key, before the old key is cut off |
+| The recovery key | the first device after it, from what the boxes hold |
+| Earlier than this, or by an older app | the next device that is unlocked and sees a device without a line |
+
+In the last two cases the line comes late, and takes the list this far: in
+personal storage, every record in the account's list once the device's last
+catalog is taken in from the boxes that have the link. A box refuses the
+device from the moment it has the link, so nothing in that list is younger. A
+catalog found on a box that did not have the link yet adds nothing to a line:
+its files go to the plain folder (Revoking). A public record counts when two
+boxes in different homes hold it, or this device already held it. For any
+other the person is asked once, with what it is and when it was seen. Where branches moved on since, the
+branch stays where it is and the older push is offered beside it.
+
+**Until there is a line.** Records of a device that left with no line yet are
+shown as waiting, not as gone: a repository, a branch or a release says "Signed
+by a device that left. Waiting for one of your devices to confirm it", with the
+device's name and the button that does so on a device that can. Only what the
+person turned down when asked is no longer shown.
+
+**Nothing is freed for not counting.** That a record does not count is no
+reason to delete, purge or write over anything. A cleaning, a move, a rename or
+a deletion that works from what counts stops while a record there does not, and
+says which. What is stored under a name and not under its hash (a secret, an
+environment, a repository) is not replaced by a new one of that name either:
+the person is asked first. A record turned down stays stored as well, until
+the person deletes the repository it is in.
+
+**What counts afterwards.** A record counts when its signer is listed now, or
+when a line by a listed device has its hash. Each app keeps its own rules for
+which counting record is the newest. The line starts nothing new: a device
+that left makes no push, run or edit through it. Core has one function for
+it, "does this hash count for this device?", and each app asks that.
+
+**The four that use it.**
+
+- Git: branches, the repository's own record, issues, pull requests, reviews
+  and comments, releases, packages, CI runs, checks, caches, pinned actions,
+  secrets, environments and images. Comments are stored in batches, and a line
+  has the hash of each batch. An organisation's repository
+  needs no line: its access record tells in order when a device had Write
+  ([shared-content.md](shared-content.md)).
+- Pages: the edits and snapshots of a device that left, for a device that did
+  not have them yet. The rule that nothing is taken after a removal stays and
+  is asked second ([pages.md](pages.md)).
+- The warrant of a run on the box ([ci.md](ci.md)): the results of a run stay
+  when the device that signed its warrant leaves, since the line has the
+  warrant's hash. Starting a job asks whether the device is listed now, and
+  no line changes that.
+- The recovery keys of shared spaces (`shared-keys/<device key>.sealed`): the
+  line has the hash of the last archive the device kept. Reading them back
+  takes those of listed devices first, then those a line has. One that
+  disagrees with a key already taken is left out by itself, and the rest is
+  taken.
+
+**An older app or box.** Nothing stored changes its form or is written again.
+Both read only the folders they know, so they pass over the line and judge as
+they do today. For them the device that makes the line also stores the newest
+record of each public repository and branch once more, signed by itself: an
+ordinary next record. Releases and runs of a public repository are seen by
+other people once the boxes know the line. In a private repository an older app shows less than there is, as before
+any line: a repository whose record that device signed is missing from its
+list, and a branch it pushed last stands where a listed device pushed it last,
+or is missing. Nothing is lost by that; the app shows all of it once updated. A
+push from it to such a branch is a push like one made apart: both stay, and an
+updated app shows them side by side. An older app that deletes or purges
+a repository takes the line in it along; the one in personal storage stays,
+and the next device puts the public one back where the repository still is.
+
+| Threat | Met by |
+| --- | --- |
+| A record signed after the removal, with an older date | its hash is in no line; dates are not read |
+| A box adds such a record before a late line is made | two boxes in different homes, or the person is asked |
+| A box hides a record while the line is made | the other boxes and the device's own copy; found later, it is asked about |
+| A removed device makes its own line | lines by listed devices only |
+| A cleaning takes what does not count for rubbish | nothing is freed or written over for not counting; it stops and says which |
+| A box shows an older device list | as today: a reader keeps the newest list it saw |
+| A device that does not know of the removal yet takes a new record in | it does so until it has the link, as today; the line does not have the record |
 
 ### Threats and what meets them
 
@@ -1175,7 +1393,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   are on one box alone are spread again once a box has room.
 - For 20 minutes after a box sent a rebuilt piece, no other piece of that
   stripe is taken from another box, which picks again in its next round
-  (`server.rs`, `arrives`). That memory is gone when the box starts again.
+  (`server.rs`, `arrives`): it may have picked this one before it heard. That
+  memory is gone when the copy is let go, and when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it
@@ -1217,6 +1436,12 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Listing 10,000 files | Under 100 ms, from the local index |
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
+| A sync with nothing new | The same work however many files there are |
+
+What a sync works out from the whole catalog is kept until the catalog
+changes (`store/src/memo.rs`). Still growing with the files, but not at every
+sync: the catalog told again each hour, and the copy of it made at most once
+a minute, while the app reads it, to note when boxes last answered.
 
 ## Reading on the device
 
@@ -1233,8 +1458,13 @@ sync). Three rules, each a test:
    bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
-   a kept copy can never be another version's. Library files (pictures,
-   videos, documents) are never kept beyond the existing bounded caches.
+   a kept copy can never be another version's. What an app cannot open
+   without (`keep_always`: Passwords' records, not its attachments) never
+   makes room for others while it is current, and is not counted in the
+   32 MB; read from what is Kept on this device it is copied here, so letting
+   go of that does not take it away. Library files (pictures,
+   videos, documents) are kept only as Kept on this device says, and in the
+   apps' own bounded caches.
    After each sync the small state files that changed are fetched in the
    background and the window is told (`commonty-changed`); a screen reads
    again from the device.
@@ -1257,6 +1487,12 @@ sync). Three rules, each a test:
    changes. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
+   Nor does a change of a record several devices write (`merged.rs`) wait for
+   a box: what a person changed is saved on the version it was made from, or
+   joined with what is there if that is on this device, or else saved beside
+   it as another device's change would be, and joined at the next update.
+   Work behind the person (`update`) reads with no client held and writes
+   only if nothing arrived meanwhile.
 3. One box. A piece is read from the nearest box that holds it, by the
    reach book's guess and then measured round trips; a box that fails or
    sends a bad piece goes to the back, and only then is the next tried. A
@@ -1288,6 +1524,112 @@ screen's path.
 | A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
 | A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
 | The read copy outlives a lock | dropped at the lock with the client; every copy of the sitting revoked, so one still held by a read under way or the refresh decrypts nothing more (checked before each chunk, key or plan), and the generations' keys wiped when the last holder lets go | `lock_drops_the_read_copy`, `lock_stops_reads_and_the_refresh_under_way`, `a_revoked_copy_decrypts_nothing_more` |
+
+## Kept on this device
+
+"Keep on this device", for every app: a folder in Files today, an album, a
+film or a page as each app comes to it. One piece does it (`app/device/src/
+here.rs`, over the store's `here.rs`), so an app never downloads, counts or
+makes room by itself.
+
+- An app says one thing only: which stored files a thing of its own is now
+  (`Service::kept_files`), from what the device has. That is asked again after
+  every sync, change and unlock, so what is added to a kept folder follows by
+  itself. A rename or move made here carries the thing along; one made on
+  another device is followed by the files that were in it (a file's size and
+  its first chunk). What is deleted is no longer kept, and is again once it is
+  put back.
+- What is held is the chunks as the boxes hold them, sealed under their own
+  keys, in `here/` beside the catalog, each named by its hash. So every read of
+  any app finds them with no box and without knowing of this, each is checked
+  at every read as a box's answer is, and the lock needs nothing more: without
+  the catalog's keys they open for nobody.
+- What was opened lately stays too, without asking: files up to a quarter of
+  the limit, within what the apps' own caches leave of "Keep recently viewed"
+  (at least a quarter of it). The least recently read go first; at 0 nothing
+  stays.
+- What is kept never goes to make room. Everything else does: when the disk has
+  less than a twentieth of itself free (at least 1 GB, at most 10 GB), what was
+  opened lately goes, and what is still to come waits and says so. No save
+  waits for any of it.
+- It comes behind the window, four chunks at a time, after whatever a person
+  waits for. Where a box does not answer it stops, and goes on at the next
+  sync.
+- On a phone it goes on with the app in the background until Commonty locks,
+  and after the next unlock from where it was. A network that counts what is
+  used is left alone unless the person allows it (Settings, Storage).
+- The list of what is kept is this device's alone, sealed to its key, in two
+  copies (`kept-here`). Settings, Storage shows all of it, how large it is, and
+  lets go of it.
+
+App 0.14 reads neither `here/` nor `kept-here`; nothing it reads is changed.
+`here/` is not `keep/`, which that version cuts to 32 MB.
+
+A shared space's files are read another way and kept as shared-content.md says
+(With no connection), on the same list.
+
+### An app's Download button
+
+An app writes one function and places one element. It never downloads, counts,
+seals or makes room.
+
+1. The device part: `Service::kept_files(device, id)` answers the stored names
+   of the files that the thing `id` is now, from what the device has: a song's
+   one file, an album's songs, a playlist's, a page's with its subpages. None
+   where there is no such thing. A choice of quality is made there (the small
+   copy on a phone). `id` is the app's own and must outlive a rename; a thing
+   kept by its name says so with `Device::here_moved`.
+2. The screen: `here.button(things, { small, label })` from `app/web/here.js`,
+   `things` being `[{ app, id, title }]`. It is the kit's `c-keep`, and says
+   the same everywhere: Download with its size, how far it is with a cross that
+   stops it, what it waits for, Downloaded. What does not fit the disk is said
+   at the press, before anything comes.
+
+   `here.item(things)` is the same as a line of a menu, `here.mark(thing)` the
+   sign beside a name, `here.stateOf(things)`, `here.keep(things)`,
+   `here.letGo(things)`, `here.sizeOf(things)` and `here.watch(f)` are for a
+   screen that draws its own.
+
+A whole list is one call, all of it or none. An album or a playlist is better
+kept as one thing than as its songs: then what is added to it later follows.
+
+The window's command `here`, which the above uses, `action` being one of:
+
+| `do` | with | answers |
+| --- | --- | --- |
+| `list` | | `{ things: [{ app, id, title, files, bytes, have, gone }], lately, waits, busy }`; `files`, `bytes` and `have` are null until the device has looked |
+| `keep` | `things` | the same; an error, and nothing kept, if one of them is not there |
+| `letGo` | `things` | the same; it also stops what is still coming |
+| `size` | `things` | `{ bytes, have, room, fits }`: all of it, what is here already, what this disk still takes. A file in two of them is counted once |
+
+`waits` is `{ why: "nothing" | "boxes" | "mobile" | "room", need, free }`. The
+page hears of every change as `commonty-changed` with `here`. From the device:
+`Device::here_keep`, `here_let_go` (Movies removing what was watched).
+
+Reading it takes nothing new: `Device::get_file`, `plans::read` and every other
+read find what is here first.
+
+While locked: `Device::here_file(app, name)`, asked while unlocked, gives a
+`HereFile` for a file that is all on this device. It holds that file's chunk
+keys alone, asks no box, and reads on after the lock; the app lets go of it
+when its design says. Only the apps in `WHILE_LOCKED` get one: Music, for the
+queue that plays (music.md, Playing while locked). Another app is added there
+only once David has said yes to what it opens while locked. A file from before
+chunks had keys of their own has none to give, and stays closed.
+
+### Threats
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Someone with the disk reads what is kept, or what it is called | chunks as sealed as on a box; the list sealed to the device key | `it_is_sealed_on_the_disk`, `the_list_is_sealed_and_kept_twice` |
+| A changed or swapped chunk on the disk is shown | opened with its own key and name, refused, asked of a box again | `a_spoiled_copy_is_refused` |
+| A removed device keeps the files | `here/` and the list go where the device learns it left | `nothing_of_it_stays_once_the_device_left_the_account`, `forgotten_nothing_stays` |
+| It can be read or changed while locked | the command is refused, and no read copy outlives the lock | `what_is_kept_opens_with_no_box_and_after_a_restart` |
+| An app reads more than it may while locked | only an app on the list gets a file, and with it that file's own keys | `a_file_that_is_here_is_read_after_the_lock`, `a_whole_list_is_kept_in_one_call` |
+| A full disk stops a person's save | room is left for everything else, whatever is kept | `some_of_every_disk_is_left_free` |
+| What is kept is thrown out for room, or because an app could not say what it is | only what is not kept is counted; nothing goes until every app has answered | `what_is_kept_never_makes_room` |
+| It runs up a phone bill | waits on a metered network, and where the phone cannot say | `nothing_comes_over_mobile_data_unless_allowed` |
+| An earlier version finds its files changed | everything new lies beside them | `an_earlier_version_finds_its_files_as_they_were` |
 
 ## What is proved
 

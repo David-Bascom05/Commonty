@@ -4,14 +4,13 @@
 //! ---
 //! help: true
 //! title: Add a device
-//! id: devices            (optional; defaults to the file's name without .md)
+//! id: devices            (optional; defaults to the file's name without .md, a guide's to its path)
 //! routine: settings.add-device-tour   (optional; what "Show me" starts)
 //! covers: settings.devices, settings.add-device-tour   (optional; what the coverage check holds it to)
 //! ---
 //! ```
 //!
-//! The website's own docs (`docs/guide/*.md`, whose headers carry `title`, `section`, `order` and
-//! `description`) are help by where they live; any other page is help only with `help: true`. The design
+//! The website's own docs (`docs/guide/**/*.md`, whose headers carry `title` and `description`) are help by where they live; any other page is help only with `help: true`. The design
 //! pages are neither and never enter the bundle (monty.md, Docs knowledge).
 
 /// What the header said, and the page's text after it.
@@ -31,7 +30,7 @@ pub struct Page {
 
 /// `Ok(None)` when the file is not marked as help; `Err` when it is but cannot be used (a bad id), so the
 /// build fails instead of quietly dropping a help page.
-pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<Page>, String> {
+pub fn parse_page(name: &str, text: &str, in_guide: bool) -> Result<Option<Page>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
@@ -67,9 +66,9 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
         return Ok(None);
     }
     let body = strip_placeholders(text.get(header_bytes.min(text.len())..).unwrap_or(""));
-    let id = id.unwrap_or_else(|| file_stem.to_string());
+    let id = id.unwrap_or_else(|| name.to_string());
     if !valid_id(&id) {
-        return Err(format!("help page id {id:?} must be lower-case words of letters and digits joined by '-' (give `id:` in its header)"));
+        return Err(format!("help page id {id:?} must be lower-case words of letters and digits joined by '-', folders by '/' (give `id:` in its header)"));
     }
     let title = title
         .filter(|t| !t.is_empty())
@@ -78,12 +77,12 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
     Ok(Some(Page { id, title, section, description, routine, covers, body }))
 }
 
-/// Ids appear in links, in citations and in the Help place ids (`help.<id>`, which W2's validator holds to
-/// lower-case words joined by `-`): lower-case letters, digits and `-` between them.
+/// Ids appear in links, in citations and in the Help place ids (`help.<id>`): lower-case letters, digits and
+/// `-` between them, and `/` between a guide's folders.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 48
-        && id.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+        && id.split(['-', '/']).all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
 }
 
 fn first_heading(body: &str) -> Option<String> {

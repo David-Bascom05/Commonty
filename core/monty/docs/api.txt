@@ -156,7 +156,7 @@ crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub id: S
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub routine: Option<String>
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub section: String
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub title: String
-crate::page: pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<Page>, String>
+crate::page: pub fn parse_page(name: &str, text: &str, in_guide: bool) -> Result<Option<Page>, String>
 crate::page: pub fn valid_id(id: &str) -> bool
 crate::passage: #[derive(Debug, Clone, PartialEq)] pub struct SearchResult
 crate::passage: #[derive(Debug, Clone, PartialEq)] pub struct SearchResult :: pub passages: Vec<Passage>

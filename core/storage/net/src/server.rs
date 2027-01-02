@@ -1,4 +1,4 @@
-use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
+use crate::wire::{hex, names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
@@ -11,6 +11,7 @@ use commonty_storage::stripe::{
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
 };
 use commonty_storage_core::order::Hash;
+use commonty_storage_core::ratio::valid_ratio;
 use ed25519_dalek::SigningKey;
 use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fs;
@@ -134,27 +135,72 @@ type Arriving = (Key, Key, Hash, u32, u32);
 // how long a rebuilt piece may be unknown to the other boxes: a round of
 // theirs, and the time the one that sent it takes to finish its own
 const UNHEARD_FOR: u64 = 20 * 60;
-// the piece last taken of each stripe: which, from which box, when
-static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, (u32, Key, u64)>> = Mutex::new(std::collections::BTreeMap::new());
+// the piece last taken of a stripe: which, from which box, until when it keeps
+// another out; how many were let in and how many of those are written or
+// failed, and onto which disks
+#[derive(Clone)]
+struct Taken {
+    index: u32,
+    from: Key,
+    until: u64,
+    let_in: u64,
+    ended: u64,
+    // a piece refused for it was said in the box's log
+    said: bool,
+    disks: Vec<Arc<DirStore>>,
+}
+type Arrived = std::collections::BTreeMap<Arriving, Taken>;
+static ARRIVED: Mutex<Arrived> = Mutex::new(Arrived::new());
 
-// Whether piece `index` from box `from` may come: not beside another piece of
-// its stripe that another box sent just now. Noted before the piece is
-// written, so of two that come together one is refused
-fn arrives(set: Arriving, index: u32, from: Key, t: u64) -> bool {
-    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|_, (_, _, at)| t.saturating_sub(*at) < UNHEARD_FOR);
-    match all.get(&set) {
-        Some((i, by, _)) if *i != index && *by != from => false,
-        _ => {
-            all.insert(set, (index, from, t));
-            true
+// Whether piece `index` from box `from` may come to `disk`: not beside another
+// piece of its stripe that another box sent just now. Noted before the piece
+// is written, so of two that come together one is refused. What came and was
+// let go since is in nobody's way. Its receipt changes nothing: the other box
+// may have picked this one before it heard. So a copy that stays until one of
+// the owner's devices syncs can hold up a second loss for 20 minutes: accepted,
+// nothing is deleted by it
+fn arrives(arrived: &Mutex<Arrived>, set: Arriving, index: u32, from: Key, disk: &Arc<DirStore>, t: u64, unheard_for: u64) -> bool {
+    let theirs = |n: &Taken| n.index != index && n.from != from;
+    let note = |all: &mut Arrived| {
+        let n = all.entry(set).or_insert_with(|| Taken { index, from, until: 0, let_in: 0, ended: 0, said: false, disks: vec![] });
+        (n.index, n.from, n.until, n.let_in, n.said) = (index, from, t.saturating_add(unheard_for), n.let_in + 1, false);
+        if !n.disks.iter().any(|d| Arc::ptr_eq(d, disk)) {
+            n.disks.push(disk.clone());
         }
+        true
+    };
+    let mut all = arrived.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, n| t < n.until);
+    let Some(was) = all.get(&set).filter(|n| theirs(n)).cloned() else { return note(&mut all) };
+    // the disks are asked with nothing held
+    drop(all);
+    let kept = was.let_in != was.ended || was.disks.iter().any(|d| holds_another(d, &set, index));
+    let mut all = arrived.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = all.get_mut(&set).filter(|n| theirs(n) && (kept || (n.until, n.let_in) != (was.until, was.let_in))) {
+        // once, not each round: the box that sends it may not say it was refused
+        if !std::mem::replace(&mut n.said, true) {
+            eprintln!("piece {index} of stripe {} from box {} not taken: piece {} of it came from box {}, for {} s more", hex(&set.2), hex(&from), n.index, hex(&n.from), n.until.saturating_sub(t));
+        }
+        return false;
     }
+    !kept && note(&mut all)
 }
 
-// it was not written after all
-fn not_taken(set: &Arriving) {
-    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(set);
+// Whether the disk has a piece of the stripe other than `index`, waiting for
+// its record or filed; looked for in this order, as `file_staged` moves it. A
+// disk that cannot say has one
+fn holds_another(disk: &DirStore, (_, owner, bundle, k, m): &Arriving, index: u32) -> bool {
+    (0..k + m).filter(|i| *i != index).any(|i| {
+        let name = format!("{}{}", owner_prefix(owner), piece_name(bundle, *k, *m, i));
+        [staged_name(&name), name].iter().any(|n| disk.exists(n).unwrap_or(true))
+    })
+}
+
+// a piece that was let in is written, or was not taken after all
+fn arrived(set: &Arriving) {
+    if let Some(n) = ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).get_mut(set) {
+        n.ended += 1;
+    }
 }
 
 // A box keeps any owner's encrypted pieces and signed records, each owner's
@@ -174,6 +220,8 @@ pub struct PieceServer {
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
     shared: Option<Arc<crate::shared::SharedGate>>,
+    // the TVs owners let in (tv.rs)
+    tvs: Option<Arc<crate::tv::TvGate>>,
     // the fleet's public files (public.rs)
     public: Option<Arc<crate::public::PublicGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
@@ -185,6 +233,8 @@ pub struct PieceServer {
     listed: Option<Arc<crate::listed::Listed>>,
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
+    // members' inboxes for what other people send them (people.rs)
+    pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>,
     nonces: Mutex<ReplayCache>,
     // held from looking at what is under a name to putting it (`one_put`), so
     // two puts of it cannot both find it free; by the name, so others do not
@@ -194,6 +244,8 @@ pub struct PieceServer {
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
     staged_limit: u64,
+    // UNHEARD_FOR, as fast as silence counts (BoxConfig::time_scale)
+    unheard_for: u64,
     // since when each piece in `incoming/` has waited: when it was seen
     // first, and how old it was then
     staged: Mutex<HashMap<String, (Instant, Duration)>>,
@@ -210,11 +262,14 @@ pub struct PieceServer {
     // the box's checked copy of the users log (the network keeper's), served
     // to anyone as the users Worker serves it (`USERS_LOG`)
     users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    // one records change at a time
+    records: Mutex<()>,
     // pages of it served this minute: in all, and by each asking key
     log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
 
-// a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
+// a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>", of a stripe
+// there can be: whoever sends a piece picks the numbers in its name
 pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)> {
     let rest = name.strip_prefix("pieces/")?;
     let (_, file) = rest.split_once('/')?;
@@ -227,7 +282,8 @@ pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)> {
         m.parse().ok()?,
         index.parse().ok()?,
     );
-    (piece_name(&bundle, k, m, index) == name).then_some((bundle, k, m, index))
+    let can_be = valid_ratio(k as u64, m as u64) && index < k + m;
+    (can_be && piece_name(&bundle, k, m, index) == name).then_some((bundle, k, m, index))
 }
 
 // the fingerprint a whole piece file carries, if its blocks match its header
@@ -260,7 +316,7 @@ fn read_or_none(read: io::Result<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
 fn other_record(held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> Option<(Stripe, Stripe)> {
     let (named, held) = (parse_stripe_name(inner)?, held.as_ref().ok()?);
     let (held, new) = (Stripe::decode(held).ok()?, Stripe::decode(body).ok()?);
-    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer] };
+    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer], left: Default::default() };
     let other = (held.bundle, held.k, held.m) == named && held.valid(&itself) && held.content_commitment() != new.content_commitment();
     other.then_some((held, new))
 }
@@ -359,16 +415,19 @@ impl PieceServer {
             removed: Arc::new(crate::removed::Removed::none()),
             roots: None,
             shared: None,
+            tvs: None,
             public: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
+            people: std::sync::OnceLock::new(),
             name_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
+            unheard_for: UNHEARD_FOR,
             staged: Mutex::new(HashMap::new()),
             arbiter: None,
             binding: None,
@@ -376,6 +435,7 @@ impl PieceServer {
             all_disks: None,
             feed: std::sync::OnceLock::new(),
             users_log: std::sync::OnceLock::new(),
+            records: Mutex::default(),
             log_reads: Mutex::new((0, 0, HashMap::new())),
         }
     }
@@ -464,6 +524,11 @@ impl PieceServer {
         self
     }
 
+    pub fn with_time_scale(mut self, scale: u64) -> PieceServer {
+        self.unheard_for = UNHEARD_FOR / scale.max(1);
+        self
+    }
+
     pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer {
         self.listed = Some(listed);
         self
@@ -505,6 +570,16 @@ impl PieceServer {
     pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer {
         self.shared = Some(shared);
         self
+    }
+
+    pub fn with_tvs(mut self, tvs: Arc<crate::tv::TvGate>) -> PieceServer {
+        self.tvs = Some(tvs);
+        self
+    }
+
+    // the owner's pass for this key as a TV, when it is none of their devices
+    fn tv_of(&self, owner: &Key, from: &Key) -> Option<&Arc<crate::tv::TvGate>> {
+        self.tvs.as_ref().filter(|g| self.serves(owner) && g.known(self.store.as_ref(), owner, from))
     }
 
     pub fn with_removed(mut self, removed: Arc<crate::removed::Removed>) -> PieceServer {
@@ -566,6 +641,11 @@ impl PieceServer {
         if let Some(o) = owner_parts(&req.name).map(|(o, _)| o).filter(|o| signs(o)) {
             return vec![Party::Member(o)];
         }
+        // a TV has room of its own: what it uses up is neither its owner's nor
+        // everyone else's
+        if owner_parts(&req.name).is_some_and(|(o, _)| self.tv_of(&o, &req.from).is_some()) {
+            return vec![Party::Member(req.from)];
+        }
         let lists: Vec<Party> = self.served().into_iter().filter(|o| signs(o)).map(Party::Member).collect();
         if lists.is_empty() { vec![Party::Other] } else { lists }
     }
@@ -582,12 +662,16 @@ impl PieceServer {
 
     // what this box's records make of a key, for the transport: another box
     // by its settings, or a device of an owner it serves by that owner's
-    // account; None for anyone else (the Worker never connects)
+    // account, or a TV one let in; None for anyone else (the Worker never
+    // connects)
     pub fn knows(&self, key: &Key) -> Option<commonty_transport::Kind> {
         if self.peer_role(key) == Some(Role::Peer) {
             return Some(commonty_transport::Kind::Box);
         }
-        self.signs_for_any(key).then_some(commonty_transport::Kind::Device)
+        if self.signs_for_any(key) {
+            return Some(commonty_transport::Kind::Device);
+        }
+        self.served().iter().any(|o| self.tv_of(o, key).is_some()).then_some(commonty_transport::Kind::Tv)
     }
 
     // one frame in, one signed answer out, whatever arrives
@@ -681,7 +765,7 @@ impl PieceServer {
         // a disk that did not answer says nothing of the account: nobody
         // signs this time, and it is read again the next
         let Ok(found) = crate::service::signers_read(&space, owner) else {
-            return Signers { owner: *owner, root: None, devices: vec![] };
+            return Signers { owner: *owner, root: None, devices: vec![], left: Default::default() };
         };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
@@ -750,6 +834,15 @@ impl PieceServer {
             return Role::Owner;
         }
         self.peer_role(from).unwrap_or(Role::Stranger)
+    }
+
+    // the owner a TV acts for, as they stand now: nobody it no longer serves,
+    // nor one whose account may not do this
+    fn tv_maker(&self, owner: &Key, op: Op) -> commonty_accounts_limited::rules::Maker<'static> {
+        use commonty_accounts_core::policy::Purpose;
+        let purpose = if op == Op::Put { Purpose::ContentWrite } else { Purpose::ReadExisting };
+        let may = self.serves(owner) && self.roots.as_ref().is_none_or(|g| g.allows(owner, purpose, now()));
+        if may { commonty_accounts_limited::rules::Maker::Own } else { commonty_accounts_limited::rules::Maker::Gone }
     }
 
     fn answer(&self, req: &Request) -> Answer {
@@ -823,10 +916,21 @@ impl PieceServer {
             self.role(&req.from, owner.as_ref())
         };
         let account_put = req.op == Op::Put && owner.is_some() && inner == ACCOUNT;
+        if let (Role::Stranger, Some(o), false) = (role, owner, account_put) {
+            if let Some(gate) = self.tv_of(&o, &req.from) {
+                if !shape_ok(req) {
+                    return Answer::status(Status::Bad, "not a usable name");
+                }
+                if let Some(why) = self.fresh(req) {
+                    return Answer::status(Status::Stale, &why);
+                }
+                return gate.answer(req, &o, inner, self.store.as_ref(), self.tv_maker(&o, req.op), now());
+            }
+        }
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
         if role == Role::Stranger
-            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability)
+            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability|Op::People)
             && join_parts(&req.name).is_none()
             && !account_put
         {
@@ -858,7 +962,7 @@ impl PieceServer {
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
-                    Op::Put | Op::Place | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
+                    Op::Put | Op::Place | Op::People | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -892,6 +996,14 @@ impl PieceServer {
         if join {
             let answerer = self.signs_for_any(&req.from);
             return self.join(req, answerer);
+        }
+        // an item for this owner, from anyone with a stamp, a pass or a link
+        // of theirs: written to the inbox, and nothing else is answered
+        if req.op == Op::People {
+            return match (owner, self.people.get()) {
+                (Some(o), Some(p)) if inner == crate::people::INBOX => p.answer(&o, req, now()),
+                _ => Answer::status(Status::Bad, "this box keeps no such inbox"),
+            };
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
@@ -1045,10 +1157,10 @@ impl PieceServer {
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
             Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
             // free bytes, then the total: older callers read only the first
-            // and what it can do (boxes::FEATURE_CHECKPOINTS)
+            // and what it can do (boxes::FEATURE_*)
             Op::Free => s
                 .space()
-                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), commonty_storage::boxes::FEATURE_CHECKPOINTS.to_le_bytes()].concat()),
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), (commonty_storage::boxes::FEATURE_CHECKPOINTS | commonty_storage::boxes::FEATURE_RECORDS | commonty_storage::boxes::FEATURE_KINDS).to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
             // after every check above, as any request: the box's disks
@@ -1084,6 +1196,12 @@ impl PieceServer {
                     Ok(names_body(&names))
                 })()
             }
+            // records are written once and dropped, never changed or lost at once
+            Op::Put if role == Role::Owner && crate::records::holds(inner) => return self.put_record(&req.name, inner, &req.body),
+            Op::Delete if crate::records::holds(inner) => {
+                let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                crate::records::drop_one(s.as_ref(), &req.name[..req.name.len() - inner.len()], inner, now()).map(|_| vec![])
+            }
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
                 return self.put_keep(owner, &req.name, inner, &req.body)
@@ -1109,7 +1227,7 @@ impl PieceServer {
             }
             Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::People => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1395,7 +1513,7 @@ impl PieceServer {
             let set = (self.me, owner, bundle, k, m);
             let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
             let held = self.record(&owner, &bundle, k, m);
-            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, now()) {
+            if held.as_ref().is_none_or(fits) && !arrives(&ARRIVED, set, index, from, &self.store, now(), self.unheard_for) {
                 return Answer::status(Status::Refused, "this box takes another piece of that stripe");
             }
             let r = match held {
@@ -1406,7 +1524,7 @@ impl PieceServer {
                 Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
                 None => {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
-                        not_taken(&set);
+                        arrived(&set);
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
                     let staged = staged_name(name);
@@ -1415,12 +1533,10 @@ impl PieceServer {
                     self.store.put(&staged, body)
                 }
             };
+            arrived(&set);
             return match r {
                 Ok(()) => Answer::ok(vec![]),
-                Err(e) => {
-                    not_taken(&set);
-                    io_answer(e)
-                }
+                Err(e) => io_answer(e),
             };
         }
         if let Some(named) = parse_stripe_name(inner) {
@@ -1471,6 +1587,17 @@ impl PieceServer {
     // by an older one
     // the owner's keep record, never over a newer one: an old record put back
     // cannot bring back an old decision
+    // one records put at a time: the look and the write are one
+    fn put_record(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
+        let _one = self.records.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::records::put(self.store.as_ref(), name, inner, body) {
+            Ok(crate::records::Put::Stored) => Answer::ok(vec![]),
+            Ok(crate::records::Put::Held) => Answer::status(Status::Refused, "written once: something else is there"),
+            Ok(crate::records::Put::Unsigned) => Answer::status(Status::Refused, "not a signed records object"),
+            Err(e) => io_answer(e),
+        }
+    }
+
     fn put_keep(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");
@@ -1689,7 +1816,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Owner, _) => true,
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach | Op::Home | Op::Place) => false,
+        (_, Op::Reach | Op::Home | Op::Place | Op::People) => false,
         (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own
@@ -1795,6 +1922,28 @@ mod staged_tests {
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
     }
 
+    // Another piece of the stripe from another box: refused to the last of the
+    // 20 minutes, or of the sixtieth of them where silence counts 60 times as
+    // fast; said once until the box takes a piece of it again
+    #[test]
+    fn another_piece_waits_as_long_as_silence_is_counted() {
+        for (n, scale, wait) in [(101u8, 1, 1200), (102, 60, 20)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = Arc::new(DirStore::create_local(tmp.path()).unwrap());
+            let s = PieceServer::new(store, SigningKey::from_bytes(&[n; 32]), &[], &[], &[], 6000).with_time_scale(scale);
+            let set: Arriving = (s.me, [n; 32], [7; 32], 2, 1);
+            let all = Mutex::new(Arrived::new());
+            let sends = |index: u32, from: u8, t: u64| arrives(&all, set, index, [from; 32], &s.store, t, s.unheard_for);
+            let said = || all.lock().unwrap().get(&set).map(|n| n.said);
+            assert!(sends(0, 10, 0));
+            s.store.put(&format!("{}{}", owner_prefix(&set.1), piece_name(&set.2, 2, 1, 0)), b"x").unwrap();
+            all.lock().unwrap().get_mut(&set).unwrap().ended = 1;
+            assert_eq!(said(), Some(false));
+            assert!(!sends(1, 11, wait - 1) && said() == Some(true), "scale {scale}");
+            assert!(sends(1, 11, wait) && said() == Some(false), "scale {scale}");
+        }
+    }
+
     // Stale pieces stayed for good (the clean-up did nothing), and once they
     // added up to the limit the box refused every later one.
     #[test]
@@ -1807,6 +1956,26 @@ mod staged_tests {
         assert_eq!(s.expire_staged_after(Duration::ZERO), 1);
         assert!(waiting(&s).is_empty());
         assert_eq!(send(&s, 1), Status::Ok);
+    }
+
+    #[test]
+    fn a_piece_of_no_stripe_there_can_be_has_no_name() {
+        let parses = |k, m, i| parse_piece_name(&piece_name(&[7; 32], k, m, i)) == Some(([7; 32], k, m, i));
+        assert!(parses(1, 0, 0) && parses(2, 1, 2) && parses(254, 1, 254) && parses(255, 0, 254));
+        assert!(!parses(0, 1, 0) && !parses(0, 0, 0));
+        assert!(!parses(2, 1, 3) && !parses(1, 0, 1) && !parses(2, 1, u32::MAX));
+        assert!(!parses(255, 1, 0) && !parses(256, 0, 0) && !parses(1, 255, 0));
+        assert!(!parses(u32::MAX, 1, 0) && !parses(1, u32::MAX, 0) && !parses(u32::MAX, u32::MAX, 0));
+        // nor does a box take one under such a name
+        let dir = tempfile::tempdir().unwrap();
+        let s = server(dir.path());
+        let owner = [3; 32];
+        for (k, m, i) in [(2, u32::MAX - 2, 0), (2, 1, 3), (0, 3, 0)] {
+            let inner = piece_name(&[7; 32], k, m, i);
+            let (body, _) = piece::make(&[7; 32], i, k, m, &[1; 4096]);
+            assert_eq!(s.put_from_box([9; 32], Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status, Status::Refused);
+        }
+        assert!(waiting(&s).is_empty());
     }
 
     // a piece there was no room for keeps no other box's piece out

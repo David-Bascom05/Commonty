@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 mod ape;
+mod filename;
 mod flac;
 mod id3;
 mod mp4;

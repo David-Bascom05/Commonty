@@ -53,8 +53,9 @@ release carried and does not ask again.
 **No test reaches a live service.** The step after the checkout in every test
 job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
 pins to nowhere on that runner, and stops the job if one still leads
-somewhere. Only what deploys (`release.yml`) and the queue itself do without
-it. `.github/tests/test_no_live.py` holds every new job to it.
+somewhere. What deploys (`release.yml`) and the queue itself do without it,
+and one test: the scheduled restore of the test account, on main alone, which
+only reads ([restore-test](../internal/restore-test.md)). `.github/tests/test_no_live.py` holds every new job to it.
 
 ## The train
 
@@ -278,9 +279,9 @@ beside their release reports).
 ## VM tests
 
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
-[vm.yml](../../.github/workflows/vm.yml) runs each in a job of its own on a
-GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM), sixteen at a time
-so that four of the account's twenty machines stay for the other workflows.
+[vm.yml](../../.github/workflows/vm.yml) runs them on at most twelve
+GitHub-hosted `ubuntu-24.04` runners (4 vCPUs, 16 GB, KVM), several on each, so
+that eight of the account's twenty machines stay for the other workflows.
 KVM is opened to Nix's build users by a udev rule and `kvm` is in Nix's
 `system-features`. Which tests a run starts is in [ci.md](ci.md), Pull request
 checks of this repository. [check.yml](../../.github/workflows/check.yml)
@@ -298,41 +299,24 @@ every change to it (os.yml, `ci-windows`).
 ### VM tests' builds
 
 A VM test's machines run what a box, a member and a release get: the same
-packages, built once for every test of a run (.github/vm-plan.py). Only the
+packages. Only the
 tests of home-loss protection, which is off in what ships, build the few
 crates that know the feature a second time.
 
 Each of our crates has one source, set in [core/rust.nix](../../core/rust.nix):
-its folder without tests, benches and Nix files. A package never names
+its folder without tests (`tests.rs` files too), benches and Nix files. A
+package never names
 another, which would compile the crate, and every crate on it, once more.
 
-#### What is built once and taken by hash
+A library has one set of features for all the box's programs, as Cargo gives
+a workspace; our own crates keep the features each program asks for
+(`shipped-features`).
 
-The full image's stages and the crates `public-ci-vm` ships take most of an
-hour to build. Both are made once, published as release assets of this
-repository and named by their hashes in the tree:
-
-- the full image before our stage
-  (`core/ci/images/ubuntu-full/stored.json`; ci.md, Runner images);
-- the VM tests' crates and wrkflw, as a Nix binary cache in parts
-  (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
-  Nix takes a path from it only for that very derivation, so it needs no
-  renewing to stay correct: what changed since it was made is built as
-  before. vm.yml's build job passes it to the builds as one more substituter.
-
-Neither changes what a test builds or runs. Both are made on a machine with
-KVM (`stored.sh make`, `prebuilt.sh make`) and published by hand; until then
-the tests build everything.
-
-Threats, each with its test:
-
-- an asset changed or swapped: its hash is in the reviewed commit, and a
-  mismatch stops the job (`.github/tests/test_prebuilt.py`, `vm-builds`);
-- a crate from the cache that is not what this tree builds: Nix asks for a
-  derivation's own output path, never for a name;
-- an asset gone: the test builds, as before (`test_prebuilt.py`);
-- the cache reaching a release, a box or a member: only the VM test jobs
-  read it; releases are built elsewhere and boxes never name it.
+The full Ubuntu image before our stage takes most of an hour to build. It is
+made once (`stored.sh make`, on a machine with KVM), published by hand as a
+release asset and named by its hash in the tree
+(`core/ci/images/ubuntu-full/stored.json`; ci.md, Runner images); a mismatch
+stops the job (`vm-builds`), and with the asset gone the test builds it.
 
 GitHub's runners are Hyper-V guests, so a test's machines are the second level
 of virtualization and a VM inside one of them (a CI job, a member's computer)
@@ -350,7 +334,8 @@ systemd scope that delegates its cgroup (`Delegate=yes`): the test's
 derivation does nothing but run that driver, which the job checks
 (`vm-plan.py only_runs_its_driver`), so the same derivation is the same run, `nspawn`
 included (the driver's own, from Nix). It does so after loading the
-runner's ZFS module and installing machined (`systemd-container`); nspawn
+runner's ZFS module and installing machined (`systemd-container`), and destroys the pool the test
+before left in the host's kernel; nspawn
 registers the container with machined, which delegates the container's
 cgroup in turn. The container gets the host's `/dev/kvm`, `/dev/net/tun`,
 `/dev/zfs`, `/sys/module` (libzfs reads the module's version there) and

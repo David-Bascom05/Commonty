@@ -35,6 +35,9 @@ case $kind in
     app=/tmp/app.AppImage ;;
 esac
 useradd -m walker
+# the package is one for members: it has the live services' addresses, which
+# only builds and runs for tests are refused (tauri/src/smoke.rs)
+su walker -c "cd ~ && APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} $app --audit"
 # Movies' player has no film here (WALK_MOVIE): its steps, between the
 # Photos video's and HEVC's, would each wait out their time and the walk
 # could end before HEVC

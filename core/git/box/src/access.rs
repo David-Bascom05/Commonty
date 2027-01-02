@@ -23,7 +23,8 @@ use commonty_storage::keys::Signers;
 // mean the Worker itself made two histories: the record fails closed
 // (`Fork`) and the box says so. A kept change that cannot be checked yet (a
 // names log or clock behind it), or a kept index where nothing checks, stops
-// the record: nothing is served from less of it. Without the names key no
+// the record: nothing is served from less of it. So does the Worker's own next
+// change where this box cannot take it: it may be the one that removes someone. Without the names key no
 // record counts. The record must be the space owner's (the account whose
 // root that is) or an organisation that account founded.
 #[derive(Debug)]
@@ -103,7 +104,10 @@ pub fn extend_record(
             return Record::Fork(at);
         }
         let Some((c, s)) = passing.pop() else {
-            if at < kept_end {
+            // the Worker's next change, and this box cannot take it (made by a
+            // newer version): what it takes away is not known, so nothing is
+            // served from the record before it
+            if at < kept_end || live_here.iter().any(|s| !not_yet(s) && ck.placed_next(s)) {
                 return Record::Stopped(at);
             }
             break;
@@ -153,7 +157,7 @@ pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung
         }
     }
     // The space identifier grants no override of the access record.
-    Signers { owner: *owner, root: None, devices }
+    Signers { owner: *owner, root: None, devices, left: Default::default() }
 }
 
 // a repository's thing id in its owner's access record: of its key, so

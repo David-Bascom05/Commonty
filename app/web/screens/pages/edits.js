@@ -4,7 +4,7 @@
 // never the edit), or that one of them can never be taken (that one is set aside
 // with its text). A lock empties all of it
 "use strict";
-import { change } from "./take.js";
+import { change } from "../../shared/editor/take.js";
 
 const EVERY = 3000;
 const MOST = 500;
@@ -22,11 +22,11 @@ const typedOn = (a, edit, was) => edit.do === "set_text" && a.block === edit.blo
 
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
-  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0;
+  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0, lost = false;
   const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside });
   let told = JSON.stringify(state());
   const tell = () => { const now = JSON.stringify(state()); if (now !== told) { told = now; show(state()); } };
-  const empty = () => { life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
+  const empty = () => { lost ||= queue.length > 0 || unwritten !== null || aside.length > 0; life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
   async function run() {
     while (queue.length || unwritten !== null) {
       const page = queue[0]?.page ?? unwritten;
@@ -65,14 +65,15 @@ export function sender(ask, show, later = setTimeout) {
   }
   return {
     flush,
-    // `on`: as what the page was drawn when the person did it; `was`: a block's text before it
-    push(page, edit, on, was) {
+    // `on`: as what the page was drawn when the person did it; `was`: a block's text before it;
+    // `apart`: never one with the edit before it (in a line with marks it says which letter is new)
+    push(page, edit, on, was, apart = false) {
       made++;
       const last = queue.length > going ? queue.at(-1) : null;
-      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block;
+      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block && last.edit.step === edit.step;
       // typing on at one place while nothing is taken: the newest text is enough. At
       // another place it is an edit of its own: as one, the text between was written anew
-      if (same && goesOn(last, was, edit.text)) last.edit = edit;
+      if (same && !apart && goesOn(last, was, edit.text)) last.edit = edit;
       else queue.push({ page, edit, on, was });
     },
     pages: () => [...new Set(queue.map((q) => q.page))],
@@ -85,9 +86,19 @@ export function sender(ask, show, later = setTimeout) {
     drop() { aside = []; tell(); },
     // at a lock: nothing a person wrote stays in the window
     empty() { empty(); tell(); },
+    // whether that took something with it that no page may have; asked once
+    lost() { const was = lost; lost = false; return was; },
   };
 }
 
+// what the line above a shared page says of words that do not go out: since when, and whether there is no room for them
+export function onlyHere(here) {
+  if (!here) return "";
+  const since = new Date(here.since), today = since.toDateString() === new Date().toDateString();
+  const at = since.toLocaleString(undefined, { ...(today ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+  return here.full ? `This space has no room for more changes. What you have written here since ${at} is kept on this device, and the others do not see it.`
+    : `What you have written here since ${at} is only on this device so far. The others see it as soon as it can be sent.`;
+}
 // what the line above the page says, or nothing. `held`: why the app takes no
 // edit now, when it does not
 export function unsaved({ waiting, unwritten, why }, held) {

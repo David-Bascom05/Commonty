@@ -5,6 +5,7 @@
 use crate::device::Device;
 use crate::signin::Speak;
 use crate::testing::*;
+use commonty_accounts::users::Users;
 use commonty_accounts::transport::{Answer, Http, Transport};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
@@ -22,6 +23,8 @@ const AWAY: u8 = 1;
 const DROPS: u8 = 2;
 const LATE: u8 = 3;
 const FAILS: u8 = 4;
+// the log alone gives no answer
+const NO_LOG: u8 = 5;
 
 struct Flaky {
     real: Http,
@@ -44,6 +47,7 @@ impl Transport for Flaky {
             // cut off part way through its answer
             DROPS => return Ok(Answer { status: 200, body: br#"{"entries":["#.to_vec() }),
             FAILS => return Ok(Answer { status: 503, body: br#"{"error":"try later"}"#.to_vec() }),
+            NO_LOG if path.starts_with("/v1/log") => return Err("connection reset".into()),
             LATE => {
                 let held = self.released.0.lock().unwrap();
                 drop(self.released.1.wait_while(held, |r| !*r).unwrap());
@@ -211,7 +215,33 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     net.set(AWAY);
     drop(phone);
     let phone = w.device_over("phone", net.clone());
+    let lefts = |d: &Device| d.lefts.load(Ordering::SeqCst);
     let before = phone.users_answered();
+    // no answer, one cut off, a service that fails: nothing the device keeps goes
+    for mode in [DROPS, FAILS, AWAY] {
+        net.set(mode);
+        phone.lock(Why::Asked);
+        phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap();
+        assert_eq!(lefts(&phone), 0, "not reachable: nothing deleted ({mode})");
+    }
+    // a member's mail key is answered and the log is not: that says nothing
+    // of this device, which is asked about until the log is read
+    net.set(NO_LOG);
+    let david = laptop.account_key().unwrap();
+    let key = || phone.users().unwrap().verified_mail_key(&laptop.fresh_state().unwrap(), &david);
+    assert!(!key().is_err_and(|e| Users::unreachable(&e)), "answered, whatever it says");
+    let waits = Mutex::new(0);
+    let asked = phone.confirm_standing(before, &|_| {
+        let mut waits = waits.lock().unwrap();
+        *waits += 1;
+        if *waits == 4 {
+            phone.lock(Why::Asked);
+        }
+    }, &|_| {});
+    assert_eq!((asked, *waits.lock().unwrap()), (false, 4), "asked on");
+    assert_eq!((phone.users_answered(), lefts(&phone)), (before, 0));
+    net.set(AWAY);
+    assert!(key().is_err_and(|e| Users::unreachable(&e)), "no answer is told apart");
     phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap();
     // the service is back, and the first to hear from it is not the asking
     net.set(UP);
@@ -219,6 +249,13 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     assert!(phone.users_answered() > before);
     assert!(!phone.confirm_standing(before, &|_| {}, &|_| {}), "a removed device is found removed");
     assert!(phone.session().is_none(), "a removed device locks");
+    assert_eq!(lefts(&phone), 1, "the late answer: what it kept goes");
+    // found at the unlock itself, with no sync at all
+    drop(phone);
+    let phone = w.device_over("phone", net.clone());
+    assert!(phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap_err().contains("removed"));
+    assert_eq!((lefts(&phone), phone.session()), (1, None));
+    assert_eq!(lefts(&laptop), 1, "its own setting up, and nothing since");
 }
 
 // A sync under a service that gives no answer, in each way it can: with the log

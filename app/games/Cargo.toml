@@ -26,6 +26,9 @@ getrandom = "0.2"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# a world from another host laid out again (games_worlds.rs), as the runner
+# reads them
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 # the covers, from the one host they come from (games_covers.rs)
 ureq = { version = "3", default-features = false, features = ["rustls"] }

@@ -41,9 +41,9 @@ test("the eyedropper takes exactly the clicked pixel: zoomed, moved, turned, fli
 
 test("the device is asked for the colours as the photo is adjusted now", async () => {
   const said = [];
-  const recipe = { ...plain(), brightness: 0.4, warmth: -0.1, turns: 1 };
+  const recipe = { ...plain(), brightness: 0.4, warmth: -0.1, turns: 1, filter: { name: "Mono", strength: 0.5 } };
   await seenPixels({ id: "a", recipe }, async (_, { action }) => { said.push(action); return device(action.x, action.y); }).get(70, 5);
-  assert.deepEqual(said, [{ do: "pixels", id: "a", x: 1, y: 0, look: { brightness: 0.4, contrast: 0, warmth: -0.1, saturation: 0 } }]);
+  assert.deepEqual(said, [{ do: "pixels", id: "a", x: 1, y: 0, look: { brightness: 0.4, contrast: 0, warmth: -0.1, saturation: 0, filter: { name: "Mono", strength: 0.5 } } }]);
 });
 
 test("the glass is turned as the photo is", () => {

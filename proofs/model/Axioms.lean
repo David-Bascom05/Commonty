@@ -1,3 +1,4 @@
+import Records
 import CI
 import Control
 import Storage
@@ -66,6 +67,10 @@ import Passwords
 #print axioms Storage.GC.sweep_safe
 #print axioms Storage.GC.kept_refs_stored
 #print axioms Storage.GC.naive_gc_loses_chunk
+#print axioms Storage.BackupGC.sweep_safe
+#print axioms Storage.BackupGC.backups_stored
+#print axioms Storage.BackupGC.recently_deleted_restorable
+#print axioms Storage.BackupGC.crashed_upload_resumes
 #print axioms Storage.KeyHierarchy.epoch_secrecy
 #print axioms Storage.KeyHierarchy.accepted_after_removal
 #print axioms Storage.KeyHierarchy.readable_steps
@@ -618,7 +623,7 @@ import Passwords
 #print axioms Compute.Placement.others_genuine_and_willing
 #print axioms Compute.Placement.leaving_takes_nothing
 #print axioms Compute.Placement.pins_stay_under_cap
-#print axioms Compute.Placement.fleet_keeps_forty_percent
+#print axioms Compute.Placement.half_stays_unreserved
 #print axioms Compute.Isolation.always_isolated
 #print axioms Compute.Isolation.allowed_only_public
 #print axioms Compute.Placement.chip_ins_within_allowance
@@ -638,6 +643,17 @@ import Passwords
 #print axioms Storage.LocalRead.read_finishes
 #print axioms Storage.LocalRead.never_stuck
 #print axioms Storage.LocalRead.old_read_starves
+#print axioms Records.removed_no_effect
+#print axioms Records.accepted_stays
+#print axioms Records.merge_any_order
+#print axioms Records.checkpoint_eq_live
+#print axioms Records.checkpoint_eq_latest
+#print axioms Records.latest_one
+#print axioms Records.deletes_only_covered
+#print axioms Records.covered_and_rest
+#print axioms Records.uncovered_saw_settled
+#print axioms Records.number_past_seen
+#print axioms Records.forgotten_stays_forgotten
 #print axioms Accounts.Limited.key_within_maker
 #print axioms Accounts.Limited.maker_holds
 #print axioms Accounts.Limited.maker_gone

@@ -8,7 +8,12 @@
 
 import { el, icon, wrapTab } from "./dom.js";
 
-export function popup({ title, body, foot = null, className = "", onclose = null }) {
+// whether one may open now (app.js: not once the app is locked); `anytime`
+// for what must be answered even then
+let may = () => true;
+export function onlyWhile(f) { may = f; }
+
+export function popup({ title, body, foot = null, className = "", onclose = null, anytime = false }) {
   let open = true;
   const back = document.activeElement;
   const close = () => {
@@ -26,7 +31,7 @@ export function popup({ title, body, foot = null, className = "", onclose = null
     // the topmost popup alone answers
     if ([...document.querySelectorAll(".c-veil")].pop() !== veil) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
-    if (e.key === "Tab" && (veil.contains(document.activeElement) || document.activeElement === document.body)) wrapTab(e, box);
+    if (e.key === "Tab" && !document.activeElement?.closest(".c-layer") && (veil.contains(document.activeElement) || document.activeElement === document.body)) wrapTab(e, box);
   };
   const box = el("section", { className: `c-popup ${className}`.trim(), role: "dialog", ariaModal: "true", ariaLabel: title },
     el("header", { className: "c-popup-head" },
@@ -35,20 +40,24 @@ export function popup({ title, body, foot = null, className = "", onclose = null
     el("div", { className: "c-popup-body" }, body),
     foot ? el("footer", { className: "c-popup-foot" }, foot) : null);
   const veil = el("div", { className: "c-veil", onmousedown: (e) => { if (e.target === veil) close(); } }, box);
+  if (!anytime && !may()) { queueMicrotask(close); return { el: box, close }; }
   (document.getElementById("view") ?? document.body).append(veil);
   document.addEventListener("keydown", keys, true);
   (box.querySelector("[autofocus]") ?? box.querySelector("input, button:not(.c-popup-x)"))?.focus();
   return { el: box, close };
 }
 
-// a question in a popup: `yes` runs on the danger button, then it closes
-export function confirmPopup({ title, text, yes, danger = true, onyes, onclose = null }) {
+// a question in a popup: `yes` runs on the danger button, then it closes. `safe`: Cancel has the
+// focus, for what cannot be had back. In place of the window's own confirm(), whose answer the app's
+// window gives as a promise, so that what stands after it goes on without one
+export function confirmPopup({ title, text, yes, danger = true, safe = false, onyes, onclose = null, anytime = false }) {
+  const no = el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() });
   const go = el("button", { type: "button", className: `c-btn ${danger ? "danger" : "primary"}`, text: yes, onclick: async () => {
     go.disabled = true;
     try { await onyes(); p.close(); } catch { go.disabled = false; }
   } });
-  const p = popup({ title, className: "small", onclose, body: el("p", { className: "c-popup-text", text }),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), go] });
-  go.focus();
+  const p = popup({ title, className: "small", onclose, anytime, body: el("p", { className: "c-popup-text", text }),
+    foot: [no, go] });
+  (safe ? no : go).focus();
   return p;
 }

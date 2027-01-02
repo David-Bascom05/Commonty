@@ -2,6 +2,7 @@
 // never by code of ours. Every call runs in the repository git started the
 // helper for (GIT_DIR is in the environment), or in `dir` when given.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -61,6 +62,10 @@ impl Git {
         // never ask anyone anything
         c.env("GIT_TERMINAL_PROMPT", "0");
         c
+    }
+
+    pub(crate) fn lines(&self, args: &[&str]) -> Result<Vec<String>, String> {
+        Ok(self.out(args)?.lines().map(str::to_string).collect())
     }
 
     fn out(&self, args: &[&str]) -> Result<String, String> {
@@ -137,42 +142,69 @@ impl Git {
         Ok(())
     }
 
+    // Everything `want` reaches and `have` does not, one to a line with its
+    // path, in the order a new device can use it while it comes (early.rs):
+    // the commits, every folder's list of what is pushed, its small files from
+    // the smallest on (the README before them), older folders, then the rest.
+    // git's own order is by folder, a large file before the next folder's list
+    fn in_order(&self, want: &[String], have: &[String]) -> Result<Vec<u8>, String> {
+        let text: String = want.iter().map(|w| format!("{w}\n")).chain(have.iter().map(|h| format!("^{h}\n"))).collect();
+        let listed = self.fed(&["rev-list", "--objects", "--stdin"], text.into_bytes())?;
+        let mut rank: HashMap<Vec<u8>, (u8, u64)> = HashMap::new();
+        for w in want {
+            rank.entry(w.clone().into_bytes()).or_insert((0, 0));
+            // what is no commit has no folders
+            if let Ok(root) = self.fed(&["rev-parse", "--verify", "--quiet", &format!("{w}^{{tree}}")], vec![]) {
+                rank.entry(root.trim_ascii().to_vec()).or_insert((1, 0));
+                for e in self.fed(&["ls-tree", "-r", "-t", "-l", "-z", w], vec![])?.split(|b| *b == 0) {
+                    // <mode> <kind> <id> <size>\t<path>
+                    let Some(tab) = e.iter().position(|b| *b == b'\t') else { continue };
+                    let mut f = e[..tab].split(|b| *b == b' ').filter(|w| !w.is_empty());
+                    let (Some(kind), Some(id)) = (f.nth(1), f.next()) else { continue };
+                    let size = f.next().and_then(|n| std::str::from_utf8(n).ok()?.parse().ok()).unwrap_or(0);
+                    let readme = e[tab + 1..].get(..6).is_some_and(|n| n.eq_ignore_ascii_case(b"readme"));
+                    rank.entry(id.to_vec()).or_insert(if kind == b"tree" { (1, 0) } else { (if readme || size <= 256 << 10 { 2 } else { 4 }, if readme { 0 } else { size + 1 }) });
+                }
+            }
+        }
+        let id = |line: &[u8]| line.split(|b| *b == b' ').next().unwrap_or_default().to_vec();
+        let lines: Vec<&[u8]> = listed.split(|b| *b == b'\n').filter(|l| !l.is_empty()).collect();
+        // of the rest a commit is told by having no path, folders are asked for
+        let rest: Vec<Vec<u8>> = lines.iter().filter(|l| l.contains(&b' ')).map(|l| id(l)).filter(|i| !rank.contains_key(i)).collect();
+        let kinds = self.fed(&["cat-file", "--batch-check=%(objecttype)"], rest.iter().flat_map(|i| [&i[..], b"\n"].concat()).collect())?;
+        for (i, kind) in rest.into_iter().zip(kinds.split(|b| *b == b'\n')) {
+            rank.insert(i, if kind == b"blob" { (5, 0) } else { (3, 0) });
+        }
+        let mut lines: Vec<((u8, u64), &[u8])> = lines.into_iter().map(|l| (rank.get(&id(l)).copied().unwrap_or((0, 0)), l)).collect();
+        // among the like, as git had them
+        lines.sort_by_key(|(r, _)| *r);
+        Ok(lines.into_iter().flat_map(|(_, l)| [l, b"\n"].concat()).collect())
+    }
+
+    // what git answers to `input`, written while it is read
+    pub(crate) fn fed(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, String> {
+        let mut child = self.cmd().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("git: {e}"))?;
+        let mut to = child.stdin.take().ok_or("git: no input")?;
+        let o = std::thread::scope(|s| {
+            // one that stops reading says why itself
+            s.spawn(move || { let _ = to.write_all(&input); });
+            child.wait_with_output()
+        })
+        .map_err(|e| e.to_string())?;
+        if o.status.success() { Ok(o.stdout) } else { Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim())) }
+    }
+
     // A pack of what `want` reaches and `have` does not, in memory: whole,
     // never thin, so it opens on its own. With its object count.
     pub fn pack(&self, want: &[String], have: &[String]) -> Result<(Vec<u8>, u32), String> {
-        let mut child = self
-            .cmd()
-            .args(["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("git: {e}"))?;
-        {
-            // git reads every line before it writes the pack
-            let mut i = child.stdin.take().ok_or("git pack-objects: no input")?;
-            let mut text = String::new();
-            for w in want {
-                text.push_str(&format!("{w}\n"));
-            }
-            for h in have {
-                text.push_str(&format!("^{h}\n"));
-            }
-            i.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-        }
-        let o = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !o.status.success() {
-            return Err(format!(
-                "git pack-objects: {}",
-                String::from_utf8_lossy(&o.stderr).trim()
-            ));
-        }
-        let head = o.stdout.get(..12).ok_or("git pack-objects wrote no pack")?;
+        let objects = self.in_order(want, have)?;
+        let pack = self.fed(&["pack-objects", "--stdout", "-q", "--delta-base-offset"], objects)?;
+        let head = pack.get(..12).ok_or("git pack-objects wrote no pack")?;
         if &head[..4] != b"PACK" {
             return Err("git pack-objects wrote something else".into());
         }
         let n = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
-        Ok((o.stdout, n))
+        Ok((pack, n))
     }
 
     // a pack taken into the repository by git, which checks every object

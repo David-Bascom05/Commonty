@@ -58,7 +58,8 @@ fn all_scripts() -> String {
 }
 
 // the page's one frame, for mail, is sandboxed with nothing allowed and none
-// of the page's code loosens it; the page is one document, index.html
+// of the page's code loosens it; the page is one document, index.html. A TV
+// has a page of its own (docs/design/tv.md)
 #[test]
 fn the_mail_frame_holds() {
     let web = place("COMMONTY_APP_WEB", "../web");
@@ -77,7 +78,18 @@ fn the_mail_frame_holds() {
     }
     let mut found = Vec::new();
     pages(&web, &mut found);
-    assert_eq!(found, vec![web.join("index.html")], "index.html is the only page");
+    found.sort();
+    assert_eq!(found, vec![web.join("index.html"), web.join("tv.html")], "index.html is the only page, and a TV's its own");
+    // a TV shows no mail: its page has no frame at all, one script, from a
+    // file, and neither it nor what its script is made of makes a frame
+    let tv = fs::read_to_string(web.join("tv.html")).expect("tv.html");
+    assert_eq!((tv.matches("<script").count(), tv.matches("<iframe").count()), (1, 0));
+    assert!(tv.contains("<script type=\"module\" src=\"screens/tv/tv.js\"></script>"));
+    for (name, text) in all.iter().filter(|(n, _)| n.starts_with("screens/tv/")) {
+        for bad in ["iframe", "innerHTML", "insertAdjacentHTML", "srcdoc", "document.write", "/app.js"] {
+            assert!(!text.contains(bad), "{name} has {bad}");
+        }
+    }
 }
 
 // the isolation frame passes exactly the window's commands
@@ -96,6 +108,11 @@ fn the_isolation_hook_passes_the_commands_only() {
         .filter(|s| !s.is_empty())
         .collect();
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
+    // and one thing that is none: Tauri's fetch of a large answer, without
+    // which a phone's long lists stay empty
+    assert!(text.contains("const largeAnswer = \"plugin:__TAURI_CHANNEL__|fetch\";"));
+    assert!(text.contains("if (!payload || !(allowed.has(payload.cmd) || payload.cmd === largeAnswer)) {"));
+    assert_eq!(text.matches("plugin:").count(), 1, "no other plugin");
 }
 
 // every secret field (the device PIN to unlock or asked again, a password,
@@ -127,7 +144,8 @@ fn secret_fields_are_only_taken() {
     }
     // the lock card takes the PIN in the call to its caller's unlock itself,
     // and the lock screen sends what it is given
-    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("const asks = needsPin() && label !== null;"));
+    assert!(text.contains("const call = unlock(asks ? take(id) : null);"));
     assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
@@ -246,7 +264,13 @@ fn no_screens_css_reaches_outside_its_screen() {
                         if depth == 0 { break; }
                     }
                     if !p.starts_with('@') {
-                        out.extend(p.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+                        // a comma in brackets, as in `:is(.a, .b)`, ends no selector
+                        let mut inside = 0;
+                        let parts = p.split(|c| {
+                            inside += i32::from("([".contains(c)) - i32::from(")]".contains(c));
+                            c == ',' && inside == 0
+                        });
+                        out.extend(parts.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
                     }
                 }
                 '}' => prelude.clear(),
@@ -325,4 +349,34 @@ fn no_screens_css_reaches_outside_its_screen() {
     assert!(new.is_empty(), "these rules can reach other screens' elements (scope them under the screen's own class): {new:?}");
     let gone: Vec<&(String, String)> = allowed.iter().filter(|a| !reaching.contains(a)).collect();
     assert!(gone.is_empty(), "no longer reaching, take them off the list: {gone:?}");
+}
+
+// An app's settings live inside the app (David, on 0.14): Commonty's Settings has no tab per
+// app, and no screen outside settings/ sends the person to one. An old address with such a tab
+// leads to the app's own page (settings.js does that). Projects' own page is being built in
+// another branch: until it lands its tab is the one left, and this list is where it comes off.
+#[test]
+fn no_app_has_a_tab_in_commonty_settings() {
+    const APPS: [&str; 11] = ["music", "movies", "pages", "dictation", "passwords", "photos", "mail", "files", "games", "git", "projects"];
+    const UNTIL_ITS_OWN_PAGE: [&str; 0] = [];
+    let mut found: Vec<String> = vec![];
+    for (name, text) in scripts() {
+        if name.ends_with(".test.mjs") { continue; }
+        for app in APPS.iter().filter(|a| !UNTIL_ITS_OWN_PAGE.contains(a)) {
+            // a file of settings/ named for an app
+            if name == format!("screens/settings/{app}.js") { found.push(format!("{name}: a file of Settings for {app}")); }
+            for line in text.lines() {
+                let tab = line.contains(&format!("tab: \"{app}\"")) || line.contains(&format!("tab: '{app}'"));
+                // a screen outside settings/ that opens Settings on an app's tab
+                if !name.starts_with("screens/settings/") && tab && (line.contains("go(\"settings\"") || line.contains("go('settings'")) {
+                    found.push(format!("{name}: sends to the {app} tab of Settings: {}", line.trim()));
+                }
+                // a tab added to Settings for an app
+                if name == "screens/settings/settings.js" && line.contains("tabs.push(") && line.contains(&format!("key: \"{app}\"")) {
+                    found.push(format!("{name}: a tab for {app}"));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "an app's settings are the app's own page (screens/appsettings.js), not a tab of Commonty's Settings: {found:#?}");
 }

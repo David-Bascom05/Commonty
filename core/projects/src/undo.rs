@@ -44,10 +44,10 @@ pub(crate) struct Undo {
 }
 
 /// Not a person's change to take back: looks at things (a note read by
-/// opening it too), timers, and a new team
+/// opening it too, how a list is shown), timers, and a new team
 fn passes(what: &str, a: &Value) -> bool {
     let read = what == "note" && a.get("action").and_then(|x| x.as_str()) == Some("read");
-    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "followGit" | "mergedHere" | "timerStart")
+    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "followGit" | "mergedHere" | "timerStart" | "shape")
 }
 
 /// Actions that change the person's own file
@@ -57,7 +57,7 @@ fn yours(what: &str) -> bool {
 
 /// What undo puts back of the person's own file: not the notes themselves
 fn slim(p: &Personal) -> Personal {
-    Personal { v: p.v, subs: p.subs.clone(), projects: p.projects.clone(), inbox: vec![], state: p.state.clone(), settings: p.settings.clone(), timers: Default::default(), views: p.views.clone() }
+    Personal { v: p.v, subs: p.subs.clone(), projects: p.projects.clone(), state: p.state.clone(), settings: p.settings.clone(), views: p.views.clone(), ..Default::default() }
 }
 
 /// The field whose first write makes a record, and the one that takes it away
@@ -234,7 +234,7 @@ impl Workspace {
                 }
                 // one never chosen before was the other way: written, as an
                 // entry taken out would come back from another device
-                let old = b.get(id).cloned().unwrap_or(crate::notify::Sub { on: !s.on, manual: s.manual, at: s.at });
+                let old = b.get(id).cloned().unwrap_or(crate::notify::Sub { on: !s.on, ..s.clone() });
                 mine.insert(id.clone(), crate::notify::Sub { at: now.max(s.at + 1), ..old });
             }
         }

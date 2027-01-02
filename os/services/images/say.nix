@@ -15,6 +15,18 @@ use: ''
     mv "$builds/${use}-$1.json.new" "$builds/${use}-$1.json"
     if [ "$2" = ready ]; then touch "$builds/${use}-$1.ready"; fi
   }
+  # whether a build taking $1 GiB may start: computers running on the box
+  # keep their memory, and the build waits (one GiB over, for the rest)
+  room() {
+    systemctl is-active --quiet 'commonty-computer-*.service' 2>/dev/null || return 0
+    local k v _
+    while read -r k v _; do
+      if [ "$k" = MemAvailable: ]; then
+        (( v >= ($1 + 1) * 1048576 ))
+        return
+      fi
+    done < "''${MEMINFO:-/proc/meminfo}"
+  }
   kept() {
     if [ -e "$builds/${use}-$1.ready" ]; then
       say "$1" ready "a newer build: $3"

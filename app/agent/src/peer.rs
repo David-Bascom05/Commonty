@@ -396,12 +396,118 @@ pub fn chain(pid: u32) -> Vec<Proc> {
     out
 }
 
+// the browsers the extension is made for, by the file each runs as
+const BROWSERS: &[&str] = &[
+    "chrome", "google chrome", "chromium", "chromium-browser", "msedge", "microsoft edge", "microsoft-edge", "brave", "brave browser", "brave-browser", "firefox", "firefox-bin", "firefox-esr",
+];
+
+/// Where a chain is our own command started by a browser itself: the
+/// browser. Stricter than `choose`, which looks past shells and launchers: a
+/// script that a browser starts, another extension's host, is not the browser
+fn browser_in(chain: &[Proc], ours: &dyn Fn(&Proc) -> bool) -> Option<usize> {
+    let (host, parent) = (chain.first()?, chain.get(1)?);
+    (matches!(base(host).as_str(), "commonty" | "commonty-cli") && ours(host) && !root(parent) && BROWSERS.contains(&base(parent).as_str())).then_some(1)
+}
+
+/// The browser that started this caller as its extension's host
+/// (docs/design/extension.md, Safety), or None
+pub fn browser(pid: u32) -> Option<Program> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut c = chain(pid);
+    #[cfg(windows)]
+    if c.get(1).is_some_and(|shell| c.first().is_some_and(|host| is_cmd(&shell.exe.to_string_lossy(), &system_root()) && command_line(shell).is_some_and(|l| starts_only(&l, &host.exe, &system_root())))) {
+        c.remove(1);
+    }
+    let k = known();
+    identity(&c[browser_in(&c, &|p| k.plumbing(p))?])
+}
+
+/// Whether the system shell's whole command line is a Chromium browser's own start of
+/// `host` for our extension (its launch_context_win.cc): on Windows it starts
+/// a host through a shell, with a pipe on each side. A shell with anything else
+/// to do, another extension's script, is not the browser
+#[cfg(any(windows, test))]
+fn starts_only(line: &str, host: &Path, root: &str) -> bool {
+    let host = host.to_string_lossy();
+    let after = |s: &str, p: &str| s.get(..p.len()).is_some_and(|b| b.eq_ignore_ascii_case(p)).then(|| s[p.len()..].to_string());
+    let run = || {
+        // nothing but the shell itself before: `cmd.exe /c other.exe /d /s /c "` runs the other
+        let (shell, rest) = line.split_once(" /d /s /c \"")?;
+        if !is_cmd(shell, root) {
+            return None;
+        }
+        let rest = after(rest, &format!("\"{host}\"")).or_else(|| after(rest, &host))?;
+        let rest = after(&rest, &format!(" chrome-extension://{}/", crate::browser::CHROMIUM_ID))?;
+        let (window, pipes) = rest.split_once("\" < ")?;
+        let number = window.is_empty() || window.strip_prefix(" --parent-window=").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let (one, two) = pipes.split_once(" > ")?;
+        let of = |p: &str, way: &str| p.strip_prefix(r"\\.\pipe\chrome.nativeMessaging.")?.strip_prefix(way).filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit())).map(String::from);
+        Some(number && of(one, "in.")? == of(two.trim_end(), "out.")?)
+    };
+    run() == Some(true)
+}
+
+// the system's own shell, by its place under the system's folder ("" is none)
+#[cfg(any(windows, test))]
+fn is_cmd(exe: &str, root: &str) -> bool {
+    !root.is_empty() && ["System32", "SysWOW64"].iter().any(|d| exe.eq_ignore_ascii_case(&format!(r"{root}\{d}\cmd.exe")))
+}
+
+#[cfg(windows)]
+fn system_root() -> String {
+    std::env::var("SystemRoot").ok().filter(|r| Path::new(r).is_absolute()).unwrap_or_default()
+}
+
+// what a process of this user's was started with, as the system tells it
+#[cfg(windows)]
+fn command_line(p: &Proc) -> Option<String> {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(process: HANDLE, class: i32, out: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+    // ProcessCommandLineInformation: a UNICODE_STRING, its text in the same bytes
+    const COMMAND_LINE: i32 = 60;
+    #[repr(C)]
+    struct Text {
+        bytes: u16,
+        most: u16,
+        at: *const u16,
+    }
+    // whole words, so that `Text` lies right in it; a command line is 64 KB at most
+    let mut buf = vec![0u64; 9000];
+    let size = (buf.len() * 8) as u32;
+    // SAFETY: the handle is closed; the system writes at most `size` bytes
+    let r = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.pid).ok()?;
+        let r = NtQueryInformationProcess(h, COMMAND_LINE, buf.as_mut_ptr().cast(), size, std::ptr::null_mut());
+        let _ = CloseHandle(h);
+        r
+    };
+    if r != 0 {
+        return None;
+    }
+    // the same process still, not one that got its number since
+    read(p.pid).filter(|now| now.start == p.start)?;
+    // SAFETY: the system filled it in, and `buf` is right for it
+    let t = unsafe { &*buf.as_ptr().cast::<Text>() };
+    let (from, len) = (buf.as_ptr() as usize, usize::from(t.bytes) / 2);
+    let start = (t.at as usize).checked_sub(from).filter(|s| s % 2 == 0 && s + len * 2 <= size as usize)?;
+    // SAFETY: looked at just above: inside `buf`, and even
+    Some(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u16>().add(start / 2), len) }))
+}
+
 /// The program behind a caller, or None when the system will not say
 pub fn program(pid: u32) -> Option<Program> {
     let c = chain(pid);
     let k = known();
-    let i = choose(&c, &|p| k.plumbing(p))?;
-    let p = &c[i];
+    identity(&c[choose(&c, &|p| k.plumbing(p))?])
+}
+
+// a process as the program it is known as: its file's bytes, or itself
+fn identity(p: &Proc) -> Option<Program> {
     if !remembered(&p.exe, KERNEL_HANDLE) || !plain(p.pid) {
         return Some(Program { path: p.exe.clone(), digest: String::new(), process: Some(Process { pid: p.pid, start: p.start }) });
     }
@@ -654,6 +760,59 @@ mod tests {
 
     fn p(pid: u32, exe: &str) -> Proc {
         Proc { pid, ppid: pid - 1, start: 1000 - pid as u64, exe: PathBuf::from(exe), mine: true }
+    }
+
+    // extension.md, only_the_browser_itself: a browser counts for its
+    // extension only as our own command's direct parent
+    #[test]
+    fn windows_shell_is_the_browsers_only_where_it_starts_us_alone() {
+        let id = crate::browser::CHROMIUM_ID;
+        let host = Path::new(r"C:\Users\Ana M\AppData\Local\Commonty\bin\commonty.exe");
+        let line = |run: &str| format!(r#"C:\Windows\system32\cmd.exe /d /s /c "{run}" < \\.\pipe\chrome.nativeMessaging.in.a1b2 > \\.\pipe\chrome.nativeMessaging.out.a1b2"#);
+        let ours = format!(r#""{}" chrome-extension://{id}/ --parent-window=0"#, host.display());
+        let root = r"C:\WINDOWS";
+        assert!(starts_only(&line(&ours), host, root));
+        assert!(!starts_only(&line(&ours), host, ""));
+        assert!(starts_only(&line(&ours.to_uppercase().replace(&id.to_uppercase(), id).replace("CHROME-EXTENSION", "chrome-extension").replace("--PARENT-WINDOW", "--parent-window")), host, root));
+        for other in [
+            line(&format!(r"C:\other\host.bat chrome-extension://{id}/ --parent-window=0")),
+            line(&format!("C:\\other\\host.bat & {ours}")),
+            line(&format!("{ours} & C:\\other\\host.exe")),
+            line(&ours.replace(id, &"a".repeat(32))),
+            line(&ours).replace("in.a1b2", "in.ffff"),
+            line(&ours).replace("cmd.exe /d", "cmd.exe /c other.exe /d"),
+            line(&ours).replace("cmd.exe /d", r"cmd.exe /c C:\Windows\System32\cmd.exe /d"),
+            line(&ours).replace(r"C:\Windows\system32\cmd.exe", "cmd.exe"),
+            line(&ours).replace(r"C:\Windows\system32\cmd.exe", r"C:\other\cmd.exe"),
+            line(&ours).replace(r"C:\Windows", r"other.exe C:\Windows"),
+            format!(r#"C:\Windows\system32\cmd.exe /d /s /c "{ours}""#),
+            format!("cmd.exe /c {ours}"),
+            String::new(),
+        ] {
+            assert!(!starts_only(&other, host, root), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_browser_is_one_that_started_our_command_itself() {
+        let ours = |q: &Proc| !q.exe.starts_with("/tmp");
+        let chain = |exes: &[&str]| exes.iter().enumerate().map(|(i, e)| p(90 - i as u32, e)).collect::<Vec<_>>();
+        assert_eq!(browser_in(&chain(&["/home/a/.local/bin/commonty", "/opt/google/chrome/chrome", "/usr/bin/gnome-shell"]), &ours), Some(1));
+        assert_eq!(browser_in(&chain(&["C:\\p\\commonty-cli.exe", "C:\\p\\msedge.exe"]), &ours), Some(1));
+        for c in [
+            &["/home/a/.local/bin/commonty", "/bin/sh", "/opt/google/chrome/chrome"][..],
+            &["/home/a/.local/bin/commonty", "/usr/bin/python3", "/opt/google/chrome/chrome"],
+            &["/home/a/.local/bin/commonty", "/bin/bash"],
+            &["/home/a/.local/bin/commonty"],
+            &["/tmp/commonty", "/opt/google/chrome/chrome"],
+            &["/bin/sh", "/opt/google/chrome/chrome"],
+            &["/opt/google/chrome/chrome", "/opt/google/chrome/chrome"],
+        ] {
+            assert_eq!(browser_in(&chain(c), &ours), None, "{c:?}");
+        }
+        let mut others = chain(&["/home/a/.local/bin/commonty", "/opt/google/chrome/chrome"]);
+        others[1].mine = false;
+        assert_eq!(browser_in(&others, &ours), None, "another user's browser");
     }
 
     // the pure rule, every name taken as installed where it should be

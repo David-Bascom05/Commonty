@@ -3,8 +3,10 @@
 
 import { el, icon } from "../../kit/dom.js";
 
-// items: { label, icon, run, danger }, one with `choices` ([label, run]) beside
-// its label, { note, icon } for a line that only says something, "-" for a rule
+// items: { label, icon, run, danger }, a function that gives one as it is when the menu opens,
+// { note, icon } for a line that only says something, "-" for a rule. With `on()` a line is on
+// or off, and the menu stays as it is pressed unless it `shuts`. { choice, of: [[value, name]],
+// now(), pick(value) }: one of a few, side by side
 export function pageMenu(items) {
   const button = el("button", { type: "button", className: "pmenu-open", title: "Page menu", ariaLabel: "Page menu", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
   const shut = () => {
@@ -15,11 +17,26 @@ export function pageMenu(items) {
   const away = (e) => { if (!wrap.contains(e.target)) shut(); };
   const act = (run) => () => { shut(); button.focus(); run(); };
   const item = (props, run, ...inside) => el("button", { type: "button", role: "menuitem", tabIndex: -1, ...props, onclick: act(run) }, ...inside);
+  // (what is on may have been changed elsewhere)
+  const looks = [], fresh = () => looks.forEach((f) => f());
   const list = el("div", { className: "pmenu", role: "menu", ariaLabel: "Page menu", hidden: true }, ...items.filter(Boolean).map((i) => {
     if (i === "-") return el("hr", {});
+    if (typeof i === "function") {
+      const b = item({ className: "pmenu-item" }, () => i().run());
+      looks.push(() => { const now = i(); b.replaceChildren(icon(now.icon, 16), now.label); });
+      return b;
+    }
     if (i.note) return el("p", { className: "pmenu-note" }, icon(i.icon, 16), i.note);
-    if (i.choices) return el("div", { className: "pmenu-row", role: "group", ariaLabel: i.label }, icon(i.icon, 16), el("span", { text: i.label }),
-      ...i.choices.map(([label, run]) => item({ className: "pmenu-choice", text: label, ariaLabel: `${i.label} as ${label}` }, run)));
+    if (i.choice) return el("div", { className: "pmenu-choice", role: "group", ariaLabel: i.choice }, ...i.of.map(([v, name]) => {
+      const b = el("button", { type: "button", role: "menuitemradio", tabIndex: -1, className: v ? `as-${v}` : "", onclick: () => { i.pick(v); fresh(); } }, el("b", { text: "Ag", ariaHidden: "true" }), name); // drawn in its font
+      looks.push(() => { b.ariaChecked = String(i.now() === v); });
+      return b;
+    }));
+    if (i.on) {
+      const b = el("button", { type: "button", role: "menuitemcheckbox", tabIndex: -1, className: "pmenu-item", onclick: () => { if (i.shuts) { shut(); button.focus(); } i.run(); fresh(); } }, icon(i.icon, 16), i.label, el("span", { className: "pmenu-on", ariaHidden: "true" })); // a line of the menu
+      looks.push(() => { b.ariaChecked = String(i.on()); });
+      return b;
+    }
     return item({ className: `pmenu-item${i.danger ? " danger" : ""}` }, i.run, icon(i.icon, 16), i.label);
   }));
   const wrap = el("div", { className: "pmenu-wrap", onkeydown: (e) => {
@@ -30,6 +47,7 @@ export function pageMenu(items) {
   } }, button, list);
   button.onclick = () => {
     if (!list.hidden) { shut(); return; }
+    fresh();
     list.hidden = false;
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);

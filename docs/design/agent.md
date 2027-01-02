@@ -127,8 +127,9 @@ keeps that choice with the approval and the app answers within it alone
 Checks at the edge: repository names as git.md has them; refs as git's
 own rules and Commonty's (branches and tags only); Git LFS oids 64
 lowercase hex and sizes at most 5 GB; pack names as storage names them;
-file names as storage takes them, never under `mail/` or `git/` (the inbox's
-and the repositories' own files, reached only through those services);
+file names as storage takes them, and always the person's own: a name in a
+folder called like an app's is the person's folder (files.md, Names), so an
+app's own files are reached only through its service;
 mail ids as the inbox makes them; an address as mail.md takes one; text
 lengths bounded. Each frame is at most 1 MB, a request's JSON at most
 256 KB.
@@ -193,6 +194,10 @@ is not git's own plumbing or a shell:
   `launchd`, `explorer.exe`, a process of another user, or one it cannot
   read), the program is the highest shell it passed: a service's own shell,
   never every service of the session.
+- For Passwords the rule is another and stricter: only a known browser, and
+  only when it is itself the parent of our command, with nothing between
+  ([extension.md](extension.md)). Any other program is told to do it in the
+  app, and nobody is asked.
 
 A program is its file and that file's bytes: the path, and the SHA-256 of
 the executable the process runs (on Linux read through `/proc/<pid>/exe`,

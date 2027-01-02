@@ -30,7 +30,8 @@ const DIAL: Duration = Duration::from_secs(10);
 
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
-// serves (their accounts on the box list them). Anyone else is refused
+// serves (their accounts on the box list them), and the TVs those owners let
+// in, for storage requests alone. Anyone else is refused
 // before a frame arrives; a new device joins through the relay.
 pub struct BoxTrust {
     pub boxes: Arc<Roster>,
@@ -146,9 +147,19 @@ async fn serve_all_budget(
     budget: crate::resource::Budget,
 ) {
     while let Some(conn) = transport.accept().await {
+        // a TV asks for what it plays and speaks no other protocol, those
+        // added later with it (docs/design/tv.md)
+        if conn.peer().kind == Kind::Tv && conn.alpn() != ALPN {
+            conn.close("a TV only plays");
+            continue;
+        }
         // a key let in only because a private network carries it takes that
-        // protocol alone: never storage, the feed or converting
-        if commonty_network::only_network(conn.peer(), conn.alpn()) {
+        // protocol, and the two asks that check the asker against the
+        // networks' records themselves (compute_now.rs, game.rs): never
+        // storage, the feed or converting. A member's computers and the
+        // servers they play on may be on a box holding nothing of theirs
+        let by_network = conn.alpn() == crate::compute_now::ALPN || conn.alpn() == crate::game::ALPN;
+        if !by_network && commonty_network::only_network(conn.peer(), conn.alpn()) {
             conn.close("only the private networks for this key");
             continue;
         }

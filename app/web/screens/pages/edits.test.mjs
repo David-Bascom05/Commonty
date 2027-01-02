@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { change } from "./take.js";
-import { sender, unsaved } from "./edits.js";
+import { change } from "../../shared/editor/take.js";
+import { onlyHere, sender, unsaved } from "./edits.js";
 
 // an app with one page's edits: `mode` says what it does with the next command
 function app() {
@@ -215,6 +215,17 @@ test("what no page took is held until the person takes it, or a lock", async () 
   }
 });
 
+test("what a lock took with it is said once, and nothing when all was taken", async () => {
+  for (const [mode, lost] of [["ok", false], ["behind", true], ["full", true], ["locked", true]]) {
+    const a = app();
+    a.mode = mode;
+    a.s.push("p", text("1", "words"), undefined, "");
+    await a.s.flush();
+    a.s.empty();
+    assert.deepEqual([a.s.lost(), a.s.lost()], [lost, false], mode);
+  }
+});
+
 test("a lock lets go of an answer that never came, or comes late", async () => {
   const sent = [], answers = [];
   const s = sender((c) => { sent.push(c.edits.map((e) => e.text)); return new Promise((ok) => answers.push(() => ok({ done: c.edits.length }))); }, () => {}, () => 1);
@@ -234,4 +245,19 @@ test("a lock lets go of an answer that never came, or comes late", async () => {
   answers[2]();
   await after;
   assert.deepEqual([sent, s.pending()], [[["a"], ["b"], ["bc"]], false]);
+});
+
+test("in a line with marks each letter goes by itself", async () => {
+  const a = app();
+  a.s.push("p", text("b", "xa"), 1, "x", true);
+  a.s.push("p", text("b", "xab"), 1, "xa", true);
+  await a.s.flush();
+  assert.deepEqual(a.took, ["p set_text b xa", "p set_text b xab"]);
+});
+
+test("words that are only on this device are said, with the time", () => {
+  assert.equal(onlyHere(undefined), "");
+  assert.match(onlyHere({ since: Date.now(), full: false }), /since \d.*only on this device so far/);
+  assert.match(onlyHere({ since: 0, full: true }), /no room for more changes/);
+  assert.match(onlyHere({ since: 0, full: false }), /1970|Jan|1/);
 });

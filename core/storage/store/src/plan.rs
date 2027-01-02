@@ -23,6 +23,8 @@ struct Ctx {
     cache: PathBuf,
     renamed: crate::client::Renamed,
     reader: crate::shared::RefReader,
+    dir: Dir,
+    here: Arc<super::here::Here>,
 }
 
 impl Drop for Ctx {
@@ -46,6 +48,8 @@ struct PlanChunk {
 pub struct FilePlan {
     chunks: Vec<PlanChunk>,
     ctx: Arc<Ctx>,
+    // whether its chunks stay on the device once read (here.rs)
+    stays: bool,
 }
 
 impl Drop for FilePlan {
@@ -138,7 +142,9 @@ impl FilePlan {
 
     // `out`: exactly the chunk's length
     fn chunk(&self, c: &PlanChunk, out: &mut [u8]) -> Result<(), Error> {
-        let mut sealed = match self.cached(c) {
+        let on_disk = self.cached(c);
+        let sent = on_disk.is_none();
+        let mut sealed = match on_disk {
             Some(b) => b,
             None => {
                 let stripe = c.stripe.as_ref().ok_or_else(|| Error::NotUploaded(hex(&c.bundle)[..12].to_string()))?;
@@ -150,11 +156,20 @@ impl FilePlan {
                 }
             }
         };
-        crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, out)
+        // opening it decrypts in place: what stays is the bytes as they came
+        let stays = (sent && self.stays).then(|| sealed.clone());
+        crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, out)?;
+        if let Some(b) = stays {
+            self.ctx.here.lately(&self.ctx.dir, &c.id, &b);
+        }
+        Ok(())
     }
 
     fn cached(&self, c: &PlanChunk) -> Option<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
+        if let Some(b) = self.ctx.here.get(&self.ctx.dir, &c.id, c.sealed as u64) {
+            return Some(b);
+        }
         let mut f = crate::client::cached_file(&self.ctx.cache, &self.ctx.renamed, &c.bundle).ok()?;
         if f.metadata().ok()?.len() < c.offset.saturating_add(c.sealed as u64) {
             return None;
@@ -173,6 +188,8 @@ impl Client {
             cache: self.dir.join("cache"),
             renamed: self.renamed.clone(),
             reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()),
+            dir: self.dir.clone(),
+            here: self.here.clone(),
         })
     }
 
@@ -198,7 +215,7 @@ impl Client {
                 stored: rec.state == BundleState::Stored,
             });
         }
-        Ok(FilePlan { chunks, ctx: ctx.clone() })
+        Ok(FilePlan { chunks, ctx: ctx.clone(), stays: self.stays(v) })
     }
 
     /// Where `name`'s current version is and what opens it, for reads with
@@ -221,7 +238,7 @@ impl Client {
         let mut stripes = HashMap::new();
         let mut out = Plans::default();
         for (v, conflict) in self.cat.index.listing(&BTreeSet::new()) {
-            if conflict || v.deleted || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
+            if conflict || v.deleted || is_folder_entry(&v.path) || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
                 continue;
             }
             if let Ok(p) = self.file_plan(v, &ctx, &mut stripes) {

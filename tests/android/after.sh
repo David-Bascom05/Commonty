@@ -59,13 +59,12 @@ say "after: signed up and on Home"
 # the phone locked and unlocked: the app locks with it, and opens with one tap
 unlock_phone() {
   $adb shell input keyevent KEYCODE_SLEEP
-  asleep() { ! awake_power; }
+  asleep() { not_dumped "mWakefulness=Awake" power; }
   most=30 until_ok "the emulator asleep" asleep
   $adb shell input keyevent KEYCODE_WAKEUP
-  lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+  lock_screen() { awake_power && dumped "isKeyguardShowing=true" window; }
   most=30 until_ok "the lock screen" lock_screen
-  $adb shell input keyevent KEYCODE_MENU
-  most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
+  most=30 until_ok "the PIN pad" pin_pad
   $adb shell input text 1111
   $adb shell input keyevent KEYCODE_ENTER
   most=30 until_ok "the emulator unlocked" awake

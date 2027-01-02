@@ -1,8 +1,11 @@
 //! Closing, quitting or locking: the window hands over what was typed last.
 //! While it holds something that could not be saved, it asks first. Asked for again while that
 //! question is open, it goes ahead: a window that answers nothing never
-//! keeps the app open
+//! keeps the app open. Nobody is there to be asked when the computer or the
+//! phone locks: that hands over too, and then locks whatever was answered
+use commonty_app_device::device::Device;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use tauri::Manager;
 
 pub struct Leaving {
     holds: AtomicBool,
@@ -50,21 +53,43 @@ impl Leaving {
     }
 }
 
+// The window is asked for what was typed last; `covered`: and shows nothing
+// from here on. What says that it is handed over; None: locked already, or no
+// window. Waited for off the main thread, which the window needs
+fn ending(app: &tauri::AppHandle, covered: bool) -> Option<(tauri::WebviewWindow, impl Fn() -> bool)> {
+    app.state::<Device>().sitting()?;
+    let w = app.get_webview_window("main")?;
+    let before = LEAVING.sent.load(SeqCst);
+    let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-ending', {{ detail: {{ covered: {covered} }} }}));"));
+    Some((w, move || LEAVING.sent.load(SeqCst) != before))
+}
+
+/// The computer or the phone locks: so does the app, once what was typed last
+/// is on this device's disk, and after 2 s in any case. Locked when it
+/// returns: what holds the computer awake for it lets go then
+#[cfg(not(target_os = "ios"))]
+pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why) {
+    let device = app.state::<Device>();
+    let sitting = device.sitting();
+    match (sitting, ending(app, true)) {
+        (Some(s), Some((_, handed))) => device.lock_after(s, why, handed),
+        // another call is at it: this one waits for the keys to be gone too
+        (Some(s), None) => device.lock_after(s, why, || true),
+        (None, _) => device.lock(why),
+    }
+}
+
 /// Hands over what was typed last, then whether the person is asked first;
 /// `what` is "lock", "close" or "quit". A locked app holds nothing. Off the
 /// main thread: it waits for the window, 2.5 s at most
 #[cfg(desktop)]
 pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
-    use tauri::Manager;
-    let open = app.state::<commonty_app_device::device::Device>().sitting().is_some();
-    if LEAVING.sure.swap(false, SeqCst) || !open {
+    if LEAVING.sure.swap(false, SeqCst) {
         return false;
     }
-    let Some(w) = app.get_webview_window("main") else { return false };
-    let before = LEAVING.sent.load(SeqCst);
-    let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-ending'));");
+    let Some((w, handed)) = ending(app, false) else { return false };
     for _ in 0..250 {
-        if LEAVING.sent.load(SeqCst) != before {
+        if handed() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));

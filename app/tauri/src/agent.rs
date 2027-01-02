@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use crate::agent_kept;
-use commonty_app_device::device::Device;
+use commonty_app_device::device::{persons_file, persons_files, Device};
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -311,6 +311,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
+            Service::Passwords => passwords(&self.app, &device, req, confirm),
         }
     }
 
@@ -371,11 +372,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Mail => "mail",
         Service::Photos => "photos",
         Service::Computers => "computers",
+        Service::Passwords => "passwords",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -468,53 +470,120 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what a program may name in Files: never the inbox's, the repositories',
-// Projects' or Music's own files
-fn listable(name: &str) -> bool {
-    !(name.starts_with("git/") || commonty_app_core::apps::hidden_from_files(name))
-}
-
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
-    // the protocol took the name only in its clean form (proto.rs, `file_name`)
-    if let Request::FilesGet { name } | Request::FilesPut { name, .. } | Request::FilesDelete { name } = &req {
-        if !listable(name) {
-            return Err(format!("{name:?}: {}", commonty_agent::proto::IN_THE_APP));
-        }
-    }
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
-                Ok(c.list()
+                Ok(persons_files(c)
                     .into_iter()
-                    .filter(|l| listable(&l.path) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
+                    .filter(|l| prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
                     .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time }))
                     .collect::<Vec<_>>())
             })?;
             Ok(Reply::Json(Value::Array(list)))
         }
         Request::FilesGet { name } => {
-            let bytes = device.with_client(|c| c.get(&name).map_err(|e| e.to_string()))?;
+            let bytes = device.with_client(|c| c.get(&persons_file(c, &name)?).map_err(|e| e.to_string()))?;
             let size = bytes.len();
             Ok(Reply::Then(json!({ "size": size }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
         }
         Request::FilesPut { name, .. } => {
             let file = input.ok_or("no bytes came")?;
-            device.with_client_mut(|c| {
-                let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-                c.put_reader(&name, f).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            })?;
+            let at = device.with_client(|c| device.place(c, &name))?;
+            let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+            device.take_file(&at, &mut f)?;
             Ok(Reply::Json(Value::Null))
         }
         Request::FilesDelete { name } => {
             device.with_client_mut(|c| {
-                c.resolve(&name).map_err(|_| format!("{name}: no such file"))?;
-                c.delete(&name).map_err(|e| e.to_string())?;
+                let at = device.to_change(c, &name)?;
+                c.delete(&at).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
         }
         _ => Err("not a files request".into()),
+    }
+}
+
+// the browser extension (docs/design/extension.md): which logins fit the
+// browser's site, and one's values after a press, only while Passwords is open
+fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+    use commonty_app_passwords::passwords::PasswordsExt;
+    // copied by the app itself: the browser never has the secret, nor could it take it away again
+    let mut copied = None;
+    let action = match req {
+        Request::PasswordsOpen => {
+            show(app);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-open', { detail: 'passwords' }));");
+            }
+            return Ok(Reply::Json(Value::Null));
+        }
+        Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+        Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
+        Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+        Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
+        Request::PasswordsMake { length, symbols, digits } => json!({ "do": "make", "length": length, "symbols": symbols, "digits": digits }),
+        Request::PasswordsCopy { origin, id, what } => {
+            let what = what.word();
+            copied = Some(what);
+            // the site the app itself named for it, and nothing is put on a page
+            json!({ "do": what.0, "origin": origin, "id": id, "near": true })
+        }
+        Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
+        Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
+        Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
+        Request::PasswordsNewPasskey { origin, rp, user, have } => json!({ "do": "newPasskey", "origin": origin, "rp": rp, "user": user, "have": have }),
+        Request::PasswordsMakePasskey { origin, rp, user, display, handle, have, challenge, id, verify } => json!({ "do": "makePasskey", "origin": origin, "rp": rp, "user": user, "display": display, "handle": handle,
+            "have": have, "challenge": challenge, "id": id, "verify": verify }),
+        Request::PasswordsPasskey { origin, rp, allow, challenge, id, passkey, verify } => json!({ "do": "passkey", "origin": origin, "rp": rp, "allow": allow, "challenge": challenge, "id": id, "passkey": passkey, "verify": verify }),
+        Request::PasswordsUsed { password, copy } => {
+            if copy {
+                copied = Some(("", ""));
+            }
+            json!({ "do": "madeUsed", "password": password })
+        }
+        Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
+        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+        _ => return Err("not a passwords request".into()),
+    };
+    if device.passwords(&json!({ "do": "status" }))?["open"] != true {
+        return Err(commonty_agent::proto::PASSWORDS_CLOSED.into());
+    }
+    let mut serve = |a: &Value| device.passwords(a);
+    #[cfg(desktop)]
+    if let Some((_, key)) = copied {
+        // a made one is kept first, so that it is in the app if it cannot be copied
+        let made = action["password"].as_str().map(str::to_string);
+        if made.is_some() {
+            serve(&action)?;
+        }
+        crate::copying::can(app)?;
+        let secret = zeroize::Zeroizing::new(match made {
+            Some(m) => m,
+            None => commonty_agent::browser::asking(&action, &mut serve, confirm)?[key].as_str().ok_or("nothing to copy")?.to_string(),
+        });
+        crate::copying::copy(app, secret, crate::copying::STAYS)?;
+        return Ok(Reply::Json(Value::Null));
+    }
+    #[cfg(not(desktop))]
+    let _ = copied;
+    commonty_agent::browser::asking(&action, &mut serve, confirm).map(Reply::Json)
+}
+
+// this user's browsers told of the app's command, or told no more, as the
+// Passwords switch is
+fn tell_browsers(on: bool) {
+    let done = install::home().and_then(|home| match on {
+        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join(format!("commonty{}", std::env::consts::EXE_SUFFIX))).map(|_| ()),
+        false => {
+            commonty_agent::browser::untell(&home);
+            Ok(())
+        }
+    });
+    if let Err(e) = done {
+        eprintln!("developer settings: the browsers not told: {e}");
     }
 }
 
@@ -531,11 +600,11 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take(), "protectionWarning": v["protectionWarning"].take() })))
         }
         Request::MailRead { id } => {
-            let v = device.mail(&Mail::Open { id })?;
+            let v = device.mail(&Mail::Open { id, quietly: false })?;
             let names: Vec<Value> = v["attachments"].as_array().into_iter().flatten().map(|a| json!({ "name": a["name"] })).collect();
             Ok(Reply::Json(json!({ "entry": v["entry"], "text": v["text"], "attachments": names })))
         }
-        // never the files the window has attached to its own draft
+        // never the window's drafts or their files
         Request::MailSend { to, subject, body, confirm } => device.send_plain(&to, &subject, &body, confirm.as_deref()).map(Reply::Json),
         _ => Err("not a mail request".into()),
     }
@@ -621,8 +690,9 @@ impl Agent {
             let photos = matches!(q, Question::Use { service: Service::Photos, .. });
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
-            json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
+            json!({ "id": id, "words": q.words(), "site": q.site(), "path": q.program().shown_path(),
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
                     "level": matches!(q, Question::Use { program, service } if program.process.is_none()
@@ -667,7 +737,17 @@ impl Agent {
         guard(&self.history).clone()
     }
 
-    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+    /// Whether an Allow of question `id` is the person's PIN
+    pub fn proof(&self, id: u64) -> bool {
+        guard(&self.asking).queue.iter().any(|(i, q)| *i == id && matches!(q, Question::Risk { risk, .. } if risk.proof()))
+    }
+
+    /// `proved`: the PIN was right just now. Without it, a question that
+    /// takes the PIN is not allowed, and goes on waiting
+    pub fn answer(&self, id: u64, allow: bool, proved: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+        if allow && !proved && self.proof(id) {
+            return;
+        }
         let mut a = guard(&self.asking);
         if a.queue.iter().any(|(i, _)| *i == id) {
             a.answers.insert(id, allow);
@@ -724,6 +804,9 @@ impl Agent {
         }
         self.switched.set(device.session(), list.clone(), |l| self.kept.set_switches(&AppKeep(app), l))?;
         device.set_services(Some(list))?;
+        if service == Service::Passwords {
+            tell_browsers(on);
+        }
         if !on {
             if let Some(server) = guard(&self.server).clone() {
                 server.service_off(service);
@@ -774,6 +857,9 @@ pub fn start(app: &AppHandle) {
     if let Err(e) = agent.put_commands() {
         eprintln!("developer settings: the commands not put back: {e}");
     }
+    if device.settings().service_on("passwords") {
+        tell_browsers(true);
+    }
     if let Err(e) = agent.open(app) {
         eprintln!("developer settings: no agent: {e}");
     }
@@ -787,7 +873,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     }
     let device = app.state::<Device>();
     let me = device.with_client(|c| Ok(c.device_key().public()))?;
-    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;
+    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me, "let programs on this computer use it")?;
     let agent = app.state::<Agent>();
     agent.put_commands()?;
     commonty_git::lfs::install();
@@ -812,6 +898,7 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     agent.switched.clear();
     agent.close();
     device.set_developer(false)?;
+    tell_browsers(false);
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
@@ -828,9 +915,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn programs_reach_a_persons_own_folder_and_no_apps_files() {
+        for arranges in [true, false] { reach_no_apps_files(arranges); }
+    }
+
+    #[cfg(unix)]
+    fn reach_no_apps_files(arranges: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        commonty_app_device::testing::arranging(&d, arranges);
         let bytes = tmp.path().join("bytes");
         std::fs::write(&bytes, b"a plan").unwrap();
         let get = |n: &str| Request::FilesGet { name: n.into() };
@@ -840,11 +933,25 @@ mod tests {
         for n in ["projects/you", team, "projects/you (conflict from desk)", "mail/index.json", "git/a/b", ".commonty/apps"] {
             // there, as the app left it
             d.with_client_mut(|c| c.put(n, b"the app's").map_err(|e| e.to_string())).unwrap();
-            for r in [get(n), put(n), delete(n)] {
+            let kept = || d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap();
+            for r in [get(n), delete(n)] {
                 let e = files(&d, r, Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was given to a program"));
-                assert!(e.ends_with(commonty_agent::proto::IN_THE_APP), "{e}");
+                assert!(e.ends_with("no such file"), "{e}");
             }
-            assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), b"the app's");
+            if !arranges {
+                // no name is reserved yet: a save under that one is refused
+                let e = files(&d, put(n), Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was written"));
+                assert!(e.ends_with("files of its own under that name"), "{e}");
+                assert_eq!(kept(), b"the app's");
+                continue;
+            }
+            // a save under that name is the person's own file, beside the app's
+            files(&d, put(n), Some(&bytes)).unwrap();
+            assert_eq!(kept(), b"the app's");
+            let Ok(Reply::Then(said, _)) = files(&d, get(n), None) else { panic!("{n} was not kept") };
+            assert_eq!(said["size"], 6, "{n}: the person's six bytes, not the app's nine");
+            files(&d, delete(n), None).unwrap();
+            assert_eq!(kept(), b"the app's");
         }
         let plan = "projects/house/plan.pdf";
         files(&d, put(plan), Some(&bytes)).unwrap();
@@ -857,12 +964,13 @@ mod tests {
     // a program reaches a person's own music/ and projects/ folders, and never an app's files there
     #[test]
     fn programs_reach_a_persons_own_folders_and_no_apps_files() {
+        use commonty_app_core::apps::hidden_from_files;
         let id = "0123456789abcdef0123456789abcdef";
         for n in ["music/song.mp3", "music/t/notes.txt", "projects/house/plan.pdf", "photos/1"] {
-            assert!(listable(n), "{n}");
+            assert!(!hidden_from_files(n), "{n}");
         }
         for n in [format!("music/o/{id}"), format!("projects/teams/{id}/0123456789abcdef/0"), "projects/you".into(), "mail/index.json".into(), "git/a/b".into(), ".commonty/apps".into()] {
-            assert!(!listable(&n), "{n}");
+            assert!(hidden_from_files(&n), "{n}");
         }
     }
 
@@ -884,12 +992,12 @@ mod tests {
                 s.done(1, 0, || true, Ok((Vec::new(), vec!["git".into()])));
             })
         };
-        let t = std::time::Instant::now();
         for _ in 0..100 {
             let (shown, fresh, begin) = s.look(1, 0);
             assert!(shown.is_none() && !fresh && !begin, "one read at a time");
         }
-        assert!(t.elapsed() < std::time::Duration::from_millis(100));
+        // the read ends only now: every look above answered while it hung
+        assert!(!reader.is_finished());
         tx.send(()).unwrap();
         reader.join().unwrap();
         let (shown, fresh, begin) = s.look(1, 0);

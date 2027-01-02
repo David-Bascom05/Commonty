@@ -8,6 +8,7 @@
 //! locked are (storage's inbox.rs), so it needs no secret to write and a lock
 //! never makes it unreadable. Each text knows the version it was typed on:
 //! one typed beside another device's is kept beside it (`Client::put_on`).
+use commonty_storage::kept;
 use crate::device::Device;
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::client::Client;
@@ -21,6 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
+/// What an app keeps on this device alone (`Saves::keep_here`): never sent
+pub(crate) const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
 /// One save at most
 pub const MOST_BYTES: usize = 1 << 20;
@@ -131,7 +134,8 @@ enum Kind {
     Text,
     // let go, storage not told
     Removed,
-    // in this device's storage, on its way to the boxes
+    // in this device's storage, on its way to the boxes; what is here goes
+    // once they have it
     Sent,
     // on the boxes: which version the last save became
     Done,
@@ -144,7 +148,8 @@ struct Kept {
     kind: Kind,
     app: String,
     at: u64,
-    // the first save storage has nothing of
+    // the first save storage has nothing of. 0 in one that is `Sent`: its
+    // text is still here, for a device set up again before the boxes have it
     since: u64,
     size: u64,
     base: Option<VersionId>,
@@ -195,6 +200,11 @@ impl Kept {
         w.buf
     }
 
+    // a format or a kind a newer version writes: not damage
+    fn newer(b: &[u8]) -> bool {
+        b.len() > 8 && b.starts_with(&MAGIC[..7]) && (b[7] > MAGIC[7] || (b[7] == MAGIC[7] && b[8] > 3))
+    }
+
     fn decode(b: &[u8]) -> Result<Kept, Error> {
         let mut r = Reader::new(b);
         if r.raw(8)? != MAGIC {
@@ -238,13 +248,22 @@ impl Kept {
     }
 }
 
-// a name of the app's own folder
+// a name of the app's own folder: `<app>/`, or `.commonty/<app>/`, which Files does not show
 fn under(app: &str, name: &str) -> bool {
-    name.strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
+    name.strip_prefix(commonty_app_core::apps::FOLDER).unwrap_or(name).strip_prefix(app).and_then(|r| r.strip_prefix('/')).is_some_and(|_| commonty_storage::client::safe_name(name.as_bytes()))
 }
 
 fn file_of(name: &str) -> String {
     format!("{FOLDER}/{}", hex::encode(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
+}
+
+// a save's own name (`file_of`), no leftover of a write
+fn names_a_save(file: &std::ffi::OsStr) -> bool {
+    file.len() == 32 && file.to_string_lossy().bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn here_of(name: &str) -> String {
+    file_of(name).replacen(FOLDER, HERE, 1)
 }
 
 fn now_ms() -> u64 {
@@ -301,14 +320,86 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
         .clone()
 }
 
+/// When a file kept here was written; none for one that is not one of ours or
+/// is damaged
+pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
+    Ok(kept::read(path)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at))
+}
+
+/// The saves in `old`, a storage folder this one replaced (again.rs), go into
+/// storage, each on the version it was typed on; a file is let go once its
+/// text reads there. One that cannot be read stays. The first error, after
+/// trying all
+pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
+    let text = |e: Error| e.to_string();
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    let mut done = Ok(());
+    for e in rd {
+        let mut one = || -> Result<(), String> {
+            let path = e.as_ref().map_err(|e| e.to_string())?.path();
+            let Some(b) = kept::read(&path).map_err(|e| e.to_string())? else { return Ok(()) };
+            let k = Kept::decode(&b).map_err(text)?;
+            // one the storage before this had taken in has its text too
+            let text_here = k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+            if text_here || k.kind == Kind::Removed {
+                let (name, bytes) = k.open(c.ring()).map_err(text)?;
+                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
+                for v in &k.gone {
+                    c.delete_version(&name, *v).map_err(text)?;
+                }
+                c.save().map_err(text)?;
+                if let Some(v) = version {
+                    let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
+                    if c.read_version(&there).map_err(text)? != bytes {
+                        return Err("it reads otherwise in storage".into());
+                    }
+                }
+            }
+            crate::again::step();
+            std::fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        done = done.and(one().map_err(|e| format!("a save from before this device was set up again waits: {e}")));
+    }
+    done
+}
+
+/// The saves in `old`, a storage folder being replaced, that its storage took
+/// in and whose text is still there wait again: the storage that takes its
+/// place may not have them
+pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in rd {
+        let path = e?.path();
+        // one that cannot be read is carried as it is
+        let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
+        if k.kind == Kind::Sent && k.since == 0 {
+            crate::again::writes(&path)?;
+            kept::write(&path, &Kept { kind: Kind::Text, since: k.at, given: None, ..k }.encode())?;
+        }
+    }
+    Ok(())
+}
+
 impl Folder {
+    /// The versions storage made of saves whose text is still here
+    pub(crate) fn carried(&self) -> std::collections::BTreeSet<VersionId> {
+        let here = |k: &&Kept| k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+        self.heads(|all| all.values().filter(here).filter_map(|k| k.given).map(|g| g.1).collect())
+    }
+
     fn slot(&self, file: &str) -> Arc<Slot> {
         guard(&self.slots).entry(file.to_string()).or_default().clone()
     }
 
     fn heads<T>(&self, f: impl FnOnce(&HashMap<String, Kept>) -> T) -> T {
         let mut heads = guard(&self.heads);
-        f(heads.get_or_insert_with(|| self.all().into_iter().map(|(file, k)| (file, Kept { sealed: vec![], ..k })).collect()))
+        f(heads.get_or_insert_with(|| self.all().0.into_iter().map(|(file, k)| (file, Kept { sealed: vec![], ..k })).collect()))
     }
 
     // when a text is saved: now, and never what another text had
@@ -346,24 +437,37 @@ impl Folder {
     }
 
     // each file and what it holds; one that cannot be read is said and left
-    fn all(&self) -> Vec<(String, Kept)> {
+    // and whether that is every one there is
+    fn all(&self) -> (Vec<(String, Kept)>, bool) {
         let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
             Ok(rd) => rd,
             Err(e) => {
                 // none yet, or what waits cannot be listed now
-                if e.kind() != std::io::ErrorKind::NotFound {
+                let none = e.kind() == std::io::ErrorKind::NotFound;
+                if !none {
                     eprintln!("the saves waiting cannot be listed: {e}");
                 }
-                return vec![];
+                return (vec![], none);
             }
         };
+        let mut whole = true;
         let mut out: Vec<(String, Kept)> = rd
-            .flatten()
+            .filter_map(|e| e.inspect_err(|_| whole = false).ok())
+            .collect::<Vec<_>>()
+            .into_iter()
+            // one set aside as damaged is kept, and no save any more; nor is the folder that was written through
+            .filter(|e| names_a_save(&e.file_name()))
             .filter_map(|e| {
                 let file = format!("{FOLDER}/{}", e.file_name().to_str()?);
-                match std::fs::read(e.path()).map_err(Error::from).and_then(|b| Kept::decode(&b)) {
+                let read = std::fs::read(e.path());
+                // let go of since it was listed
+                if read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                    return None;
+                }
+                match read.map_err(Error::from).and_then(|b| Kept::decode(&b)) {
                     Ok(k) => Some((file, k)),
                     Err(why) => {
+                        whole = false;
                         eprintln!("a save that cannot be read, left where it is ({file}): {why}");
                         None
                     }
@@ -371,7 +475,61 @@ impl Folder {
             })
             .collect();
         out.sort_by_key(|(_, k)| k.at);
-        out
+        (out, whole)
+    }
+
+    /// Every save here that does not open (damaged, not merely unreadable
+    /// now) is set aside beside itself, never deleted, so that its name can
+    /// be saved again (one a newer version wrote stays). How many were, and
+    /// why one could not be looked at.
+    /// Without a ring (locked) only the part in the clear is checked
+    pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>) {
+        let (mut moved, mut why, mut newer) = (0, None, false);
+        let not_now = |e: std::io::Error| format!("something saved on this device cannot be read now: {e}");
+        let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
+            Ok(rd) => rd,
+            Err(e) => return (0, (e.kind() != std::io::ErrorKind::NotFound).then(|| not_now(e))),
+        };
+        for entry in rd {
+            let one = entry.and_then(|e| {
+                if !names_a_save(&e.file_name()) {
+                    return Ok(false);
+                }
+                let file = format!("{FOLDER}/{}", e.file_name().to_string_lossy());
+                let slot = self.slot(&file);
+                let _file = guard(&slot.file);
+                let Some(bytes) = kept::read(&e.path())? else { return Ok(false) };
+                // left as it is, for the version that wrote it
+                if Kept::newer(&bytes) {
+                    newer = true;
+                    // nor is it written over on the word of what was read before
+                    if let Some(all) = guard(&self.heads).as_mut() {
+                        all.remove(&file);
+                    }
+                    return Ok(false);
+                }
+                let damaged = match Kept::decode(&bytes) {
+                    Err(_) => true,
+                    Ok(k) => k.kind != Kind::Done && ring.is_some_and(|r| r.gen(k.gen).is_ok() && k.open(r).is_err()),
+                };
+                if damaged {
+                    kept::set_aside(&e.path(), &bytes)?;
+                    std::fs::remove_file(e.path())?;
+                    if let Some(all) = guard(&self.heads).as_mut() {
+                        all.remove(&file);
+                    }
+                }
+                Ok(damaged)
+            });
+            match one {
+                Ok(damaged) => moved += usize::from(damaged),
+                Err(e) => why = Some(not_now(e)),
+            }
+        }
+        if newer {
+            why = Some("Something on this device was saved by a newer version of Commonty. Update to open it.".into());
+        }
+        (moved, why)
     }
 
     fn write(&self, file: &str, k: &Kept) -> Result<(), NotSaved> {
@@ -447,6 +605,28 @@ impl Folder {
                 t.outcome = Some(out);
                 slot.wrote.notify_all();
             }
+        }
+    }
+
+    fn keep_here(&self, app: &str, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        if !under(app, name) {
+            return Err(NotSaved::Refused(format!("not a name of {app}'s")));
+        }
+        if bytes.len() > MOST_BYTES {
+            return Err(NotSaved::TooLarge);
+        }
+        let at = now_ms();
+        let (gen, sealed) = self.seal(name, at, None, bytes)?;
+        let k = Kept { kind: Kind::Text, app: app.into(), at, since: at, size: bytes.len() as u64, base: None, given: None, gone: vec![], gen, sealed };
+        commonty_storage::kept::write(&self.dir.join(here_of(name)), &k.encode()).map_err(|e| NotSaved::Refused(e.to_string()))
+    }
+
+    fn read_here(&self, ring: &Ring, app: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(b) = commonty_storage::kept::read(&self.dir.join(here_of(name))).map_err(|e| e.to_string())? else { return Ok(None) };
+        let k = Kept::decode(&b).map_err(|e| e.to_string())?;
+        match k.open(ring).map_err(|e| e.to_string())? {
+            (n, text) if k.app == app && n == name => Ok(Some(text)),
+            _ => Err("kept under another's name".into()),
         }
     }
 
@@ -539,13 +719,26 @@ impl Folder {
         self.write(&file, &k)
     }
 
+    /// Whatever text of `name` waits here let go, the newest of the name or
+    /// not: for one whose versions storage forgets too (`Client::purge`)
+    pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved> {
+        self.remove(app, name, Stamp { at: u64::MAX, base: None })
+    }
+
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
-        self.all()
+        self.waiting_seen(ring).0
+    }
+
+    /// The same, and whether every save here could be looked at
+    pub fn waiting_seen(&self, ring: Option<&Ring>) -> (Vec<Waiting>, bool) {
+        let (all, whole) = self.all();
+        let waiting = all
             .into_iter()
             .filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Sent))
             .map(|(_, k)| Waiting { name: ring.and_then(|r| k.open(r).ok()).map(|t| t.0), at: k.at / 1000, bytes: k.size, app: k.app })
-            .collect()
+            .collect();
+        (waiting, whole)
     }
 
     /// The newest text of `name`, and what else there is of it
@@ -634,8 +827,14 @@ impl Folder {
             return Err("a save under another's name".into());
         }
         if k.kind == Kind::Sent {
-            if c.on_boxes(&name) {
-                k.kind = Kind::Done;
+            let there = match k.given {
+                Some((_, v)) => c.told_of(&name, v),
+                None => c.on_boxes(&name),
+            };
+            if there {
+                // the name alone stays
+                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
+                k = Kept { kind: Kind::Done, since: k.at, gen, sealed, ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
             }
             return Ok(0);
@@ -652,11 +851,9 @@ impl Folder {
         c.save().map_err(text)?;
         match version {
             Some(v) => {
-                k = Kept { kind: Kind::Sent, given: Some((k.at, v)), gone: vec![], ..k };
-                // the text is storage's now: the name alone stays
-                let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
-                (k.gen, k.sealed) = (gen, sealed);
+                k = Kept { kind: Kind::Sent, since: 0, given: Some((k.at, v)), gone: vec![], ..k };
                 self.write(file, &k).map_err(|e| e.to_string())?;
+                c.carried(&name, v);
             }
             None => {
                 std::fs::remove_file(self.dir.join(file)).map_err(|e| e.to_string())?;
@@ -669,7 +866,7 @@ impl Folder {
     }
 }
 
-/// An app's own saves: names under its folder, no other
+/// An app's own saves: names under its folder (`<app>/`, or `.commonty/<app>/`), no other
 pub struct Saves {
     device: Device,
     app: &'static str,
@@ -686,6 +883,14 @@ impl Device {
         match self.read_copy() {
             Ok(c) => f.waiting(Some(c.ring())),
             Err(_) => f.waiting(None),
+        }
+    }
+
+    // the app closes: every save goes into storage, due or not
+    pub(crate) fn give_all_saves(&self) {
+        let f = folder(&self.storage_dir());
+        if f.heads(|all| all.values().any(|k| matches!(k.kind, Kind::Text | Kind::Removed))) {
+            let _ = self.with_client_mut_bg(|c| Ok(f.give(c, true)));
         }
     }
 
@@ -738,6 +943,26 @@ impl Saves {
         self.told(name, self.folder().save(self.app, name, bytes, on, true))
     }
 
+    /// On this device alone, sealed as a save is and never sent: what is
+    /// written every few seconds and only wanted after a crash
+    pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved> {
+        self.known()?;
+        self.folder().keep_here(self.app, name, bytes)
+    }
+
+    pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.folder().read_here(self.device.read_copy()?.ring(), self.app, name)
+    }
+
+    /// Saves here that do not open, set aside (`Folder::set_aside_damaged`);
+    /// any app's: a damaged one no longer says whose it is
+    pub fn set_aside_damaged(&self) -> (usize, Option<String>) {
+        match self.device.read_copy() {
+            Ok(c) => self.folder().set_aside_damaged(Some(c.ring())),
+            Err(_) => self.folder().set_aside_damaged(None),
+        }
+    }
+
     pub fn read(&self, name: &str) -> Result<Option<Text>, String> {
         let (c, f, app) = (self.device.read_copy()?, self.folder(), self.app);
         let typed = f.heads(|all| all.get(&file_of(name)).is_some_and(|k| k.kind == Kind::Text));
@@ -758,7 +983,15 @@ impl Saves {
     }
 
     pub fn waiting(&self) -> Vec<Waiting> {
-        self.device.saves_waiting().into_iter().filter(|w| w.app == self.app).collect()
+        self.waiting_seen().0
+    }
+
+    /// The same, and whether every save on this device could be looked at: one that cannot may be this app's
+    pub fn waiting_seen(&self) -> (Vec<Waiting>, bool) {
+        let copy = self.device.read_copy().ok();
+        let (mut all, whole) = self.folder().waiting_seen(copy.as_ref().map(|c| c.ring()));
+        all.retain(|w| w.app == self.app);
+        (all, whole)
     }
 }
 
@@ -812,6 +1045,23 @@ mod tests {
         at(c).give(c, true);
     }
 
+    // kept on this device alone: read back, nothing of it waits or is given
+    #[test]
+    fn what_is_kept_here_never_goes_to_the_boxes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.read_here(a.ring(), "music", "music/p/queue"), Ok(None));
+        for text in [&b"one"[..], b"two"] {
+            f.keep_here("music", "music/p/queue", text).unwrap();
+            assert_eq!(f.read_here(a.ring(), "music", "music/p/queue").unwrap().as_deref(), Some(text));
+        }
+        assert!(f.waiting(Some(a.ring())).is_empty());
+        assert_eq!(f.give(&mut a, true), 0);
+        assert!(a.heads_of("music/p/queue").is_empty());
+        assert!(f.keep_here("music", "mail/drafts/1", b"x").is_err() && f.read_here(a.ring(), "mail", "music/p/queue").is_err());
+    }
+
     #[test]
     fn a_text_is_here_at_once_and_on_the_other_device_once_sent() {
         let tmp = tempfile::tempdir().unwrap();
@@ -824,7 +1074,7 @@ mod tests {
         assert_eq!((w.len(), w[0].app.as_str(), w[0].name.clone(), w[0].bytes), (1, "mail", None, 8));
         assert_eq!(at(&a).waiting(Some(a.ring()))[0].name.as_deref(), Some(N));
         // nothing of it is on the disk in the clear
-        for (file, _) in at(&a).all() {
+        for (file, _) in at(&a).all().0 {
             let raw = std::fs::read(a.dir().join(file)).unwrap();
             assert!(!raw.windows(8).any(|w| w == b"Dear Ann" || w == b"/drafts/"));
         }
@@ -915,6 +1165,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_that_cannot_all_be_looked_at_is_not_taken_for_all_there_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        assert_eq!(f.waiting_seen(Some(a.ring())), (vec![], true), "no folder yet");
+        save(&a, "one", None).unwrap();
+        let seen = || { let (w, whole) = f.waiting_seen(Some(a.ring())); (w.len(), whole) };
+        assert_eq!(seen(), (1, true));
+        let folder = a.dir().join(FOLDER);
+        // nor is one set aside a save
+        let damaged = folder.join("ab".repeat(16));
+        kept::set_aside(&damaged, b"damaged").unwrap();
+        assert!(folder.join("tmp").is_dir());
+        assert_eq!(seen(), (1, true), "nor what setting it aside leaves there");
+        std::fs::write(&damaged, b"damaged").unwrap();
+        assert_eq!(seen(), (1, false));
+        std::fs::remove_file(&damaged).unwrap();
+        std::fs::create_dir(&damaged).unwrap();
+        assert_eq!(seen(), (1, false), "it cannot be read");
+        std::fs::remove_dir(&damaged).unwrap();
+        std::fs::rename(&folder, tmp.path().join("away")).unwrap();
+        std::fs::write(&folder, b"no folder").unwrap();
+        assert_eq!(seen(), (0, false), "it cannot be listed");
+    }
+
     // Both let go before storage hears of either: both go, and the third stays
     #[test]
     fn two_copies_let_go_at_once_take_no_third() {
@@ -992,10 +1268,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (a, _b) = two_devices(tmp.path());
         let f = at(&a);
-        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1"] {
+        for name in ["photos/1", "mail", "mail/", "mailbox/1", "mail/../photos/1", "", "/mail/1", ".commonty/apps", ".commonty/photos/1", ".commonty/mail", ".commonty/mailbox/1", ".commonty/mail/../apps", ".commonty/.commonty/mail/1"] {
             assert!(matches!(f.save("mail", name, b"x", None, true), Err(NotSaved::Refused(_))), "{name}");
             assert!(f.read(&a, "mail", name).is_err() && f.remove("mail", name, Stamp { at: 0, base: None }).is_err(), "{name}");
         }
+        let hidden = ".commonty/mail/1";
+        f.save("mail", hidden, b"x", None, true).unwrap();
+        let kept = f.read(&a, "mail", hidden).unwrap().expect("its folder that Files does not show is its own too");
+        assert_eq!(kept.bytes, b"x");
+        assert!(f.read(&a, "pages", hidden).is_err(), "and no other app's");
+        f.remove("mail", hidden, kept.stamp).unwrap();
         assert_eq!(f.save("mail", N, &vec![0; MOST_BYTES + 1], None, true), Err(NotSaved::TooLarge));
         let big = vec![7; MOST_BYTES];
         for i in 0..64 {

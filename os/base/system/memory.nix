@@ -162,6 +162,16 @@ in
         ManagedOOMMemoryPressureLimit = "50%";
       };
     };
+    # members' remote computers, a unit each (core/compute/box, qemu.rs),
+    # are shed with the services, and first: less CPU and IO than storage's
+    # slice (50), and storage is what oomd and the kernel take last
+    systemd.slices.commonty-computers = {
+      description = "Members' remote computers";
+      sliceConfig = {
+        CPUWeight = 20;
+        IOWeight = 20;
+      };
+    };
     systemd.oomd = {
       enable = true;
       settings.OOM = {

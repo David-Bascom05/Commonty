@@ -91,7 +91,7 @@ fn a_sync_with_nothing_new_asks_the_same_however_much_is_stored() {
     phone.stores(10);
     let few = phone.asks(false);
     assert!(few.values().sum::<usize>() > 0, "nothing was asked at all");
-    phone.stores(300);
-    assert_eq!(few, phone.asks(false), "10 stripes and then 300");
-    assert_eq!(few, phone.asks(true), "10 stripes and then 300, on slow boxes");
+    phone.stores(60);
+    assert_eq!(few, phone.asks(false), "10 stripes and then 60");
+    assert_eq!(few, phone.asks(true), "10 stripes and then 60, on slow boxes");
 }

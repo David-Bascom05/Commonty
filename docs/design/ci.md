@@ -55,7 +55,178 @@ Walls hit so far:
   (no `${{` or `}}`) go there; every value is in its process environment.
   Upstream: an event-file option.
 
+## Runs on the box
+
+Decided by David in conversation, 2026-12-26: a run has no link to the app. Once
+it is started it runs on the box, and the app is just how you see it. Built so
+far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
+`core/ci/workflow/src/warrant.rs`), which nothing uses yet. Where another section says that a device
+sends the next job, collects a result or runs a schedule, this one replaces it
+once it is built.
+
+The device that causes an event (a push, a pull request, a run by hand) leaves
+one pack. The box runs all of it: jobs in order, matrix, artifacts between
+jobs, concurrency, retries, checks and results. Any device can look, stop and
+run again; none is needed.
+
+### Who holds what
+
+| Who | Holds |
+| --- | --- |
+| The device | the repository, the secrets, its signing key. Makes the pack, then has no part in the run |
+| The box that runs it | the pack, the run's state, the jobs' VMs, the results |
+| The controller Worker | for public runs, which box has them; for schedules and secrets, turns and passes ([run-secrets.md](run-secrets.md)). Nothing of a private run that names no secret |
+| Another member's box | public runs only: the commit's number and a plan that is public anyway |
+
+**The pack** has the plan (the workflows at the commit, the decision for each
+job from Who may trigger, the action lock, the repository's settings), the
+source, the run's key, the keys to its secrets, and the warrant. It is sealed
+to the owner's own box. For a public run on another's box it is signed, not
+sealed, and has no source and no secret.
+
+**The warrant** is the device's signed word on what the run may do: which
+boxes, which repository and commit, which jobs, the signed list of those that use
+secrets, what each may write, and until when. It is the only authority. The box can start only
+what comes from the pack: a job's inputs may come from the jobs before it,
+but never its commit, its workflow, its secrets or what it may write.
+
+**The standing pack** is left at each push to the default branch and is what
+schedules run (one that names a secret: the commit the owner's device last
+approved, [run-secrets.md](run-secrets.md), Schedules). A newer number replaces an older one. It ends after 366 days
+without a push; any unlocked device of the owner renews it before that.
+
+Private code runs only on the owner's own boxes, public code on any box.
+
+### What is sent
+
+| Message | From, to | Way | Taken only when |
+| --- | --- | --- | --- |
+| Pack | device, own box | the owner's space in that box's storage | signed by a device that is in the box owner's account now |
+| Pack of a public run | device, any box | the controller places the run whole, as one job | the controller's permit, and the device's signature on the pack |
+| Order: stop, run again (all, or what failed), let into an environment | any device of the owner | the same space | signed as above, its number higher than the last |
+| State, live log, results | box, readers | the same space, sealed with the run's key; in the clear for a public repository, after masking | signed by the box, with the warrant |
+| Turn, pass, call, end | box, Worker | HTTPS | signed by the box the warrant names |
+
+- **Another member's push.** Their device makes the member's part of the pack;
+  what it may do is in the owner's grant, which the box already has, and the box
+  works out the plan itself. Jobs with secrets run only when their device listed
+  them, signed, with the push ([run-secrets.md](run-secrets.md), The job list).
+- **Attempts.** The box numbers a new attempt itself only for a job that names no
+  secret and can write nothing. Any other needs a device's order or a turn.
+- **Any device.** Today the key a box takes jobs from is on the one device that
+  added it. The box instead takes the account's own devices, which it reads
+  from the account's chain in the storage it already has. A removed device's
+  packs and orders stop counting; the device that removes it leaves the
+  standing packs again.
+  When a warrant was made is that device's own word, so a removed one could
+  date it back. Before anything counts a box's records by a warrant, whether
+  its signer counted then rests on what the account itself keeps of a device
+  that leaves, never on the warrant's time.
+- **No Cloudflare** in a private run without secrets: the box finds the pack in
+  its own storage.
+- **Who can read a private run**: the run's key is kept with the repository's,
+  so everyone with Read opens state, logs and results. A scheduled run's key is
+  worked out from the standing pack's.
+- **The live log** is the one of #1608, for every run and not only a site's.
+
+### What a run writes
+
+Results, checks, releases, packages and pushes to its own repository are signed
+by the box and carry the warrant. A reader checks both by one rule. This takes
+the place of the job token of #856, whose requests the app carried out. The
+job's `permissions:` say what it asks for, the warrant what it gets, and branch
+protection still holds.
+
+- Public repository: the records count at once. A device signs them again when
+  it next looks, so older apps see them too.
+- Private repository: what a run writes is sealed with the run's key and joins
+  the repository when a device next opens. The box is not given the
+  repository's own key, which would open all of it for good.
+- Another member's box may write results and checks, never a release, a package
+  or a push. A public release from others' boxes still needs two that agree.
+- Whether a release waits for a tap or goes public by itself when green is each
+  member's choice: a default for the account, which starts as waiting, and a
+  setting for each repository that can differ from it either way. Waiting, a
+  person's device signs it. Going out by itself, the box's signature is enough,
+  so whoever takes over that box can publish: the setting says so.
+
+### When something is away
+
+| Away | What happens |
+| --- | --- |
+| Every device | nothing stops but a job waiting for the owner's approval |
+| The box, at the push | the push is done all the same. The pack goes to another own box that has the image; with none on, it stays on the device and goes when one answers |
+| The box, in the middle | it goes on when it is back. Finished jobs stay finished. The job it was in runs again if it named no secret and could write nothing; else it fails and says the box restarted |
+| The box, for good | a device moves the run to another own box after 15 minutes, by a signed order that numbers the new attempt. Only the newest attempt's results and passes count |
+| Another member's box | the controller places the run again, as now |
+| The Worker | private runs go on; schedules come late, once; jobs that name a secret, and public runs not yet placed, wait |
+
+Nothing here delays a push or asks anyone to try again.
+
+### What an attacker gets
+
+| Who | Gets | Does not get |
+| --- | --- | --- |
+| The owner's own box, taken over | the code of the packs it has; false results for its runs; writes its warrants allow; for secrets see [run-secrets.md](run-secrets.md) | other repositories, a wider warrant, the repository's key |
+| Another member's box | false results for the public runs it has, as today; the rule "a machine the author doesn't own" is for that | private code, secrets, releases |
+| The Worker, or Cloudflare | that a public run exists; when schedules run. It can hold them back | code, logs, results, names in private runs; it cannot start or change a run |
+| A stolen, unlocked device | what the owner can do, until it is removed | |
+| A job's own code | its VM, the internet, what its warrant lets it write | the pack, the box, other jobs, the next jobs' secrets |
+| An outsider's pull request | after an approval, a run without secrets that writes only its result; the same for every `workflow_run` that follows from it | everything else |
+| Someone with Write | runs of what they push, with the secrets that branch may have, as on GitHub | settings, approvals |
+
+### Proofs and tests
+
+Proved in Lean, on the code that decides (`commonty_ci_core::warrant`): what
+the box starts is within the warrant (`start_within_warrant`); a record counts
+only within its warrant, for that very run (`record_within_warrant`); private code starts only on
+an own box (`private_starts_at_home`); an older pack or order never replaces a
+newer one (`only_newer_replaces`); an ended or removed signer's warrant starts
+nothing (`start_within_warrant`, `removed_signer_starts_nothing`). The graph
+itself (`graph.rs`) moves from the device to the box unchanged and stays
+tested, not proved.
+
+| Threat | Test (each written with its part) |
+| --- | --- |
+| A box changes its warrant, or has one of no shape | `a_changed_warrant_starts_nothing`, `a_warrant_of_no_shape_starts_nothing` (there now) |
+| The app is needed after all | `a_run_ends_with_every_device_off` (VM: jobs in order, a matrix, artifacts, a retry) |
+| A pack or order from a removed device, or another account | `only_the_owners_devices_are_heard` (the warrant: there now) |
+| An old pack, or an order sent twice | `an_older_pack_or_order_is_refused` |
+| A job's output changes the next job's rights | `an_output_never_widens_a_warrant` |
+| A box writes more than it may | `a_record_past_its_warrant_counts_for_nobody` (there now) |
+| Another's box makes a release | `anothers_box_writes_results_only` |
+| Private code leaves the owner's boxes | `kept_home` (Lean, there now); `a_private_pack_is_sealed_to_own_boxes` |
+| Power cut at any moment | `a_run_goes_on_after_a_cut`, at every write of the run's state |
+| Two boxes run the same | `only_the_newest_attempt_counts` |
+| A push waits for a box | `a_push_never_waits_for_a_run` |
+
+### Older apps and boxes
+
+| App | Box | What happens |
+| --- | --- | --- |
+| new | new | as above |
+| new | old | the box does not say it takes packs, so the app sends it one job at a time, as today, while it is open |
+| old | new | the box still takes single jobs, for two releases |
+| any | new, with an old image | runs without secrets work; secrets need the new image |
+
+A device never sends a run both ways.
+
+### Which release
+
+1. **The next app release:** the run page with its graph and live log,
+   releases, packages. They need nothing below.
+2. **The next Worker, then the next box release:** the box takes packs, orders
+   and standing packs, and is off. The Worker gives turns and places public
+   runs whole.
+3. **The app release after it:** sends packs to boxes that take them; the app's
+   own sender stays only for old boxes.
+4. **Once all that [run-secrets.md](run-secrets.md), Before they are switched
+   on, lists is true:** secrets, in the same order: Worker, box and image, app.
+5. **Two releases later:** single jobs, and the app's sender, go.
+
 ## Jobs that depend on jobs
+
+How it is built today; Runs on the box moves the graph to the box.
 
 The device that dispatches a run holds its job graph
 (`commonty_ci_workflow::graph`); no box does. A box is given one job and one
@@ -89,8 +260,9 @@ done. The app's sender takes the queue:
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
   minutes used up) goes to one of the owner's own boxes that has its image
-  ready, one at a time per box. A job that needs a secret, an OIDC token or
-  an environment waits in the queue: the sender cannot give those yet.
+  ready, one at a time per box. A job that needs an OIDC token waits in the
+  queue: the sender cannot give one yet. A job naming an environment goes only
+  as that environment's rules say ([git.md](git.md), Environments).
 - Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
   labels for this, so these are Commonty's), else GitHub's standard runner,
   and never more than the box's owner gives one job: the box publishes its
@@ -258,7 +430,10 @@ plan each one as written.
   spool is not on ZFS runs no job.
 - The job holds one token, good for that job alone and only while it runs.
 - A job reaches the network outward only: never the box's own services or
-  another job.
+  another job. Its connections are under hosted computers' own rules, made
+  from the same lists (compute.md, the egress rules; `os/services/egress.nix`):
+  not the home's networks whatever addresses they use, not port 25, not a
+  mining port. No attempt starts before they are loaded.
 - On a stranger's box this protects the box from the job and jobs from each
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
@@ -349,8 +524,8 @@ engines).
   ends before the guest connects fails the attempt at once, saying so
   (`a_network_that_ended_is_said_at_once`). The
   `ci-egress` tests check the network on both engines: the internet is reached, the
-  box's own addresses, its LAN, the gateway and the metadata address are
-  not.
+  box's own addresses, its LAN (on public addresses too), the gateway, the
+  metadata address, port 25 and a mining port are not.
 - Disk encryption, decided with evidence: Cloud Hypervisor reads qcow2,
   backing files included, but not qcow2's LUKS encryption, and refuses an
   encrypted image (measured on 52.0). dm-crypt would need a loop device and
@@ -435,7 +610,9 @@ gollum, discussion, discussion_comment, page_build
   GitHub's (`opened`, `synchronize`, `reopened` for pull requests). Cron
   lines in UTC, five minutes apart at least. `workflow_dispatch` inputs are
   typed and checked (string, boolean, number, choice, environment).
-- An invalid workflow is listed with why; it stops nothing else.
+- An invalid workflow is listed with why, first in the run list of the
+  device that took the push, until its branch is pushed again; it stops
+  nothing else.
 
 ### Who may trigger
 
@@ -444,7 +621,8 @@ Decided 2026-12-07 (David):
 - A pull request from someone without Write on the repository, or from a
   fork, waits until someone with Write approves that revision, and never
   gets a secret, whatever the mode (`pull_request` and
-  `pull_request_target` alike).
+  `pull_request_target` alike). Nor does any `workflow_run` that follows from
+  it, unlike on GitHub (not built: no `workflow_run` is raised yet).
 - Public jobs use the 1,000-minute allowance on other people's boxes, then
   run on the owner's own hardware by themselves.
 - Private repositories, deploys (a job naming an environment), and
@@ -531,7 +709,8 @@ does not stop a job it has taken.
 ## Caches on the owner's box
 
 Built, for queued jobs on the owner's own boxes. Each job of a repository's
-workflows has, for each runner image, a cache disk on the box (`ci.cachesDir`,
+workflows has, for each runner image, a cache disk on the box, under the
+owner's key, so a box that changes hands starts cold (`ci.cachesDir`,
 at most `ci.cacheGiB` on disk in all, 64 by default): a matrix's legs share
 their job's, so jobs running side by side do not replace each other's, and a
 job with none yet starts from the one the repository's other jobs wrote last.
@@ -557,6 +736,8 @@ Threats, and the test for each:
 - A fork's, tag's or release run reads it: it is given none (`sender_tests`),
   and input naming a cache for a public or fork job is refused.
 - A stranger's job touches it: it has no cache field (same refusal).
+- A box's next owner reads the last one's: the owner is in the disk's name,
+  and a job without one has no cache (`a_new_owner_gets_nothing_of_the_last_ones`).
 
 Not run here: a VM mounting the disk, and the warm Nix store (needs KVM).
 
@@ -588,6 +769,10 @@ What would help most, in order: one store that jobs add to, not a disk per
 job; then faster boxes.
 
 ## Secrets
+
+How secrets reach a run that no device watches, decided 2026-12-26, is in
+[run-secrets.md](run-secrets.md). Below is what is built, and the rules on who
+may have one, which stay.
 
 - Secrets per repository and per environment, as GitHub has. Environments
   keep GitHub's protection rules (required reviewers, which branches deploy).
@@ -894,7 +1079,10 @@ Threats, and the test for each:
 
 - `uses: owner/repo@ref` looks for a Commonty repository first. Anyone
   publishes an action as a repository; a private one is used only by those
-  who can read it, and runs only where its repository's jobs may.
+  who can read it, and runs only where its repository's jobs may. Not built
+  yet: a job's machine cannot fetch another private repository, so a job that
+  uses one's action, itself or through an action of its own repository, is
+  not sent and fails saying so (`out_of_reach` in `app/git/src/ci.rs`).
 - Our own core actions (`commonty/checkout` and the rest) are on Commonty.
 - GitHub's actions are the fallback: on first use one is copied into
   Commonty and pinned to the exact commit, and later updates are shown,
@@ -1026,8 +1214,6 @@ Threats, and the test for each:
   allowing one VM at a time on the same licensed machine, for its owner and
   members licensed for the same or a higher edition (Where jobs run).
 - Which machines count as an organisation's own hardware.
-- How a private job on the owner's box reads the repository while none of
-  the owner's devices is online (a schedule at night).
 - Caches written on other people's boxes: whether jobs on the owner's
   hardware, with secrets, use them.
 
@@ -1054,17 +1240,46 @@ differs between that commit and this one. Queue, branch or main makes no
 difference. GitHub's own record of the runs is the only evidence: nothing is
 stored, so nothing can be forged but by who may already push here. A run of a
 fork or a pull request never counts. Any doubt runs the test: a commit GitHub
-no longer gives, an answer it does not give, a changed `changes.py`.
+no longer gives, an answer it does not give, a changed `changes.py` or
+`units.py` (but for a VM test, whose machines' hash decides).
 
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
-the lock, the toolchain and its workflow. A VM test's inputs are its
-machines: vm.yml's build job evaluates a test that passed before at both
-commits, and starts no job for one whose machines are the same.
+the lock, the toolchain and its workflow. What
+a VM test reads is under VM tests of this repository. A moved pin of a plain source (`flake = false`)
+starts only the VM tests whose Nix files name it (`repinned`); any other
+change to `flake.nix` or `flake.lock` starts all but the long ones.
+
+### The flake's checks
+
+`checks` evaluates every check of the flake that is no VM test (`CHECKS`,
+`.github/nixchecks.py`) and builds those whose derivation is not on main's
+record of what passed. A derivation's name is a hash of all it is made from, so
+no list says which files a check reads. A green run leaves the names of what it
+built itself as an artifact. After a merge `passed.yml` adds them to the
+record, a cache only main writes, for a run of this repository's `os.yml` that
+was dispatched and green, whose commits are all on main (its merges may add
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+builds nothing. A run without a record, or with a check that does not evaluate,
+builds all; so does a complete run, whatever the record says. As with every
+earlier pass, who may already push here could forge one, by a planted cache of
+their branch too.
+
+In the same job, beside the building, run the scripts' own tests; the one that
+evaluates every check runs for a change to what an evaluation reads or to
+`.github`; the disk keys' power cuts for one to
+`os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
+
+A run of `app` started by hand for one system (`only`: `windows`, `linux` or
+`android`, with a `base` for what a change reaches) plans that system's jobs
+alone, passed before or not. It is titled `app by hand only <system>`, and is
+proof for nobody: not the queue, the release gate, or a later run. What lands
+needs a green run titled `app queue/base <main>`.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>` and counts for nothing: not for the release gate, not as an earlier
-pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+<name>`. The Android emulators' checks (`android-vm`, `android-tv-vm`) run only
+this way, until they have passed on a hosted runner. It is no complete run, so the release gate does not take it for one;
+its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box
 offer it (os.yml, `boxes`).
@@ -1072,18 +1287,40 @@ offer it (os.yml, `boxes`).
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
-- Windows and the Macs for a change to files with no code for one system
-  (`platform_change`);
+- Windows for a change with no code for one system: of a Rust file the
+  top-level items it alters count, and the app's configuration, its start test
+  and its locked test always do (`platform_change`);
+- the Mac for a change that alters no code for a Mac (`mac_change`): items and
+  a manifest's tables that name it, and a file named for it. Main's own run
+  finds the rest, next;
 - the long VM tests (`LONG`), unless their own files
   change;
-- VM tests of other services than the change's (`AREAS`; a path not in it
-  starts them all).
+- VM tests of other services than the change's (`AREAS`). For a path not in it
+  the plan reads which crates the boxes and the tests' machines are built from
+  (`boxes`): a crate in none of them starts nothing, one that is in some starts
+  the tests of what is built from it, and a path it cannot place starts every
+  test whose machines it alters. The lock and the workspace's manifest count for
+  the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
+
+The Mac tests main's newest tip in a run of its own, `app the Mac on main`,
+which every run for main after a merge starts (`mac` in `app.yml`). There is
+never more than one: one under way ends, and of those that wait only the newest
+stays. It holds up no landing. It tests what no green run of the Mac's has
+tested on the same files, and its pass counts for that one job in later runs,
+the complete run too, so a release still needs the Mac green on its very
+files. A red one is seen on main's commit and mended there. By hand:
+`gh workflow run app.yml --ref main -f macs=true`.
 
 Every gate job (`app-required`, `os-required`, `proofs-required`,
 `cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
 and no job failed or was cancelled; a skipped job is one the plan left out.
+But for `cargo-deny`, which is the test itself, a gate job runs only to say
+what is wrong, and fails. Where all passed it is skipped, and the run ends
+without waiting for one more machine; so it is the run that says it passed
+(`success`), and a skipped gate counts only in such a run: a cancelled run
+skips it too.
 No workflow listens to pull requests but the label's, so a push to one starts
 nothing, and a pull request from outside starts nothing at all. No workflow
 uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
@@ -1091,19 +1328,21 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 ```
 job                    tests
 app  linux             every crate's tests and clippy but storage's
-     walk              the window driven, by section, on up to three machines
-     platforms         the app's crates on Windows and the Macs
-     platforms-lint    their clippy
+     walk              the window driven, by section, on up to five machines
+     platforms         the app's crates on Windows; on the Mac for its own code
+     platforms-lint    Windows' clippy
+     mac               starts the Mac's run of main's newest tip
      android           the app and its key store, built for Android
-os   checks            the flake's quick checks, the workflows' own tests
-     builds            the control and accounts Workers, storage as it ships
+os   checks            the flake's checks but the VM tests, the workflows' own
+                       tests, every box's evaluation
      engine            every job here planned by the pinned CI engine
+     friends           two members and the users Worker over a made-up month
      ci-windows        core/ci's Windows crates, checked
 storage tests          storage, transport and network, in both builds
 proofs current, models, code
 deps cargo-deny
-vm   build             every VM test the run needs, built once
-     vm (<test>)       one job a VM test, which builds nothing
+vm   changes           which VM tests have not passed as they are
+     vm (<tests>)      those, on at most twelve machines
 package                the app's packages (not a gate; see Packages)
 ```
 
@@ -1144,12 +1383,20 @@ index's.
   sources, so a merge that changed no Rust builds nothing. It holds the whole
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
-- After a merge Linux's, Android's and Windows' are built; the Macs', the
-  scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
+- Main builds on its last cache while the outside crates, the profiles and the
+  toolchain are the same, and from nothing when one of them changed. Where only
+  a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
+  built afresh and the outside ones kept.
+- After a merge Linux's, Android's and Windows' are built. The Mac's is kept by
+  its own run of main's tip; the Intel Mac's, which only a complete run reads,
+  is built once a day.
 - Cargo decides by file times and a checkout makes every file new, so the
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- The program that draws a STEP file is no crate of the workspace, so what
+  it is built on has a cache of its own (139 MB). The program itself is
+  compiled and tried in every run that tests it: 7 s, 449 s without the cache.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
@@ -1165,6 +1412,13 @@ stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
+Windows and the Macs run two at a time: Windows' folders are on the build's
+drive, the Macs' where the system puts them.
+
+The walk's machines share one build (`walk-build` in `app.yml`), handed over as
+an archive of the five programs the walk runs. A walk of one machine builds for
+itself, which is sooner than waiting for another job. The Linux tests build
+their own: they link the crates, not only the programs.
 
 ### Debug information and optimisation
 
@@ -1172,6 +1426,10 @@ are in memory where 4 GB are free: the tests waited mostly for the disk.
 only, dependencies carry no debug information and are built at opt-level 1,
 except the ciphers, hashes, codecs and the like listed there. The profiles
 that ship are not touched by it.
+
+A crate's `tests/*.rs` are compiled without optimisation on Linux and the Mac
+(`.github/test-rustc.sh`): it was over half of their build, and they run as
+long as before, their time being that of the code under test.
 
 ## Merge queue of this repository
 
@@ -1207,6 +1465,11 @@ a comment linking what failed. Fix it and add `queue` again.
 
 Agents open pull requests as drafts, push freely, and queue one when it is
 finished: complete, its tests passing locally, its security review clean.
+
+Before a group is cut by hand, `python3 .github/merges.py [<pull request>]...`
+says in seconds which heads no longer merge with main as it is now, and in which
+files. Without numbers it looks at every open pull request to main that is no
+draft.
 
 ### How a merge is allowed
 
@@ -1247,16 +1510,33 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job (`build`) evaluates and builds every test the run needs, and hands on
-what nixpkgs' cache does not have as the run's own artifact, each path once.
-Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
-takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
-cases need nothing of each other lists them (`passthru.parts`): each is a job,
-`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
-every one did. The artifact needs no secret, no other run reads it,
-and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
-in [repository-ci.md](repository-ci.md), VM tests.
+The run's first job looks up which tests have to run (`changes.py`, then
+`.github/vm-plan.py share`), and only those get a machine:
+
+1. By Git alone: a test whose newest result is a pass is left out when nothing
+   a VM test can be made from differs since. What none is made from is worked
+   out from the crates and the Nix files (`unread`, `changes.py`): the app but
+   for the public Git page, the crates of no box, notes. Where nothing else
+   changed, the run ends here.
+2. By hash: the others are evaluated, side by side, in a tree without the files
+   taken for unread, so a test that reads one fails there and is never passed
+   over. One whose machines have a hash that passed, or that a change leaves
+   as they were, is left out.
+
+What is left shares at most twelve machines, as few as let the run end soon,
+by the seconds and builds of `.github/vm-times.json`. A machine builds what its
+tests need once and runs them one after another, each in VMs of its own and
+away from the network. Each is a step of the job, named for the test and the
+hash of its machines: GitHub's record of that step is its result, whatever its
+neighbours do. A test whose cases need nothing of each other lists them
+(`parts`): each is a step of its own.
+
+No job takes anything another one built, but three slow parts that only
+`flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
+`tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
+it does the outside crates of the flake's checks, each a derivation of its own.
+All on GitHub's own runners; what they need of one is in
+[repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
 
@@ -1278,10 +1558,19 @@ a unit's src, not its api.txt             that unit's tests and walk sections
 a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
   Cargo.toml or build.rs
 app/web/screens/<service>/                the walk's <service> section
-other app/web, app/isolation, walk.rs     the whole walk
-Cargo.toml, Cargo.lock, app.yml           everything of the app
+app/web/shared/<part>/                    the sections of the screens that load it
+other app/web, app/isolation              the whole walk
+walk.rs: steps of a section               that section
+app.yml: a job                            that job, whole
+Cargo.toml, Cargo.lock                    the crates whose outside crates changed,
+                                          and every unit above them
+anything else in those four files         everything they are read for
+rust-toolchain.toml                       everything of the app
 *.md                                      nothing
 ```
+
+A page starts no lint for Android and no build of the app in the linux job: its
+audits (`app/core/tests/config.rs`) read the files alone.
 
 An internal change that breaks a dependent is a promise never written down:
 the complete run catches it, and the fix is a contract test.
@@ -1293,8 +1582,19 @@ Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to three machines of about equal time (`shards`); each
-walks the shell and its share, one of them also the agent test.
+splits them over up to five machines of about equal time (`shards`); each
+walks the shell and its share. One of them, counted as such, also runs the
+tests beside the walk: the window that comes back after its page died or hung,
+the locked app, Developer settings and hostile mail.
+
+A step is an act in the page and a check of what it must show. It is looked at
+when the page is at rest (`walk_look.js`): no call to the app unanswered, no
+timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
+rests (a film) is looked at from 1.4 s on. The check must have been false
+before the act, or once it began; a check that holds all along proves nothing
+of its act, and the step fails. A step for what an act must leave as it is says
+why (`still`), and is looked at after 1.4 s, so what must not happen has time
+to.
 
 ## Required proofs
 
@@ -1348,6 +1648,15 @@ itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
+Once the run is stored and the job is off the device's list, the app takes the
+delivery and the source off the owner's boxes, and the results off the box
+that gave them back: that box names its results itself, so no other box is
+touched for them. The same goes for a job that failed, was stopped or was
+given up, and for a public job on the box it was placed on. A box that does
+not answer then keeps its files. A job whose results do not come holds up no
+other; when every box of the account answers that it has none, a day after the
+box said it was done, the job has failed.
+
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
 
@@ -1387,9 +1696,9 @@ involved, so a box takes public jobs whether or not it has been claimed.
 - Decided on the device: the dispatcher reads the account's minutes left
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
-  may go anywhere (`runs: any-box`) is a public one. A job with a secret,
-  an OIDC token or an environment, or no runner image, is not sent to any
-  box.
+  may go anywhere (`runs: any-box`) is a public one. A job with a secret or
+  an environment goes only to the owner's own boxes; one with an OIDC token,
+  or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the
   permits, notices and approval to it), the Input signed with it, its
@@ -1471,6 +1780,10 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   job sent to its own box. The box signs a check only when the assignment
   names what it ran: the signed Input's commit, workflow, job and event,
   and the repository it bundled.
+- While a job runs, the box's agent asks its own executor every 3 seconds
+  whether it has ended (`v2runtime::wait`), so its results go up then and not
+  with the agent's next report, up to two minutes later. That costs the
+  controller at most one round of the agent's a job.
 - A pull request from someone without Write, or from a fork, is dispatched
   with `runs: wait` and no secrets, and is submitted only once someone with
   Write approved that revision (Who may trigger). The owner's app folds the
@@ -1641,8 +1954,7 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
-  sent by hand.
+- OIDC tokens on queued jobs; stopping a job sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

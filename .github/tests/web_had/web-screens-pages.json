@@ -1,0 +1,15 @@
+{
+  "colour": {
+    "app/web/screens/pages/pages.css": 4
+  },
+  "dropped": {
+    "app/web/screens/pages/pages.js": 3
+  },
+  "made": {
+    "app/web/screens/pages/menu.js": 2,
+    "app/web/screens/pages/pages.js": 48
+  },
+  "size": {
+    "app/web/screens/pages/pages.css": 45
+  }
+}

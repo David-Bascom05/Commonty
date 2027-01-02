@@ -54,10 +54,24 @@ pub fn seal_for_member(
     gen: u64,
     account: &Key,
     device: &dyn KeySigner,
+    summary: Summary,
+    raw: &[u8],
+) -> Result<Sealed, Error> {
+    seal_for_member_as(crate::sealed::random_id()?, recipient, gen, account, device, summary, raw)
+}
+
+/// The same under an id the sender chose: a send tried again is then the same
+/// message to the hold and to the recipient, who keeps one. The keys are fresh
+/// each time, so an id used twice reuses none
+pub fn seal_for_member_as(
+    id: Id,
+    recipient: &Key,
+    gen: u64,
+    account: &Key,
+    device: &dyn KeySigner,
     mut summary: Summary,
     raw: &[u8],
 ) -> Result<Sealed, Error> {
-    let id = crate::sealed::random_id()?;
     summary.size = raw.len() as u64;
     summary.checks = Checks::default();
     let json = summary.encode();

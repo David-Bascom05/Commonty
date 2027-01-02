@@ -416,6 +416,8 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
                 .args(["--quiet", "--collect", "--unit", &unit])
                 .arg(format!("--property=User={}", config.user))
                 .arg(format!("--property=RuntimeDirectory=commonty-ci-{id}"))
+                // no job before the box's egress rules are loaded
+                .arg(format!("--property=AssertPathExists={}", config.runtime.join(EGRESS).display()))
                 .arg(format!(
                     "--property=LoadCredential=stage:{}",
                     staged.display()
@@ -439,6 +441,9 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
                 .args([
                     "--property=Type=exec",
                     "--property=MemorySwapMax=0",
+                    // short of memory, a job (it runs again) goes before a
+                    // member's computer (600, os/services/compute)
+                    "--property=OOMScoreAdjust=800",
                     "--property=KillMode=control-group",
                     "--property=TimeoutStopSec=5",
                     "--property=UMask=0077",
@@ -483,6 +488,10 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         failing: state == "running" && failing_mark(config, &id).exists(),
     })
 }
+
+/// What the box leaves in `runtime` once the CI user's egress rules are
+/// loaded (os/services/ci)
+const EGRESS: &str = "egress";
 
 /// Where the host marks an attempt whose job has a failed step
 pub fn failing_mark(config: &Config, id: &str) -> PathBuf {

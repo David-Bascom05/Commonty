@@ -3,6 +3,7 @@
 // dragged to another day is due then
 "use strict";
 
+import { statusMark } from "./symbols.js";
 import { el, icon } from "../../kit/dom.js";
 import { act } from "./parts.js";
 
@@ -43,7 +44,7 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
   const chip = (r) => el("button", { type: "button", className: `pj-day-issue k-${kindOf(r)}`, draggable: true, title: `${r.key} ${r.title}`, dataset: { id: r.id },
     onclick: () => openIssue(r.id),
     ondragstart: (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; } },
-  el("span", { className: `pj-dot k-${kindOf(r)}` }), el("span", { className: "t", text: r.title }));
+  statusMark(kindOf(r)), el("span", { className: "t", text: r.title }));
   const cell = (d) => {
     const all = by.get(d) ?? [];
     const few = opened.has(d) || all.length <= MOST ? all : all.slice(0, MOST - 1);
@@ -57,9 +58,11 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
   };
   return el("div", { className: "pj-cal" },
     el("div", { className: "pj-cal-bar" },
-      act("Earlier", () => move(-1)), act("Today", () => { month = today.slice(0, 7); draw(); }), act("Later", () => move(1)),
       el("h2", { text: `${MONTHS[mo - 1]} ${y}` }),
+      el("c-iconbutton", { className: "before", icon: "down", label: "Earlier", size: "small", onclick: () => move(-1) }),
+      el("c-iconbutton", { className: "after", icon: "down", label: "Later", size: "small", onclick: () => move(1) }),
+      act("Today", () => { month = today.slice(0, 7); draw(); }),
       none ? el("span", { className: "pj-hint", text: `${none} with no due date` }) : null),
-    el("div", { className: "pj-cal-grid", role: "grid", ariaLabel: `${MONTHS[mo - 1]} ${y}` },
+    el("div", { className: "pj-cal-grid", role: "grid", style: `--weeks:${daysOf(month).length / 7}`, ariaLabel: `${MONTHS[mo - 1]} ${y}` },
       ...DAYS.map((d) => el("div", { className: "pj-cal-day", role: "columnheader", text: d })), ...daysOf(month).map(cell)));
 }

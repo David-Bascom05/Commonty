@@ -13,6 +13,11 @@ pub const VERSION: u32 = 1;
 /// What any request outside the list is answered
 pub const IN_THE_APP: &str = "Do this in the Commonty app";
 
+/// Passwords' own PIN step is due (passwords.md): only the app's window takes it
+pub const PASSWORDS_CLOSED: &str = "Passwords is closed: open it in the Commonty app";
+/// What copying says where the desktop lets only the window in front copy
+pub const COPY_IN_FRONT: &str = "this desktop lets only the window in front copy: copy it in the Commonty app";
+
 /// The services a program may use. Adding one: its requests below, its name
 /// here, its answers in the app (app/tauri/src/agent.rs)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -23,6 +28,8 @@ pub enum Service {
     Mail,
     Photos,
     Computers,
+    /// the browser extension's alone: asked by a browser itself (`peer::browser`)
+    Passwords,
 }
 
 impl Service {
@@ -33,6 +40,7 @@ impl Service {
             Service::Mail => "Mail",
             Service::Photos => "Photos",
             Service::Computers => "Computers",
+            Service::Passwords => "Passwords",
         }
     }
 }
@@ -102,10 +110,43 @@ pub struct Update {
     pub force: bool,
 }
 
+fn ref_name(r: &str) -> Result<(), String> {
+    if r.is_empty() || r.len() > 255 || r.chars().any(char::is_control) {
+        return Err("not a branch or tag".into());
+    }
+    Ok(())
+}
+
 /// The longest one `git.wait` stays open; a program waits again.
 pub const MOST_WAIT: u32 = 600;
 
+/// What a form of a page is for, beside a login
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Details {
+    Card,
+    Address,
+}
+
 /// Every request there is. Nothing else parses
+/// What of a login is copied
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Password,
+    Code,
+}
+
+impl Part {
+    /// what Passwords is asked for it, and where that stands in the answer
+    pub fn word(self) -> (&'static str, &'static str) {
+        match self {
+            Part::Password => ("fill", "password"),
+            Part::Code => ("code", "code"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
 pub enum Request {
@@ -169,6 +210,12 @@ pub enum Request {
     /// a commit's workflows once more: what did not pass, or `all`
     #[serde(rename = "git.rerun")]
     GitRerun { repo: String, commit: String, all: bool },
+    /// the workflows of a branch or tag that can be started by hand
+    #[serde(rename = "git.workflows")]
+    GitWorkflows { repo: String, at: Option<String> },
+    /// starts one of them with its inputs
+    #[serde(rename = "git.runWorkflow")]
+    GitRunWorkflow { repo: String, workflow: String, at: Option<String>, inputs: std::collections::BTreeMap<String, String> },
     /// one output of a run; its bytes follow the answer
     #[serde(rename = "git.runOutput")]
     GitRunOutput { repo: String, run: String, name: String },
@@ -386,6 +433,138 @@ pub enum Request {
     /// request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
+    /// the logins that fit a site, by title and user name, no secret; the
+    /// site is the browser's own record of the frame's origin
+    #[serde(rename = "passwords.fits")]
+    PasswordsFits { origin: String },
+    /// the logins with these words in their name, user name or website, no
+    /// secret: what a person types in the popup. `origin`: the site open
+    #[serde(rename = "passwords.find")]
+    PasswordsFind {
+        text: String,
+        #[serde(default)]
+        origin: Option<String>,
+    },
+    /// one login's user name and password for that site, after a press.
+    /// `near`: the person was shown that it is saved for another host of the
+    /// site, or that the site is not encrypted, and pressed again
+    #[serde(rename = "passwords.fill")]
+    PasswordsFill {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
+    /// that login's one-time code now, by the same rules; never its secret
+    #[serde(rename = "passwords.code")]
+    PasswordsCode {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
+    /// the cards or addresses kept, for a form of any site: names, and a
+    /// card's last four digits
+    #[serde(rename = "passwords.details")]
+    PasswordsDetails { origin: String, kind: Details },
+    /// one of them for that form: the parts it shows, after the person's yes.
+    /// `inside`: the site whose page a payment company's frame stands in
+    #[serde(rename = "passwords.detail")]
+    PasswordsDetail {
+        origin: String,
+        id: String,
+        parts: Vec<String>,
+        #[serde(default)]
+        inside: Option<String>,
+    },
+    /// the passkeys that site may ask for, by name and user name, no key.
+    /// `origin` is the browser's own record; `rp` and `allow` the page's words
+    #[serde(rename = "passwords.passkeys")]
+    PasswordsPasskeys {
+        origin: String,
+        rp: String,
+        #[serde(default)]
+        allow: Vec<String>,
+    },
+    /// one of them signs that site's challenge, after a press; the key stays
+    /// in the app. `verify`: the site wants its person proven, by the PIN
+    #[serde(rename = "passwords.passkey")]
+    PasswordsPasskey {
+        origin: String,
+        rp: String,
+        #[serde(default)]
+        allow: Vec<String>,
+        challenge: String,
+        id: String,
+        passkey: String,
+        #[serde(default)]
+        verify: bool,
+    },
+    /// a site wants a passkey made for a person of its own: the login it would
+    /// be kept in. `have`: the ones it knows of
+    #[serde(rename = "passwords.newPasskey")]
+    PasswordsNewPasskey {
+        origin: String,
+        rp: String,
+        user: String,
+        #[serde(default)]
+        have: Vec<String>,
+    },
+    /// made and kept there (`id`, or "new"), after a press; the site gets its
+    /// public half
+    #[serde(rename = "passwords.makePasskey")]
+    PasswordsMakePasskey {
+        origin: String,
+        rp: String,
+        user: String,
+        display: String,
+        handle: String,
+        #[serde(default)]
+        have: Vec<String>,
+        challenge: String,
+        id: String,
+        #[serde(default)]
+        verify: bool,
+    },
+    /// that login's password or code put on the clipboard by the app, which
+    /// takes it away again after a while. The browser is not told it
+    #[serde(rename = "passwords.copy")]
+    PasswordsCopy { origin: String, id: String, what: Part },
+    /// a new strong password
+    #[serde(rename = "passwords.make")]
+    PasswordsMake {
+        length: u32,
+        symbols: bool,
+        #[serde(default = "yes")]
+        digits: bool,
+    },
+    /// one just made was put in a form: the app keeps it a while on this
+    /// device, for the login may never be saved. Nothing is answered
+    #[serde(rename = "passwords.used")]
+    PasswordsUsed {
+        password: String,
+        /// and put on the clipboard, as `passwords.copy` does
+        #[serde(default)]
+        copy: bool,
+    },
+    /// whether a login just sent on that site is new, changed or kept already
+    #[serde(rename = "passwords.known")]
+    PasswordsKnown { origin: String, user: String, password: String },
+    /// that login kept, after a press: a new one, or the new password of
+    /// `id`, whose old one stays in its history
+    #[serde(rename = "passwords.keep")]
+    PasswordsKeep {
+        origin: String,
+        user: String,
+        password: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        id: Option<String>,
+    },
+    /// the app's window brought up at Passwords
+    #[serde(rename = "passwords.open")]
+    PasswordsOpen,
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -453,9 +632,53 @@ pub enum Risk {
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
+    /// a browser asks about more different sites in a minute than a person opens
+    ManySites { most: u64 },
+    /// a browser fills more different logins in an hour than a person does
+    ManyLogins { most: u64 },
+    /// a browser's searches show more different logins in an hour than a person looks for
+    ManyFound { most: u64 },
+    /// a login that asks for the PIN each time, for one site: an Allow is the PIN
+    PinLogin { login: String, site: String },
+    /// a card or an address for a form of any site; `pin`: one that asks for the PIN
+    GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String>, inside: Option<String> },
+    /// a site that wants its person proven, or such a login, by a passkey: the same
+    PinPasskey { login: String, site: String },
+    /// one that a site has made and kept, where it wants its person proven
+    PinNewPasskey { login: String, site: String },
+}
+
+/// A site's name to be shown: as browsers write it, whole, or none
+pub fn site_name(s: &str) -> Option<String> {
+    let ok = s.len() <= 253 && s.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b)));
+    ok.then(|| s.to_string())
+}
+
+/// Where the part of a site's name begins that somebody registered: its last
+/// two words, three where a country keeps the second (`shop.co.uk`), and all
+/// of an address in numbers. By those rules alone, without the public list
+/// of endings; so the whole name is always shown beside it
+fn owner_at(site: &str) -> usize {
+    let words: Vec<&str> = site.split('.').collect();
+    let n = words.len();
+    if words[n - 1].bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let kept = n > 2 && words[n - 1].len() == 2 && ["ac", "co", "com", "edu", "gob", "gouv", "gov", "ne", "net", "nom", "or", "org"].contains(&words[n - 2]);
+    let own = if kept { 3 } else { 2 };
+    words[..n.saturating_sub(own)].iter().map(|w| w.len() + 1).sum()
 }
 
 impl Risk {
+    /// Asked at every level, "Allow everything" too: passwords go to a
+    /// browser, and what runs in it nobody can tell (extension.md, Safety)
+    pub fn always(&self) -> bool {
+        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::ManyFound { .. } | Self::PinLogin { .. } | Self::GiveDetails { .. } | Self::PinPasskey { .. } | Self::PinNewPasskey { .. })
+    }
+    /// Whether the person proves who they are with the Allow
+    pub fn proof(&self) -> bool {
+        matches!(self, Self::PinLogin { .. } | Self::GiveDetails { pin: true, .. } | Self::PinPasskey { .. } | Self::PinNewPasskey { .. })
+    }
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
@@ -468,6 +691,17 @@ impl Risk {
         }
         self
     }
+    /// The site in the question's words, in two: what stands before the part
+    /// that says whose it is, and that part, which the window sets apart
+    pub fn site(&self) -> Option<(String, String)> {
+        match self {
+            Risk::PinLogin { site, .. } | Risk::PinPasskey { site, .. } | Risk::PinNewPasskey { site, .. } | Risk::GiveDetails { site, .. } => {
+                let (before, own) = site.split_at(owner_at(site));
+                Some((before.into(), own.into()))
+            }
+            _ => None,
+        }
+    }
     /// The question's own words: what happens if the person allows it
     pub fn words(&self) -> String {
         match self {
@@ -477,7 +711,7 @@ impl Risk {
             ),
             Risk::DeleteRef { repo, name } => format!("delete {name} in {repo}"),
             Risk::PrivateLosing { repo } => {
-                format!("make {repo} private, losing for good any Git LFS object no box gives back")
+                format!("make {repo} private, losing for good every push, release, package, CI run, issue, pull request, comment and Git LFS object that no box gives back now")
             }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),
@@ -512,6 +746,21 @@ impl Risk {
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
+            Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
+            Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
+            Risk::ManyFound { most } => format!("search through more than {most} of your logins in an hour"),
+            Risk::GiveDetails { name, site, card, gives, inside, .. } => {
+                let all = match gives.split_last() {
+                    Some((last, [])) => last.clone(),
+                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                    None => "nothing".into(),
+                };
+                let shown = inside.as_ref().map(|i| format!(", shown on {i},")).unwrap_or_default();
+                format!("give {site}{shown} your {} \u{201c}{name}\u{201d}: {all}", if *card { "card" } else { "details" })
+            }
+            Risk::PinNewPasskey { login, site } => format!("save a passkey for {site} in \u{201c}{login}\u{201d}"),
+            Risk::PinPasskey { login, site } => format!("sign in to {site} with the passkey of \u{201c}{login}\u{201d}"),
+            Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
     }
 }
@@ -537,6 +786,10 @@ fn action_uses(u: &str) -> Result<(), String> {
                 && !r.starts_with(['-', '/'])
         });
     if ok { Ok(()) } else { Err(format!("{u:?}: not owner/repo@ref")) }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn plain(s: &str, most: usize) -> bool {
@@ -642,9 +895,6 @@ pub fn file_name(n: &str) -> Result<(), String> {
     {
         return Err(format!("{n:?}: not a file name (a/b/c, no empty, . or .. parts)"));
     }
-    if matches!(parts[0], "mail" | "git" | ".commonty") && parts.len() > 1 {
-        return Err(format!("{n:?}: {IN_THE_APP}"));
-    }
     Ok(())
 }
 
@@ -690,7 +940,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRerun { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRerun { .. } | GitWorkflows { .. } | GitRunWorkflow { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
@@ -700,6 +950,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -710,19 +961,19 @@ impl Request {
         use Request::*;
         match self {
             GitAt { request, .. } => request.writes(),
-            GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. }
+            GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitWorkflows { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
+            | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -746,6 +997,8 @@ impl Request {
             GitChecks { .. } => "git.checks",
             GitWait { .. } => "git.wait",
             GitRerun { .. } => "git.rerun",
+            GitWorkflows { .. } => "git.workflows",
+            GitRunWorkflow { .. } => "git.runWorkflow",
             GitRunOutput { .. } => "git.runOutput",
             GitRunDelete { .. } => "git.runDelete",
             GitReleases { .. } => "git.releases",
@@ -786,6 +1039,22 @@ impl Request {
             ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
+            PasswordsFits { .. } => "passwords.fits",
+            PasswordsFill { .. } => "passwords.fill",
+            PasswordsCode { .. } => "passwords.code",
+            PasswordsCopy { .. } => "passwords.copy",
+            PasswordsDetails { .. } => "passwords.details",
+            PasswordsDetail { .. } => "passwords.detail",
+            PasswordsPasskeys { .. } => "passwords.passkeys",
+            PasswordsPasskey { .. } => "passwords.passkey",
+            PasswordsNewPasskey { .. } => "passwords.newPasskey",
+            PasswordsMakePasskey { .. } => "passwords.makePasskey",
+            PasswordsFind { .. } => "passwords.find",
+            PasswordsMake { .. } => "passwords.make",
+            PasswordsUsed { .. } => "passwords.used",
+            PasswordsKnown { .. } => "passwords.known",
+            PasswordsKeep { .. } => "passwords.keep",
+            PasswordsOpen => "passwords.open",
         }
     }
 
@@ -865,6 +1134,20 @@ impl Request {
                     return Err(format!("a wait is 1 to {MOST_WAIT} seconds"));
                 }
                 Ok(())
+            }
+            GitWorkflows { repo: r, at } => {
+                repo(r)?;
+                at.as_deref().map_or(Ok(()), ref_name)
+            }
+            GitRunWorkflow { repo: r, workflow, at, inputs } => {
+                repo(r)?;
+                if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) {
+                    return Err("not a workflow's name".into());
+                }
+                if inputs.len() > 25 || inputs.iter().any(|(k, v)| k.len() > 100 || v.len() > 65_535) {
+                    return Err("at most 25 inputs, of at most 64 KiB".into());
+                }
+                at.as_deref().map_or(Ok(()), ref_name)
             }
             GitChecks { repo: r, commit } | GitRerun { repo: r, commit, .. } => {
                 repo(r)?;
@@ -1113,7 +1396,54 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
-            ComputersList | ComputersKey => Ok(()),
+            ComputersList | ComputersKey | PasswordsOpen => Ok(()),
+            PasswordsFits { origin } => site(origin),
+            PasswordsFind { text, origin } => {
+                if text.trim().is_empty() || text.len() > 200 || text.chars().any(|c| hidden(c) || c.is_control()) {
+                    return Err("not words to look for".into());
+                }
+                origin.as_deref().map_or(Ok(()), site)
+            }
+            PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsDetails { origin, .. } => site(origin),
+            PasswordsDetail { origin, id, parts, inside } => {
+                site(origin)?;
+                inside.as_deref().map_or(Ok(()), site)?;
+                login_id(id)?;
+                let ok = (1..=20).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.len() <= 20 && p.bytes().all(|b| b.is_ascii_alphanumeric()));
+                ok.then_some(()).ok_or_else(|| "not parts of a form".into())
+            }
+            PasswordsPasskeys { origin, rp, allow } => passkeys(origin, rp, allow),
+            PasswordsPasskey { origin, rp, allow, challenge, id, passkey, .. } => {
+                passkeys(origin, rp, allow)?;
+                login_id(id)?;
+                (challenge.len() >= 22 && [challenge, passkey].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
+            }
+            PasswordsNewPasskey { origin, rp, user, have } => passkeys(origin, rp, have).and_then(|()| named(user)),
+            PasswordsMakePasskey { origin, rp, user, display, handle, have, challenge, id, .. } => {
+                passkeys(origin, rp, have)?;
+                login_id(id)?;
+                named(user)?;
+                named(display)?;
+                (challenge.len() >= 22 && handle.len() <= 88 && [challenge, handle].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
+            }
+            PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
+                site(origin)?;
+                login_id(id)
+            }
+            PasswordsKnown { origin, user, password } => {
+                site(origin)?;
+                typed(user, password)
+            }
+            PasswordsKeep { origin, user, password, name, id } => {
+                site(origin)?;
+                typed(user, password)?;
+                if name.len() > 1000 || name.chars().any(|c| hidden(c) || c.is_control()) {
+                    return Err("not a login's title".into());
+                }
+                id.as_deref().map_or(Ok(()), login_id)
+            }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
@@ -1154,6 +1484,44 @@ impl Request {
             }
         }
     }
+}
+
+fn login_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then_some(()).ok_or_else(|| "not a login's id".into())
+}
+
+// base64url, or an id as the Bitwarden apps write it
+fn coded(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 1400 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.=".contains(&b))
+}
+
+// a site's request for a passkey: whether it may ask for that name is
+// Passwords' to say (core/passwords/src/passkey.rs)
+fn passkeys(origin: &str, rp: &str, allow: &[String]) -> Result<(), String> {
+    site(origin)?;
+    let name = !rp.is_empty() && rp.len() <= 253 && rp.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
+    (name && allow.len() <= 64 && allow.iter().all(|a| coded(a))).then_some(()).ok_or_else(|| "not a passkey's request".into())
+}
+
+// a person's name as a site gives it for a passkey, shown and kept
+fn named(s: &str) -> Result<(), String> {
+    (s.len() <= 300 && !s.chars().any(|c| hidden(c) || c.is_control())).then_some(()).ok_or_else(|| "not a passkey's request".into())
+}
+
+// what a person typed in a login form
+fn typed(user: &str, password: &str) -> Result<(), String> {
+    let ok = user.len() <= 1000 && !user.chars().any(|c| hidden(c) || c.is_control()) && !password.is_empty() && password.len() <= 1000;
+    ok.then_some(()).ok_or_else(|| "not a login".into())
+}
+
+// a browser's origin: which site it is, the app reads (commonty_passwords::fit)
+fn site(origin: &str) -> Result<(), String> {
+    let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://")).unwrap_or_default();
+    if host.is_empty() || origin.len() > 300 || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b)) {
+        return Err("not a site".into());
+    }
+    Ok(())
 }
 
 /// the most bytes a computer's SSH login asks signed
@@ -1204,6 +1572,16 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_sites_owner_is_set_apart() {
+        for (site, before) in [("shop.example", ""), ("www.shop.example", "www."), ("known-shop.com.evil.example", "known-shop.com."), ("www.shop.co.uk", "www."), ("shop.co.uk", ""),
+            ("co.uk", ""), ("localhost", ""), ("192.168.1.4", ""), ("a.shop.xn--p1ai", "a.")] {
+            let r = Risk::PinLogin { login: "a".into(), site: site.into() };
+            let (b, own) = r.site().unwrap();
+            assert_eq!((b.as_str(), format!("{b}{own}")), (before, site.to_string()), "{site}");
+        }
     }
 
     #[test]
@@ -1271,11 +1649,15 @@ mod tests {
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "ab", "size": 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": MOST_LFS + 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": 5 })).is_ok());
-        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "mail/index.json", "git/notes/tips/x", ".commonty/agent/x", ".commonty/apps", "a\\b", "a\nb"] {
+        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "a\\b", "a\nb"] {
             assert!(p(json!({ "do": "files.get", "name": bad })).is_err(), "{bad:?}");
         }
         assert!(p(json!({ "do": "files.get", "name": "photos/2026/a.jpg" })).is_ok());
-        assert!(p(json!({ "do": "files.get", "name": "mail" })).is_ok(), "a file named mail is a file");
+        // a name is the person's, whatever folder it says: the app never reads
+        // an app's own file for it (names.rs in the app's core)
+        for name in ["mail", "mail/index.json", ".commonty/apps"] {
+            assert!(p(json!({ "do": "files.get", "name": name })).is_ok(), "{name}");
+        }
         assert!(p(json!({ "do": "mail.read", "id": "zz" })).is_err());
         assert!(p(json!({ "do": "mail.read", "id": "0123456789abcdef0123456789abcdef" })).is_ok());
         assert!(p(json!({ "do": "mail.send", "to": "a b", "subject": "s", "body": "" })).is_err());

@@ -41,7 +41,7 @@ fn store_order(client: &mut Client, mine: &apps::Order) -> Result<apps::Order, S
 
 impl Device {
     /// Whether an app is on for this account: its background work runs
-    /// only then (Mail's on phones, so far)
+    /// only then (Mail's on phones, Dictation's)
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn app_on(&self, app: &str) -> bool {
         apps::on(&self.settings().apps, app)
@@ -97,15 +97,19 @@ impl Device {
                 }
                 Ok(json!({ "apps": self.settings().apps }))
             }
-            Some("stop") => Err(format!("nothing of {} is running", app()?)),
+            Some("stop") => {
+                let (app, ids) = (app()?, serde_json::from_value::<Vec<String>>(action["ids"].clone()).map_err(|_| "ids are what to stop")?);
+                crate::hooks::stop_running(self, &app, &ids)?;
+                Ok(json!({}))
+            }
             _ => Err("not an apps action".into()),
         }
     }
 
     /// What is still running for each app, which turning it off may stop.
-    /// Games, Computers and Sites report theirs once they are built
-    /// (games.md, compute.md); the others run nothing of their own
+    /// Games reports its running servers; Computers and Sites theirs once
+    /// they are built (compute.md); the others run nothing of their own
     fn running(&self) -> Value {
-        json!({})
+        Value::Object(crate::hooks::running(self))
     }
 }

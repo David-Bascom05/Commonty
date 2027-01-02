@@ -24,7 +24,8 @@ use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
 use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
-use commonty_app_core::commands::{Mail, MailFilter, SignIn};
+use commonty_app_core::commands::{DraftFile, DraftRef, DraftText, Mail, MailFilter, SignIn};
+use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
@@ -34,6 +35,41 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
+
+// a send cut off at each step
+#[cfg(target_os = "linux")]
+mod kept_here;
+mod sending;
+// nothing answers
+mod away;
+// who a member's mail is from, asked again, and mail that does not open
+mod judged;
+// mail to several people
+mod several;
+// what is kept here and cannot be read, or does not open
+mod unread;
+// the first words in the list
+mod words;
+// the colours and places of labels
+mod labelled;
+// the signature
+mod signed;
+// mail put off until a time
+mod snoozed;
+mod timed;
+// the person's own folders
+mod filed;
+// what is done with mail as it comes in
+mod ruled;
+// old mail out of files
+mod brought;
+mod from_server;
+// how long it all takes with a large mailbox, asked for by hand
+mod quick;
+// what was opened, read again with no box
+mod opened;
+mod outward;
+mod scale;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
@@ -83,6 +119,9 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
+// what the relay's reports carry
+const HOOK: &str = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh";
+
 fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> (Node, u16) {
     let dir = std::env::var_os("COMMONTY_MAIL_WORKER")
         .map(PathBuf::from)
@@ -105,6 +144,10 @@ fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &Sign
             ("NOTICES", notices.display().to_string()),
             ("TEST_EMAIL", "1".into()),
             ("FAKE_CF", "1".into()),
+            // mail to people outside, to a relay in memory
+            ("FAKE_RELAY", "1".into()),
+            ("OUTSIDE_LOGIN", "user:password".into()),
+            ("OUTSIDE_HOOK", HOOK.into()),
         ])
         .stdout(Stdio::piped())
         .spawn()
@@ -170,6 +213,8 @@ struct World {
 }
 
 fn world(tmp: &Path) -> World {
+    // drafts are saved under Mail's name, which the app registers at its start
+    crate::register();
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let hold = SigningKey::from_bytes(&[93; 32]);
@@ -199,8 +244,18 @@ impl World {
         let secret = new_secret().unwrap();
         let ik = invite_key(&secret);
         self.u.invite(&self.david, &self.laptop, &Speaker::public(&ik), None, None).unwrap();
+        let d = self.device(name);
+        d.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
+        let box_dir = self.tmp.join(format!("{name}-box"));
+        d.test_add_box(&box_dir).unwrap();
+        (d, box_dir)
+    }
+
+    // a device nobody signed in on yet
+    fn device(&self, name: &str) -> Device {
         let dir = self.tmp.join(name);
-        let d = Device::with_parts(
+        Device::with_parts(
             &dir,
             Box::new(FileStore::new(dir.join("keys"))),
             Config {
@@ -219,12 +274,7 @@ impl World {
             },
             None,
             None,
-        );
-        d.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: name.into() }).unwrap();
-        d.test_sign_up(pin()).unwrap();
-        let box_dir = self.tmp.join(format!("{name}-box"));
-        d.test_add_box(&box_dir).unwrap();
-        (d, box_dir)
+        )
     }
 
     // the device's own sync, as on a new network
@@ -273,11 +323,11 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
     ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
     full.crash_after(0);
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     full.disarm();
     ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
-    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
     assert_eq!(m["noReply"], "Commonty does not currently support replying to this address");
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     assert!(ann.things().unwrap().iter().all(|t| !t.name.starts_with("mail/")), "the inbox's files stay in the inbox");
@@ -289,16 +339,29 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob
-    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None })
+    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), cc: String::new(), bcc: String::new(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: Default::default(), files: vec![], draft: None })
         .unwrap();
-    assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into(), confirm: None }).is_err());
+    assert!(ann.mail(&Mail::Send { to: "nobody".into(), cc: String::new(), bcc: String::new(), subject: "x".into(), body: "y".into(), confirm: Default::default(), files: vec![], draft: None }).is_err());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = &l["entries"][0];
     assert_eq!(e["from"], "ann");
     assert_eq!(e["member"], true);
     assert_eq!(e["canReply"], true);
-    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap();
+    // a look for mail that finds none does nothing again until the list changes
+    let seen = |d: &Device| {
+        let s = d.this_sitting().unwrap();
+        d.with_client(|c| Ok(s.memory(|m: &mut crate::lists::SeenThrough| m.is(c)).unwrap())).unwrap()
+    };
+    assert_eq!(bob.take_in_mail().unwrap(), 0);
+    assert!(seen(bob));
+    // opened quietly: while a sync has the client, and nothing is written
+    let quiet = Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true };
+    let m = bob.with_client_lent(|_| bob.mail(&quiet)).unwrap();
+    assert_eq!(m["entry"]["read"], false);
+    assert!(seen(bob), "nothing of the list changed");
+    let m = bob.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap();
+    assert!(!seen(bob), "marked read: looked through again");
     assert_eq!(m["noReply"], Value::Null);
     assert!(m["text"].as_str().unwrap().contains("thursday at noon?"));
 
@@ -307,8 +370,16 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let copy = &sent["entries"][0];
     assert_eq!((copy["to"].as_str(), copy["sent"].as_bool(), copy["member"].as_bool()), (Some("bob"), Some(true), Some(true)));
     assert_eq!(copy["read"], true);
-    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into() }).unwrap();
+    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    // what she wrote is no spam: refused, and her filter learns nothing of it
+    let learnt = || ann.with_client(crate::lists::filter_of).unwrap();
+    let before = learnt();
+    let mark = Mail::Mark { id: copy["id"].as_str().unwrap().into(), read: None, spam: Some(true) };
+    assert!(ann.mail(&mark).is_err_and(|e| e.contains("you sent")));
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    assert_eq!(learnt(), before);
+    assert_eq!(list(ann, MailFilter { sent: true, ..MailFilter::default() })["entries"][0]["spam"], false);
     assert!(list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().all(|e| e["sent"] == false));
 
     // with files: picked (here, named by the test), sealed whole with the
@@ -318,25 +389,58 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let report: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
     std::fs::write(files.join("report.pdf"), &report).unwrap();
     std::fs::write(files.join("notes é.txt"), "a note").unwrap();
-    let draft = ann.attach(&[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
-    assert_eq!(draft.as_array().unwrap().len(), 2);
-    assert_eq!(draft[0]["mime"], "application/pdf");
-    // too much for one message: refused, the draft as it was
+    let attached = ann.attach(&[], &[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
+    assert_eq!(attached.as_array().unwrap().len(), 2);
+    assert_eq!(attached[0]["mime"], "application/pdf");
+    let attached: Vec<DraftFile> = serde_json::from_value(attached).unwrap();
+    // too much for one message: refused
     std::fs::write(files.join("big.bin"), vec![0u8; 19 << 20]).unwrap();
-    assert!(ann.attach(&[files.join("big.bin")]).unwrap_err().contains("25 MB"));
-    let draft = ann.mail(&Mail::Unattach { index: 5 }).unwrap();
-    assert_eq!(draft.as_array().unwrap().len(), 2);
+    assert!(ann.attach(&attached, &[files.join("big.bin")]).unwrap_err().contains("25 MB"));
     // the window can never name a file itself
-    assert!(ann.mail(&Mail::Attach).is_err());
-    ann.mail(&Mail::Send { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), confirm: None })
+    assert!(ann.mail(&Mail::Attach { files: vec![] }).is_err());
+    // written as a draft, then sent: the draft goes with the message
+    let draft_id = "0123456789abcdef0123456789abcdef".to_string();
+    let text = DraftText { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), files: attached.clone(), ..DraftText::default() };
+    let saved = ann.mail(&Mail::DraftSave { id: draft_id.clone(), text: text.clone(), on: None, now: true }).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["files"], 2);
+    let stamp = serde_json::from_value(saved["stamp"].clone()).unwrap();
+    ann.mail(&Mail::Send { to: text.to, cc: String::new(), bcc: String::new(), subject: text.subject, body: text.body, confirm: Default::default(), files: attached.clone(), draft: Some(DraftRef { id: draft_id.clone(), stamp }) })
         .unwrap();
-    assert_eq!(ann.mail(&Mail::Unattach { index: 0 }).unwrap(), json!([]), "the draft goes with the message");
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]), "the draft goes with the message");
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: draft_id.clone() }).unwrap(), Value::Null);
+    let mark = ann.dir.join("mail-sending").join(&draft_id);
+    assert!(!mark.exists(), "nothing left of the send to finish");
+
+    // a draft another device had not sent yet names the files the send took
+    // with it: they are read back from what storage keeps, and put back
+    let stored = |f: &DraftFile| format!("mail/drafts-files/{}", f.hash);
+    assert!(!ann.file_exists(&stored(&attached[0])).unwrap(), "gone with the draft");
+    let late = "fedcba9876543210fedcba9876543210".to_string();
+    let text = DraftText { to: "bob".into(), body: "typed elsewhere".into(), files: attached.clone(), ..DraftText::default() };
+    let saved = ann.mail(&Mail::DraftSave { id: late.clone(), text, on: None, now: true }).unwrap();
+    ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap();
+    assert!(ann.file_exists(&stored(&attached[0])).unwrap() && ann.file_exists(&stored(&attached[1])).unwrap(), "put back");
+    assert_eq!(crate::drafts::attached(ann, &attached).unwrap()[0].bytes, report);
+
+    // sent, no answer heard: the draft stays and says so
+    let mark = ann.dir.join("mail-sending").join(&late);
+    let stamp = saved["stamp"].as_str().unwrap().to_string();
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": false })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["maybeSent"], true);
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap()["maybeSent"], true);
+    // the service had it, and the app was cut off before the draft was let
+    // go: the next look does it
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": true })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]));
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late }).unwrap(), Value::Null);
+    assert!(!mark.exists());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
     assert_eq!(e["attachments"], 2);
     let bid = e["id"].as_str().unwrap().to_string();
-    let m = bob.mail(&Mail::Open { id: bid.clone() }).unwrap();
+    let m = bob.mail(&Mail::Open { id: bid.clone(), quietly: false }).unwrap();
     assert_eq!(m["attachments"][0]["name"], "report.pdf");
     assert_eq!(m["attachments"][0]["size"], 300_000);
     assert_eq!(m["attachments"][1]["name"], "notes é.txt");
@@ -345,6 +449,15 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // looked at: the same bytes, in parts, and its text where it has one
+    let part = |index, start, len| bob.attachment_part(&bid, index, start, len);
+    let first = part(0, 0, u64::MAX).unwrap();
+    assert_eq!((first.start, first.total, first.bytes), (0, 300_000, report.to_vec()));
+    let (a, b) = (part(0, 0, 1000).unwrap(), part(0, 299_998, 10).unwrap());
+    assert_eq!((a.bytes, a.total, b.bytes, b.start), (report[..1000].to_vec(), 300_000, report[299_998..].to_vec(), 299_998));
+    assert!(part(0, 900_000, 1).is_err() && part(2, 0, 1).is_err());
+    let look = |index| bob.mail(&Mail::Look { id: bid.clone(), index });
+    assert!(look(1).unwrap()["text"].is_string() && look(2).is_err());
     // by subject: "lunch" may share its second, and ties go by random id
     let copies = list(ann, MailFilter { sent: true, ..MailFilter::default() });
     let copy = copies["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap();
@@ -373,8 +486,9 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["subject"], "Konto gesperrt");
     assert_eq!(e["from"], "support@bank.example");
     assert_eq!(e["spoofed"], true);
+    assert!(ann.to_say().is_none_or(|s| s.1["id"] != e["id"]), "no notice says a name nothing vouches for");
     let hid = e["id"].as_str().unwrap().to_string();
-    let m = ann.mail(&Mail::Open { id: hid.clone() }).unwrap();
+    let m = ann.mail(&Mail::Open { id: hid.clone(), quietly: false }).unwrap();
     let frame = m["html"].as_str().unwrap();
     // the message's own: none of it; the one script is the app's click script
     let body = &frame[frame.find("<body>").unwrap()..];
@@ -404,7 +518,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         s.serve_mail_key_unchecked(bob_account, forged);
         drop(s);
         let err = ann
-            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into(), confirm: None })
+            .mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "secret".into(), body: "x".into(), confirm: Default::default(), files: vec![], draft: None })
             .unwrap_err();
         assert!(err.contains("signature") || err.contains("another key"), "{err}");
         svc.lock().unwrap().serve_mail_key_unchecked(bob_account, real);
@@ -426,7 +540,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         std::fs::write(place.join(format!("{id}.{}", bytes.len())), &bytes).unwrap();
         let before = list(ann, MailFilter::default())["entries"].as_array().unwrap().len();
         assert_eq!(before, 1);
-        let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+        let m = ann.mail(&Mail::Open { id: id.clone(), quietly: false }).unwrap();
         assert!(m["text"].as_str().unwrap().contains("welcome ann"));
         assert!(!place.join(format!("{id}.{}", bytes.len())).exists(), "the duplicate is dropped");
     }
@@ -439,11 +553,60 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
     assert_eq!(list(ann, MailFilter::default())["entries"].as_array().unwrap().len(), 0);
     assert_eq!(list(ann, MailFilter { spam: true, ..MailFilter::default() })["entries"].as_array().unwrap().len(), 2);
-    ann.mail(&Mail::Label { id: id.clone(), label: "orders".into(), on: true }).unwrap();
+    // (one that is gone is passed over)
+    ann.mail(&Mail::Label { ids: vec!["0".repeat(32), id.clone()], label: "orders".into(), on: true }).unwrap();
     assert_eq!(
         list(ann, MailFilter { spam: true, label: Some("orders".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(),
         1
     );
+
+    // several at once: archived, out of the inbox, and back
+    let ids = vec![id.clone(), "0".repeat(32)];
+    let all = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived, trashed: None });
+    let count = |f: MailFilter| list(ann, f)["entries"].as_array().unwrap().len();
+    all(Some(false), Some(true)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() }), count(MailFilter { spam: true, ..MailFilter::default() })), (0, 1, 1));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["orders"]), "archived is no label to pick");
+    let found = |text: &str| list(ann, MailFilter { text: Some(text.into()), ..MailFilter::default() })["entries"].clone();
+    assert_eq!(found("welcome ann")[0]["id"], json!(id), "a search finds what was archived");
+    assert_eq!(found("thursday at noon")[0]["sent"], true, "and what was sent");
+    // words in any order, some in the text and some in what the list knows;
+    // a phrase as it stands; the signs other mail programs have
+    for (text, there) in [("casino ann welcome", true), ("welcome gardening", false), ("\"welcome ann\"", true), ("\"ann welcome\"", false), ("welcome label:orders", true), ("welcome label:bills", false), ("is:unread welcome from:nobody", false)] {
+        assert_eq!(found(text).as_array().unwrap().iter().any(|e| e["id"] == json!(id)), there, "{text}");
+    }
+    assert!(found("noon thursday to:bob").as_array().unwrap().iter().all(|e| e["sent"] == true) && found("noon bob")[0]["sent"] == true, "sent mail by whom it went to");
+    all(None, Some(false)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None, trashed: None }).is_err());
+    // a person's own label of that name is a label as any other, typed with a space too
+    let own = |on| ann.mail(&Mail::Label { ids: vec![id.clone()], label: " archived".into(), on }).unwrap();
+    own(true);
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["archived", "orders"]));
+    all(None, Some(true)).unwrap();
+    own(false);
+    assert_eq!(count(MailFilter { archived: true, ..MailFilter::default() }), 1, "taking the label off leaves it in the Archive");
+    all(None, Some(false)).unwrap();
+    all(Some(true), None).unwrap();
+
+    // thrown away out of Spam and out of Sent, and put back there; nothing of
+    // it is deleted
+    let trash = |id: &str, on| ann.mail(&Mail::MarkAll { ids: vec![id.into()], read: None, spam: None, archived: None, trashed: Some(on) }).unwrap()["ids"].clone();
+    let there = |f: MailFilter, id: &str| list(ann, f)["entries"].as_array().unwrap().iter().any(|e| e["id"] == json!(id));
+    let sent = found("noon bob")[0]["id"].as_str().unwrap().to_string();
+    for (id, from) in [(&id, MailFilter { spam: true, ..MailFilter::default() }), (&sent, MailFilter { sent: true, ..MailFilter::default() })] {
+        assert!(there(from.clone(), id));
+        assert_eq!(trash(id, true), json!([id]));
+        assert_eq!(trash(id, true), json!([]), "Undo has nothing to put back of one that was there");
+        assert!(!there(from.clone(), id) && there(MailFilter { trash: true, ..MailFilter::default() }, id));
+        assert!(!there(MailFilter { text: Some("noon".into()), ..MailFilter::default() }, id), "a search does not look in the Trash");
+        assert!(there(MailFilter { trash: true, text: Some(if *id == sent { "noon" } else { "casino" }.into()), ..MailFilter::default() }, id), "but one from there does");
+        ann.mail(&Mail::Open { id: id.to_string(), quietly: true }).unwrap();
+        assert!(!list(ann, MailFilter::default())["labels"].to_string().contains("trash"));
+        trash(id, false);
+        assert!(there(from, id) && !there(MailFilter { trash: true, ..MailFilter::default() }, id));
+    }
 
     // aliases: made, listed, switched off
     let made = ann.mail(&Mail::MakeAlias { name: "shop.x7f2".into() }).unwrap();
@@ -454,19 +617,44 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // mail to an alias: sealed only once the sender confirms whose it is
     let to_alias = |confirm: Option<&str>| Mail::Send {
         to: "shop.x7f2@commonty.org".into(),
+        cc: String::new(),
+        bcc: String::new(),
         subject: "to an alias".into(),
         body: "hello".into(),
-        confirm: confirm.map(String::from),
+        confirm: confirm.map(|who| ("shop.x7f2".to_string(), who.to_string())).into_iter().collect(), files: vec![], draft: None,
     };
     let asked = bob.mail(&to_alias(None)).unwrap();
     assert_eq!(asked["ok"], false);
-    assert_eq!(asked["aliasOf"], "ann");
-    assert_eq!(bob.mail(&to_alias(Some("bob"))).unwrap()["aliasOf"], "ann", "a wrong name is asked again");
+    assert_eq!(asked["aliases"], json!({ "shop.x7f2": "ann" }));
+    assert_eq!(bob.mail(&to_alias(Some("bob"))).unwrap()["aliases"]["shop.x7f2"], "ann", "a wrong name is asked again");
     assert_eq!(bob.mail(&to_alias(Some("ann"))).unwrap()["ok"], true);
     assert_eq!(ann.test_box_fetch(ann_box), 1);
 
     ann.mail(&Mail::SwitchAlias { name: "shop.x7f2".into(), on: false }).unwrap();
     assert_eq!(ann.mail(&Mail::Aliases).unwrap()[0]["on"], false);
+
+    // answered: one conversation, her own message in it
+    let answer = Mail::Send { to: "ann".into(), cc: String::new(), bcc: String::new(), subject: "Re: lunch".into(), body: "noon it is\n\n> thursday at noon?".into(), confirm: Default::default(), files: vec![], draft: None };
+    bob.mail(&answer).unwrap();
+    assert_eq!(ann.test_box_fetch(ann_box), 1);
+    let l = list(ann, MailFilter::default());
+    let row = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Re: lunch").unwrap();
+    let whole = row["conversation"].clone();
+    assert_eq!((whole.as_array().unwrap().len(), &whole[1]), (2, &row["id"]));
+    let open = |id: &Value| ann.mail(&Mail::Open { id: id.as_str().unwrap().into(), quietly: true }).unwrap();
+    let m = open(&row["id"]);
+    assert_eq!((&m["entry"]["conversation"], m["conversation"].as_array().unwrap().len()), (&whole, 1));
+    assert_eq!((&m["conversation"][0]["entry"]["sent"], m["conversation"][0]["start"].as_str()), (&json!(true), Some("thursday at noon?")));
+    assert_eq!(open(&whole[0])["conversation"][0]["start"], "noon it is", "without what it quotes");
+    // archived whole; her own message is under Sent as before, and no filter
+    // learns from it when a spam mark is taken back
+    let ids: Vec<String> = serde_json::from_value(whole).unwrap();
+    let mark = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived, trashed: None }).unwrap()["ids"].clone();
+    assert_eq!(mark(None, Some(true)), json!([row["id"]]));
+    assert_eq!(mark(None, Some(true)), json!([]), "nothing left to undo");
+    assert_eq!(mark(None, Some(false)), json!([row["id"]]));
+    assert_eq!(mark(Some(true), None), json!([row["id"]]));
+    assert_eq!(mark(Some(false), None), json!([row["id"]]));
 
     // an older mail key of bob's, signed as it was then, replayed after a newer one: refused
     {
@@ -476,10 +664,10 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         // bob's device moves on (a revoke would): seq and generation one up
         let (public, gen, _) = bob.test_mail_key();
         bob.test_publish_mail_key(gen + 1, public);
-        ann.mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None }).unwrap();
+        ann.mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "a".into(), body: "b".into(), confirm: Default::default(), files: vec![], draft: None }).unwrap();
         svc.lock().unwrap().serve_mail_key_unchecked(bob_account, MailKey { ..old });
         let err = ann
-            .mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None })
+            .mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "a".into(), body: "b".into(), confirm: Default::default(), files: vec![], draft: None })
             .unwrap_err();
         assert!(err.contains("older"), "{err}");
     }
@@ -781,7 +969,7 @@ fn mail_taken_in_on_a_full_disk_is_all_listed_once_there_is_room() {
         let entries = l["entries"].as_array().unwrap();
         assert_eq!(entries.len() as u64, n + 1, "write {n}: {l}");
         for e in entries {
-            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap_or_else(|err| panic!("write {n}: {err}"));
+            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: false }).unwrap_or_else(|err| panic!("write {n}: {err}"));
             assert!(m["text"].as_str().unwrap().contains("casino"));
         }
     }
@@ -810,4 +998,27 @@ fn a_spam_mark_given_again_after_a_full_disk_counts_once() {
         let counted = ann.with_client(|c| Ok(crate::lists::filter_of(c)?.spam)).unwrap();
         assert_eq!(counted, n + 1, "write {n}");
     }
+}
+
+// Threats to what is being written (docs/design/email.md, Drafts): a lock, a
+// restart and a dead mail service lose nothing
+#[test]
+fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let id = "00112233445566778899aabbccddeeff".to_string();
+    // (a forward, whose files were still on their way)
+    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), files_of: Some("2".into()), ..DraftText::default() };
+    let save = |body: &str, on: Value| ann.mail(&Mail::DraftSave { id: id.clone(), text: text(body), on: serde_json::from_value(on).unwrap(), now: true }).unwrap();
+    let first = save("half a sen", Value::Null);
+    ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": id, "field": "body", "at": 10 })) }).unwrap();
+    ann.lock(Why::Asked);
+    // the last words, sent by the window as the lock drew its screen away
+    save("half a sentence", first["stamp"].clone());
+    assert!(ann.mail(&Mail::DraftOpen { id: id.clone() }).is_err(), "reading needs the unlock");
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], id.as_str());
+    let open = ann.mail(&Mail::DraftOpen { id: id.clone() }).unwrap();
+    assert_eq!((open["body"].as_str(), open["others"].clone(), &open["filesOf"]), (Some("half a sentence"), json!([]), &json!("2")));
 }

@@ -70,6 +70,7 @@
         ./alerts
         ../services/storage
         ../services/movies
+        ../services/ai
         ../services/mail
         ../services/git
         ../services/buckets
@@ -104,6 +105,9 @@
             commonty.buckets = lib.mkIf (facts ? buckets) ({ enable = true; } // (facts.buckets or { }));
             # converting its owners' videos (docs/design/movies.md, Playing)
             commonty.movies.enable = stores && (facts.movies or true);
+            # its owner may turn AI on in the app (docs/design/ai.md, A box of
+            # your own), on a box the controller knows the owner of; off until then
+            commonty.ai.enable = controls && ramGiB >= 12 && (facts.ai or true);
             commonty.control = lib.mkIf controls {
               enable = true;
               # the host id is the box's own and unique in the fleet already
@@ -115,6 +119,12 @@
                 scratch_bytes = 0;
                 named = [ ];
               };
+              # the whole machine, signed with the release: what it counts
+              # for in its owner's allowance (docs/design/compute.md)
+              capabilities = [
+                "box-cpu:${toString (1000 * facts.cpus)}"
+                "box-memory:${toString (facts.memory / (1024 * 1024))}"
+              ];
             };
             # runs CI jobs once its facts say how much it gives them, and it
             # reports to the controller (private jobs come through it):

@@ -49,6 +49,10 @@ pub struct JobNotice {
     /// set by the controller
     #[serde(default)]
     pub sent: u64,
+    /// refused if a box of this owner was sent this job already: two of the
+    /// owner's devices name a schedule's job the same
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,6 +113,11 @@ impl BoxMail {
         }
         self.stop.insert(job.into());
         Ok(())
+    }
+
+    /// Whether this box was sent the job: waiting, or reported on
+    pub fn has(&self, job: &str) -> bool {
+        self.waiting.iter().any(|n| n.job == job) || self.reports.iter().any(|r| r.job == job)
     }
 
     /// The owner sends a notice: refused past MOST_WAITING; the same job

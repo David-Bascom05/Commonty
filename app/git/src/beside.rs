@@ -32,6 +32,7 @@ impl Beside<'_> {
 impl Storage for Beside<'_> {
     fn owner(&self) -> Key { self.view.owner() }
     fn signers(&self) -> Signers { self.view.signers() }
+    fn signers_ever(&self) -> Option<Signers> { self.view.signers_ever() }
     fn device_key(&self) -> Arc<dyn DeviceKey> { self.view.device_key() }
     fn dir(&self) -> &Path { self.view.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.view.cat.boxes }
@@ -39,6 +40,8 @@ impl Storage for Beside<'_> {
     fn removed(&self, place: u64) -> bool { self.view.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { self.view.list() }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.view.get(name).map_err(|e| e.to_string()) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { Storage::get_many(self.view.as_ref(), names) }
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { Storage::get_in_order(self.view.as_ref(), name, each) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { self.write(|c| c.put(name, data).map(|_| ())) }
     fn delete(&mut self, name: &str) -> Result<(), String> { self.write(|c| c.delete(name)) }
     fn sync(&mut self) -> Result<(), String> {
@@ -68,6 +71,7 @@ struct Held<'a> {
 impl Storage for Held<'_> {
     fn owner(&self) -> Key { self.c.owner() }
     fn signers(&self) -> Signers { self.c.signers() }
+    fn signers_ever(&self) -> Option<Signers> { self.c.signers_ever() }
     fn device_key(&self) -> Arc<dyn DeviceKey> { self.c.device_key() }
     fn dir(&self) -> &Path { self.c.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.c.cat.boxes }
@@ -75,6 +79,8 @@ impl Storage for Held<'_> {
     fn removed(&self, place: u64) -> bool { self.c.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { self.c.list() }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Storage::get(self.c, name) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { Storage::get_many(&*self.c, names) }
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { Storage::get_in_order(&*self.c, name, each) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Storage::put(self.c, name, data) }
     fn delete(&mut self, name: &str) -> Result<(), String> { Storage::delete(self.c, name) }
     // kept on the device already; the sync loop's next look sends it

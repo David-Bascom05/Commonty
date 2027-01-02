@@ -5,10 +5,14 @@
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::lock::Why;
-use commonty_app_device::signin::Config;
+use commonty_app_device::signin::{self, Config};
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, BoxSeen, Service};
+use commonty_accounts_limited::ordered::Order;
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::{Record, TvPart};
+use commonty_storage_net::tv::Heads;
+use commonty_storage_net::tv_give::{Giving, Orders, Tv};
 use commonty_app_keystore::FileStore;
 use commonty_storage::client::Client;
 use std::collections::BTreeSet;
@@ -36,13 +40,28 @@ impl Service for Ear {
         heard("held");
         7
     }
+    fn running(&self, _: &Device) -> Vec<serde_json::Value> {
+        heard("running");
+        vec![7.into()]
+    }
+    fn stop(&self, _: &Device, _: &[String]) -> Result<(), String> {
+        heard("stop");
+        Ok(())
+    }
+    fn kept_files(&self, _: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        heard("kept_files");
+        Ok((id == "a").then(|| vec!["b".into()]))
+    }
     fn client_synced(&self, _: &Device, _: &Client) {
         heard("client_synced");
     }
     fn take_staged(&self, _: &Device) {
         heard("take_staged");
     }
-    fn revoked(&self) {
+    fn closing(&self, _: &Device) {
+        heard("closing");
+    }
+    fn revoked(&self, _: &Device) {
         heard("revoked");
     }
     fn users_ready(&self, _: &Device) {
@@ -53,6 +72,9 @@ impl Service for Ear {
     }
     fn after_unlock(&self, _: &Device) {
         heard("after_unlock");
+    }
+    fn switched(&self, _: &Device) {
+        heard("switched");
     }
     fn shared_changed(&self, _: &Device, _: &Namespace) -> Option<Result<(), String>> {
         heard("shared_changed");
@@ -70,9 +92,34 @@ impl Service for Ear {
     fn boxes_known(&self, _: &Device, _: &[BoxSeen]) {
         heard("boxes_known");
     }
+    fn tv_folders(&self) -> &'static [&'static str] {
+        heard("tv_folders");
+        &["ear/"]
+    }
+    fn tv_part(&self, _: &Device, _: &serde_json::Value, _: &mut Giving) -> Result<TvPart, String> {
+        heard("tv_part");
+        Ok(TvPart { whole: true, ..TvPart::default() })
+    }
+    fn tv_left(&self, _: &Device, _: &Record) -> Result<(), String> {
+        heard("tv_left");
+        Err("not this time".into())
+    }
     fn update_ready(&self) -> Option<String> {
         heard("update_ready");
         None
+    }
+}
+
+/// The users Worker, silent
+struct Silent;
+impl Heads for Silent {
+    fn head(&self, _: &[u8; 32], _: &[u8; 32]) -> Result<Option<Order>, String> {
+        Err("no network".into())
+    }
+}
+impl Orders for Silent {
+    fn order(&self, _: &[u8; 32], _: &[u8; 32], _: &Order) -> Result<(), String> {
+        Err("no network".into())
     }
 }
 
@@ -90,9 +137,9 @@ fn alone(dir: &Path) -> Device {
         let _ = std::fs::remove_file(storage.join(f));
     }
     std::fs::write(storage.join("key"), keys.master()).unwrap();
-    let mut cfg = Config::from_fleet();
-    cfg.storage_url = None;
-    cfg.storage_key = None;
+    // the library is built as shipped for this file: refused by hand
+    signin::refuse_pinned();
+    let cfg = Config::from_fleet();
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
@@ -137,7 +184,11 @@ fn declared() -> BTreeSet<String> {
 
 /// The fan-out that calls a method: its own name, but for `held`
 fn fan_out(method: &str) -> &str {
-    if method == "held" { "held_except" } else { method }
+    match method {
+        "held" => "held_except",
+        "stop" => "stop_running",
+        _ => method,
+    }
 }
 
 #[test]
@@ -156,6 +207,14 @@ fn every_call_reaches_a_registered_service() {
     hooks::users_ready(&device);
     hooks::after_sync(&device);
     hooks::after_unlock(&device);
+    hooks::switched(&device, &["another app".into()]);
+    hooks::switched(&device, &["ear".into()]);
+    // it waits for no service: heard a moment later, and before the lock below ends the sitting
+    let began = std::time::Instant::now();
+    while !HEARD.lock().unwrap().iter().any(|h| h == "switched") {
+        assert!(began.elapsed() < std::time::Duration::from_secs(60), "switched is not passed on");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::synced(&device, &BTreeSet::new());
     hooks::records_changed(&device);
@@ -164,6 +223,20 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::held_except(&device, &[]), 7);
     assert_eq!(hooks::held_except(&device, &["ear"]), 0);
     assert_eq!(hooks::update_ready(), None);
+    assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
+    assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    // a TV's part, by the app's name; an app that is not there is an error
+    let tv = Tv::new([1; 32], [2; 32], 1).unwrap();
+    let mut giving = Giving::start(&tv, &Silent, &Default::default());
+    assert_eq!(hooks::tv_folders("ear"), Ok(&["ear/"][..]));
+    assert!(hooks::tv_part(&device, "ear", &serde_json::Value::Null, &mut giving).unwrap().whole);
+    let record = Record { name: "tv".into(), added: 1, tv: tv.clone(), given: Default::default(), lock: None };
+    assert_eq!(hooks::tv_left(&device, "ear", &record), Err("ear: not this time".into()));
+    assert!(hooks::tv_folders("later").is_err() && hooks::tv_part(&device, "later", &serde_json::Value::Null, &mut giving).is_err());
+    assert_eq!(hooks::kept_files(&device, "ear", "a"), Ok(Some(vec!["b".to_string()])));
+    assert_eq!(hooks::kept_files(&device, "ear", "gone"), Ok(None));
+    assert!(hooks::kept_files(&device, "nobody", "a").is_err());
+    hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);
 
@@ -213,4 +286,49 @@ fn every_service_is_registered() {
         }
     }
     assert!(found >= 7, "only {found} services found");
+}
+
+/// No test build holds a live address: the built fleet file is read in one
+/// place, which refuses them to tests (signin.rs), every crate that uses this
+/// one is tested with that refusal on, and no source names a service's host
+#[test]
+fn no_test_build_holds_a_live_address() {
+    signin::refuse_pinned();
+    let c = Config::from_fleet();
+    assert!(c.users_url.is_none() && c.storage_url.is_none() && c.mail_url.is_none() && c.transport_relays.is_empty());
+    assert!(c.transport.call("GET", "/v1/log", b"").is_err());
+
+    let built: serde_json::Value = serde_json::from_str(signin::BUILT_IN).unwrap();
+    // (the Git site's address is also shown and written into links)
+    let hosts: Vec<&str> = built.as_object().unwrap().iter()
+        .filter(|(k, _)| k.ends_with("Url") && *k != "gitUrl")
+        .map(|(_, v)| v.as_str().unwrap().split('/').nth(2).unwrap())
+        .collect();
+    assert!(hosts.len() > 4, "{hosts:?}");
+    for (name, path, source) in sources() {
+        let at = path.display();
+        if path.ends_with("device/src/signin.rs") {
+            continue;
+        }
+        assert!(!source.contains("include_str!(\"../../../fleet/fleet.json\")"), "{at} reads the built fleet file itself: signin::fleet()");
+        assert!(!source.contains("BUILT_IN") || path.ends_with("tauri/src/smoke.rs"), "{at} reads the built fleet file unrefused");
+        // the app members run is refused nothing: only the test modes are
+        assert!(!source.contains("refuse_pinned()") || path.ends_with("tauri/src/lib.rs"), "{at} refuses the live addresses");
+        for h in &hosts {
+            assert!(!source.contains(&format!("https://{h}")), "{name}: {at} names {h}");
+        }
+    }
+    for entry in std::fs::read_dir(app()).unwrap() {
+        let file = entry.unwrap().path().join("Cargo.toml");
+        if !file.is_file() || file.ends_with("device/Cargo.toml") {
+            continue;
+        }
+        let toml = read(file.clone());
+        let (deps, dev) = toml.split_once("[dev-dependencies]").unwrap_or((&toml, ""));
+        let uses = deps.lines().any(|l| l.starts_with("commonty-app-device ="));
+        let refuses = dev.lines().any(|l| l.starts_with("commonty-app-device =") && l.contains("\"testing\""));
+        let shipped = deps.lines().any(|l| l.starts_with("commonty-app-device") && l.contains("testing"));
+        assert!(!shipped, "{}: the app members run would have no live address", file.display());
+        assert!(!uses || refuses, "{}: its tests reach live services without commonty-app-device's testing feature", file.display());
+    }
 }

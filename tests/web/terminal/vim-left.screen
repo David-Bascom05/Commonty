@@ -1,0 +1,24 @@
+ann@garden:~$ echo before
+before
+ann@garden:~$ vim -u NONE -c 'set nocp' text
+ann@garden:~$ echo after
+after
+ann@garden:~$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

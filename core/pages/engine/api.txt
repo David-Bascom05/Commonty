@@ -4,6 +4,7 @@ crate: #[derive(Clone, Debug)] pub struct Gone :: pub at: i64
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub icon: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub inside: usize
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub kind: String
+crate: #[derive(Clone, Debug)] pub struct Gone :: pub own: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub page: String
 crate: #[derive(Clone, Debug)] pub struct Gone :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect
@@ -21,9 +22,12 @@ crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Blo
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub text: Vec<Span>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub children: Vec<PageNode>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub form: BTreeMap<String, String>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub icon: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub id: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub look: BTreeMap<String, String>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub own: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub page: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub title: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span
@@ -37,6 +41,7 @@ crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLarge
 crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Waiting
 crate: impl Doc
 crate: impl Doc :: pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error>
+crate: impl Doc :: pub fn add_block_with(&mut self, parent: Option<&str>, index: usize, kind: &str, key: &str, value: &serde_json::Value) -> Result<String, Error>
 crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
 crate: impl Doc :: pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)>
@@ -57,7 +62,9 @@ crate: impl Doc :: pub fn free_pages(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn give_back(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
 crate: impl Doc :: pub fn gone_schema(&self) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn held(&self, id: &str, first: &str, last: &str) -> Option<(usize, usize)>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
+crate: impl Doc :: pub fn hold(&self, id: &str, from: usize, to: usize) -> Option<(String, String)>
 crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
 crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>
@@ -78,13 +85,14 @@ crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Ve
 crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize>
+crate: impl Doc :: pub fn place_row(&mut self, row: &str, after: Option<&str>) -> Result<(), Error>
 crate: impl Doc :: pub fn put_back(&mut self, page: &str) -> Result<(), Error>
-crate: impl Doc :: pub fn put_back_row(&mut self, row: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn put_back_row(&mut self, row: &str) -> Result<bool, Error>
 crate: impl Doc :: pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn reaches(&self, ends: &[u8]) -> bool
-crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn rewritten(&self, all: &[Version]) -> HashSet<(u64, i32)>
 crate: impl Doc :: pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
 crate: impl Doc :: pub fn schema(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn set_block_prop(&mut self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error>
@@ -98,21 +106,54 @@ crate: impl Doc :: pub fn shortened(&self) -> bool
 crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
 crate: impl Doc :: pub fn some_of(&self, device: &DeviceKey, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn star(&mut self, page: &str, on: bool, before: Option<&str>) -> Result<(), Error>
+crate: impl Doc :: pub fn starred(&self) -> Vec<String>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]
 crate: impl Doc :: pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error>
-crate: impl Doc :: pub fn track_undo(&mut self)
-crate: impl Doc :: pub fn undo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn version(&self) -> Vec<u8>
 crate: impl Doc :: pub fn views(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn waiting(&self) -> bool
 crate: impl Doc :: pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl std::fmt::Display for Error
+crate: pub const CELL: &str
 crate: pub const FIXED: &[&str]
+crate: pub const FORM: &str
 crate: pub const GROWING: &[&str]
+crate: pub const LOOK: [&str; 5]
 crate: pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error>
 crate: pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error>
 crate: pub fn json_to_loro(v: &serde_json::Value) -> LoroValue
 crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
 crate: pub fn loro_to_value(v: &LoroValue) -> Value
+crate: pub fn span_of(bytes: &[u8], id: &DocId, device: &DeviceKey) -> Result<(i32, i32), Error>
 crate: pub fn value_to_loro(v: &Value) -> LoroValue
 crate: pub struct Doc
+crate: pub use both::Write
+crate: pub use undo::
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub at: i64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub counter: i32
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub key: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub lost: bool
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub of: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub value: Json
+crate::both: impl Doc
+crate::both: impl Doc :: pub fn put_written(&mut self, of: &str, peer: u64, counter: i32) -> Result<Write, Error>
+crate::both: impl Doc :: pub fn settle(&mut self) -> Result<bool, Error>
+crate::both: impl Doc :: pub fn writes(&self, of: Option<&str>) -> Result<Vec<Write>, Error>
+crate::both: impl Op
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub at: Option<(String, usize)>
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub other: Vec<(String, String, String)>
+crate::undo: #[derive(Debug, Default)] pub struct Tracked(Vec<Did>)
+crate::undo: impl Doc
+crate::undo: impl Doc :: pub fn can_undo(&self) -> (bool, bool)
+crate::undo: impl Doc :: pub fn keep_step(&mut self, t: Tracked, key: Option<u64>)
+crate::undo: impl Doc :: pub fn redo(&mut self) -> Result<Option<Undone>, Error>
+crate::undo: impl Doc :: pub fn track_other(&mut self, what: &str, was: &str, now: &str)
+crate::undo: impl Doc :: pub fn track_undo(&mut self)
+crate::undo: impl Doc :: pub fn tracked(&mut self) -> Tracked
+crate::undo: impl Doc :: pub fn undo(&mut self) -> Result<Option<Undone>, Error>
+crate::undo: impl Steps
+crate::undo: pub const MAX_STEPS: usize

@@ -22,13 +22,35 @@ use std::time::Duration;
 pub(crate) trait Ready {
     fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>);
     fn get(&self, id: &str) -> Option<Pair>;
+    /// Its start is here before a press: those longest ago let theirs go
+    fn ahead(&self, _: &Arc<Remote>) {}
+    /// This one was pressed: what is on its way for the others stops, and leaves it the line
+    fn pressed(&self, _id: &str) {}
+    /// An item of the Internet Archive as it last said its files (and when), and its pictures: also of the sitting
+    fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)>;
+    fn keep_files(&self, id: &str, l: ArchiveFiles);
+    fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>>;
+    fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>);
 }
+
+/// An Archive item and its audio files
+pub(crate) type ArchiveFiles = (commonty_music_core::archive::Item, Vec<commonty_music_core::archive::File>);
 
 /// What is ready of one: its look and its stream
 pub(crate) type Pair = (Arc<Playing>, Arc<Remote>);
 
 #[derive(Default)]
-pub(crate) struct Readied(HashMap<String, Pair>);
+pub(crate) struct Readied(HashMap<String, Pair>, HashMap<String, (std::time::Instant, ArchiveFiles)>, HashMap<String, Arc<Vec<u8>>>, std::collections::VecDeque<std::sync::Weak<Remote>>);
+/// What the pictures of a sitting may weigh together
+const PICTURES: usize = 64 << 20;
+/// How many songs keep a start asked for ahead, some 128 KB each
+const AHEAD: usize = 40;
+impl Readied {
+    fn leave_all_but(&mut self, id: &str) {
+        let this = self.0.get(id).map(|p| p.1.clone());
+        for (_, r) in self.0.values() { if !this.as_ref().is_some_and(|t| Arc::ptr_eq(t, r)) { r.ahead(false); } }
+    }
+}
 impl commonty_app_device::sitting::OfSitting for Readied {
     const APP: &'static str = "music";
 }
@@ -37,6 +59,23 @@ impl Ready for commonty_app_device::sitting::Sitting {
         self.memory(|r: &mut Readied| r.0.insert(id.to_string(), (playing, source)));
     }
     fn get(&self, id: &str) -> Option<Pair> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
+    fn ahead(&self, r: &Arc<Remote>) {
+        self.memory(|m: &mut Readied| {
+            m.3.retain(|x| x.upgrade().is_some_and(|x| !Arc::ptr_eq(&x, r)));
+            m.3.push_back(Arc::downgrade(r));
+            r.ahead(true);
+            while m.3.len() > AHEAD { if let Some(old) = m.3.pop_front().and_then(|w| w.upgrade()) { old.forget(); } }
+        });
+    }
+    fn pressed(&self, id: &str) { self.memory(|m: &mut Readied| m.leave_all_but(id)); }
+    fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.memory(|r: &mut Readied| r.1.get(id).cloned()).flatten() }
+    fn keep_files(&self, id: &str, l: ArchiveFiles) {
+        self.memory(|r: &mut Readied| { if r.1.len() >= 64 { r.1.clear(); } r.1.insert(id.to_string(), (std::time::Instant::now(), l)); });
+    }
+    fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.memory(|r: &mut Readied| r.2.get(name).cloned()).flatten() }
+    fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>) {
+        self.memory(|r: &mut Readied| { if r.2.len() >= 300 || r.2.values().map(|p| p.len()).sum::<usize>() + bytes.len() > PICTURES { r.2.clear(); } r.2.insert(name.to_string(), bytes); });
+    }
 }
 
 /// The space an episode's `TrackRef` is in: the web's, not a library's.
@@ -45,6 +84,8 @@ pub(crate) const SPACE: &str = "podcast";
 /// How a feed is fetched: the app's is HTTP, a test's a table.
 pub(crate) trait Feeds {
     fn text(&self, url: &str) -> Result<String, String>;
+    /// A picture's bytes, at most `most`; not every table has them
+    fn picture(&self, _url: &str, _most: u64) -> Result<Vec<u8>, String> { Err("no pictures here".into()) }
 }
 
 pub(crate) struct Web;
@@ -56,22 +97,43 @@ impl Feeds for Web {
         let body = agent.get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(podcast::MOST_FEED as u64).read_to_vec().map_err(|e| e.to_string())?;
         String::from_utf8(body).map_err(|_| "that feed is not text".to_string())
     }
+    fn picture(&self, url: &str, most: u64) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://") { return Err("not a web address".into()); }
+        if local_host(url) { return Err("an address on this computer's own network is not asked".into()); }
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).max_redirects(3).user_agent(commonty_music_core::lookup::USER_AGENT).build().into();
+        agent.get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(most).read_to_vec().map_err(|e| e.to_string())
+    }
 }
 
 /// An episode's id for the player: the feed and the episode's own id, hashed.
-fn id_of(feed: &str, episode: &str) -> String {
+pub(crate) fn id_of(feed: &str, episode: &str) -> String {
     let h = blake3::hash(format!("{feed}\n{episode}").as_bytes());
     format!("p{}", &hex::encode(h.as_bytes())[..30])
 }
 
 /// What the player needs of an episode played: its address and its look.
+#[derive(Default)]
 pub(crate) struct Playing {
     pub feed: String,
     pub episode: String,
+    /// what a stream of the Archive or another server was made ready under (empty for an episode)
+    pub key: String,
+    /// its own picture, as the window asks for it (`mu/<name>`)
+    pub art: Option<String>,
     pub title: String,
     pub show: String,
     pub seconds: Option<u64>,
     pub mime: Option<String>,
+    /// a catalogue's song: its source, record and song
+    pub record: Option<Record>,
+}
+pub(crate) struct Record { pub source: String, pub id: String, pub song: String, /** its name and maker, as the player leads to them */ pub title: String, pub by: String }
+
+/// What the window shows of one that plays or is queued.
+pub(crate) fn look(p: &Playing) -> Value {
+    let r = p.record.as_ref();
+    json!({ "title": p.title, "show": p.show, "feed": p.feed, "episode": p.episode, "key": p.key, "art": p.art,
+        "record": r.map(|r| json!({ "source": r.source, "id": r.id, "song": r.song, "title": r.title, "by": r.by })) })
 }
 
 
@@ -93,6 +155,22 @@ pub(crate) fn read(feeds: &dyn Feeds, url: &str) -> Result<Show, String> {
     podcast::read_feed(&feeds.text(url)?)
 }
 
+/// The most a podcast's picture may be: they are made for a shop's window
+const MOST_PICTURE: u64 = 4 << 20;
+
+/// A podcast's own picture, fetched once and kept in the sitting's memory: the
+/// name the window asks for it under. `image` is its address when the feed
+/// was just read, else the feed is asked.
+pub(crate) fn cover(feeds: &dyn Feeds, hold: &dyn Ready, feed: &str, image: Option<&str>) -> Result<String, String> {
+    let name = format!("pc-{}", id_of(feed, "cover"));
+    if hold.picture(&name).is_some() { return Ok(name); }
+    let url = match image { Some(u) => u.to_string(), None => read(feeds, feed)?.image.ok_or("it has no picture")? };
+    let bytes = feeds.picture(&url, MOST_PICTURE)?;
+    if !crate::music_archive::is_picture(&bytes) { return Err("that is not a picture".into()); }
+    hold.keep_picture(&name, Arc::new(bytes));
+    Ok(name)
+}
+
 /// An episode made ready to play: its server asked for its size (and refused
 /// if it does not do ranges), and registered under the id the queue holds.
 pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn Ready) -> Result<(TrackRef, Arc<Remote>), String> {
@@ -101,29 +179,31 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
     let id = id_of(feed, episode);
     // the opened source is the one the queue's item reads
     ready.put(&id, Arc::new(Playing {
-        feed: feed.into(), episode: episode.into(), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(),
+        feed: feed.into(), episode: episode.into(), key: String::new(), art: show.image.as_ref().map(|_| format!("pc:{feed}")), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(), record: None,
     }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
 }
 
-/// A song of another server made ready to play: its look and its opened stream, registered under an id the queue holds.
-pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, remote: Arc<Remote>, ready: &dyn Ready) -> String {
-    let id = id_of("server", key);
-    ready.put(&id, Arc::new(Playing {
-        feed: String::new(), episode: String::new(), title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
-    }), remote);
+/// The id a stream made ready under `key` has.
+pub(crate) fn stream_id(key: &str) -> String { id_of("server", key) }
+
+/// A song of another server made ready to play: its look and its opened
+/// stream, registered under an id the queue holds. `p` has its `key`.
+pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready) -> String {
+    let id = stream_id(&p.key);
+    ready.put(&id, Arc::new(p), remote);
     id
 }
 
 
-struct Web1(Arc<Remote>);
+struct Web1(Arc<Remote>, crate::music_remote::Net);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.for_playing(), self.1.clone()))) }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,
 /// its audio the server's, read by ranges.
-pub(crate) fn item(r: &TrackRef, ready: &dyn Ready) -> Option<Item> {
+pub(crate) fn item(r: &TrackRef, ready: &dyn Ready, net: &crate::music_remote::Net) -> Option<Item> {
     let (p, src) = ready.get(&r.id)?;
     let (container, codec) = match p.mime.as_deref().or(Some("audio/mpeg")) {
         Some(m) if m.contains("mp4") || m.contains("m4a") || m.contains("aac") => (Container::Mp4, Codec::Aac),
@@ -135,7 +215,7 @@ pub(crate) fn item(r: &TrackRef, ready: &dyn Ready) -> Option<Item> {
     let read = Read { container, codec, rate: 44_100, channels: 2, depth: None, length_ms: p.seconds.map(|s| s * 1000), bitrate: None, delay: 0, padding: 0,
         tags: Tags { title: Some(p.title.clone()), artists: vec![p.show.clone()], album: Some(p.show.clone()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
     let track = Track::from_read(&r.id, "00000000000000000000000000000000", src.size(), &read, 0);
-    Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src)), small: None, track })
+    Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src, net.clone())), small: None, track })
 }
 
 /// Who is playing, for the place to be kept.
@@ -146,15 +226,51 @@ pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    #[test]
+    fn a_press_leaves_the_line_to_its_own_song() {
+        // nobody is at this address: one still wanted asks and finds nobody, one left does not ask
+        let song = || Arc::new(Remote::listed_here("http://127.0.0.1:1/a.mp3", 500_000, &crate::music_remote::new_agent(false)));
+        let mut m = Readied::default();
+        let songs = [song(), song(), song()];
+        for (i, r) in songs.iter().enumerate() { m.0.insert(i.to_string(), (Default::default(), r.clone())); }
+        let asked = |m: &[Arc<Remote>; 3]| m.each_ref().map(|r| r.warm().unwrap_err().kind() == std::io::ErrorKind::NotConnected);
+        assert_eq!(asked(&songs), [true; 3]);
+        m.leave_all_but("1");
+        assert_eq!(asked(&songs), [false, true, false]);
+        songs[2].ahead(true);
+        assert_eq!(asked(&songs), [false, true, true], "asked ahead for anew");
+        m.leave_all_but("one of the person's own");
+        assert_eq!(asked(&songs), [false; 3]);
+    }
+
     struct Table(BTreeMap<&'static str, String>);
     #[derive(Default)]
-    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>);
+    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>, std::sync::Mutex<HashMap<String, (std::time::Instant, ArchiveFiles)>>, std::sync::Mutex<HashMap<String, Arc<Vec<u8>>>>);
     impl Ready for Kept {
         fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
         fn get(&self, id: &str) -> Option<Pair> { self.0.lock().unwrap().get(id).cloned() }
+        fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.1.lock().unwrap().get(id).cloned() }
+        fn keep_files(&self, id: &str, l: ArchiveFiles) { self.1.lock().unwrap().insert(id.into(), (std::time::Instant::now(), l)); }
+        fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.2.lock().unwrap().get(name).cloned() }
+        fn keep_picture(&self, name: &str, b: Arc<Vec<u8>>) { self.2.lock().unwrap().insert(name.into(), b); }
     }
     impl Feeds for Table {
         fn text(&self, url: &str) -> Result<String, String> { self.0.get(url).cloned().ok_or_else(|| "404".to_string()) }
+        fn picture(&self, url: &str, _: u64) -> Result<Vec<u8>, String> { self.text(url).map(String::into_bytes) }
+    }
+
+    #[test]
+    fn a_podcast_has_its_own_picture_once_and_nothing_else_is_taken_for_one() {
+        const F: &str = "https://feeds.example.test/a";
+        let feed = |at: &str| format!("<rss><channel><title>A</title><itunes:image href=\"https://cdn.example.test/{at}\"/></channel></rss>");
+        let t = Table([(F, feed("a.gif")), ("https://feeds.example.test/b", feed("b.html")), ("https://cdn.example.test/a.gif", "GIF89a".into()), ("https://cdn.example.test/b.html", "<script>".into())].into());
+        let kept = Kept::default();
+        let name = cover(&t, &kept, F, None).unwrap();
+        assert!(name.starts_with("pc-") && !name.contains('/') && kept.picture(&name).unwrap().starts_with(b"GIF8"), "{name}");
+        assert_eq!(cover(&Table(Default::default()), &kept, F, None).unwrap(), name, "asked once");
+        assert!(cover(&t, &kept, "https://feeds.example.test/b", None).is_err());
+        // the address the feed just gave: the feed is not asked again
+        assert!(cover(&t, &kept, "https://feeds.example.test/c", Some("https://cdn.example.test/a.gif")).is_ok());
     }
 
     const FEED: &str = "<rss><channel><title>Field Notes</title><itunes:author>Anna</itunes:author>\
@@ -186,7 +302,7 @@ pub(crate) mod tests {
         assert!(prepare("f", &show, "g1", &open, &kept).is_err());
         assert!(prepare("f", &show, "none", &open, &kept).is_err());
         // an episode that was prepared is playable as an item; one that was not, is not
-        assert!(item(&TrackRef::new(SPACE, "pnothing"), &kept).is_none());
+        assert!(item(&TrackRef::new(SPACE, "pnothing"), &kept, &crate::music_remote::tests::there()).is_none());
         assert!(Web.text("http://localhost/feed").is_err() && Web.text("file:///etc/passwd").is_err());
     }
 }

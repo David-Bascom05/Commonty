@@ -143,11 +143,15 @@ impl Users {
             let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
             let sig = by.sign(&page_bytes(&self.owner(), record, from, account, &by.public(), at));
             let body = json!({ "record": hex::encode(record), "from": from, "account": hex::encode(account),
-                "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+                "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig),
+                "knows": commonty_accounts_core::access::SERVICES });
             let v = self.raw("POST", "/v1/access/read", body.to_string().as_bytes())?;
             let page: Vec<Stored> =
                 serde_json::from_value(v["changes"].clone()).map_err(|_| "the users service's record is not a record")?;
             let count = v["count"].as_u64().unwrap_or(0);
+            // a service from before it said so: the first four, and no more
+            let knows = v["knows"].as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(commonty_accounts_core::access::NAMED as u8);
+            self.kinds_known.lock().unwrap_or_else(|e| e.into_inner()).insert(*record, knows);
             let got = page.len() as u64;
             if got > PAGE || count > RECORD_CHANGES * 2 || seen_count.is_some_and(|c| c != count) || count < start {
                 return Err("the users service's record is not a record".into());
@@ -187,6 +191,15 @@ impl Users {
         seen.insert(*record, (ch.changes.len() as u64, head));
         self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).insert(*record, ck);
         Ok(ch)
+    }
+
+    /// Whether a thing of this kind reaches everybody in the record: the users
+    /// service takes it and every app its people use knows it, as the service
+    /// said when the record was last read. The boxes say it for themselves
+    /// (`PieceStore::takes_later_kinds`)
+    pub fn everybody_knows(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> bool {
+        let knows = self.kinds_known.lock().unwrap_or_else(|e| e.into_inner()).get(record).copied().unwrap_or(0);
+        commonty_accounts_core::access::svc_index(kind) < knows
     }
 
     // every record checked so far, with its changes, as read (no request):

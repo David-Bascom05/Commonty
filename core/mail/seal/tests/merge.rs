@@ -1,6 +1,6 @@
 // The inbox list's merge (index.rs): any two or three devices' changes, in
 // any order and repeated.
-use commonty_mail::index::{Entry, Index};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::summary::Checks;
 use proptest::prelude::*;
 use std::time::Instant;
@@ -144,4 +144,76 @@ fn fifty_thousand_messages_merge_quickly() {
     assert!(!out.is_empty());
     // unoptimised test builds: the release build is several times faster
     assert!(took.as_secs() < 10, "{took:?}");
+}
+
+// Archived: out of the inbox and its count, still under its label and address,
+// and back with the label taken off
+#[test]
+fn an_archived_message_leaves_the_inbox_alone() {
+    let mut e = entry(1);
+    e.labels = vec!["house".into(), ARCHIVED.into()];
+    let mut index = Index { entries: vec![e] };
+    let seen = |i: &Index, f: Filter| i.list(&f).len();
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (0, 0));
+    assert_eq!(seen(&index, Filter { archived: true, ..Filter::default() }), 1);
+    assert_eq!(seen(&index, Filter { label: Some("house".into()), ..Filter::default() }), 1);
+    assert_eq!(seen(&index, Filter { to: Some("ann".into()), ..Filter::default() }), 1);
+    // a search looks there too, and among what was sent; in spam only when asked
+    let all = || Filter { everywhere: true, ..Filter::default() };
+    assert_eq!(seen(&index, all()), 1);
+    index.entries[0].sent = true;
+    assert_eq!(seen(&index, all()), 1);
+    index.entries[0].sent = false;
+    index.entries[0].spam = Some(true);
+    assert_eq!(seen(&index, all()), 0);
+    assert_eq!((seen(&index, Filter { archived: true, ..Filter::default() }), seen(&index, Filter { spam: true, ..Filter::default() })), (0, 1));
+    index.entries[0].spam = None;
+    index.entries[0].labels.pop();
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (1, 1));
+    // a person's own label of that name, from a version without an Archive
+    index.entries[0].labels.push("archived".into());
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (1, 1));
+}
+
+// Every message is in one folder, whatever was marked of it: what the member
+// sent stays in Sent
+#[test]
+fn every_message_is_in_one_folder() {
+    let mut entries = Vec::new();
+    for (sent, spam) in [(false, None), (false, Some(true)), (false, Some(false)), (true, None), (true, Some(true)), (true, Some(false))] {
+        entries.push(Entry { sent, spam, ..entry(entries.len() as u32) });
+    }
+    let index = Index { entries };
+    let folder = |sent, spam| index.list(&Filter { sent, spam, ..Filter::default() });
+    let (inbox, sent, spam) = (folder(false, false), folder(true, false), folder(false, true));
+    assert_eq!((inbox.len(), sent.len(), spam.len()), (2, 3, 1));
+    assert!(sent.iter().all(|e| e.sent));
+}
+
+// The Trash: out of every other folder, count and search, whatever else was
+// marked of the message, and back where it was with the label taken off
+#[test]
+fn a_message_put_back_from_the_trash_is_where_it_was() {
+    let folders = || {
+        let f = Filter::default;
+        [f(), Filter { archived: true, ..f() }, Filter { sent: true, ..f() }, Filter { spam: true, ..f() }, Filter { everywhere: true, ..f() }, Filter { label: Some("house".into()), ..f() }]
+    };
+    for (sent, spam, archived) in [(false, None, false), (false, None, true), (false, Some(true), false), (false, Some(true), true), (true, None, false)] {
+        let mut labels = vec!["house".to_string()];
+        labels.extend(archived.then(|| ARCHIVED.to_string()));
+        let mut index = Index { entries: vec![Entry { sent, spam, labels, ..entry(1) }] };
+        let seen = |i: &Index| folders().map(|f| i.list(&f).len());
+        let (before, unread, was) = (seen(&index), index.unread(), index.clone());
+        assert_eq!(index.list(&Filter { trash: true, ..Filter::default() }).len(), 0);
+        index.entries[0].labels.push(TRASHED.into());
+        assert_eq!((seen(&index), index.unread()), ([0; 6], 0));
+        assert_eq!(index.list(&Filter { trash: true, ..Filter::default() }).len(), 1);
+        // another device archived it meanwhile: it is in the Trash, and archived
+        let mut other = was.clone();
+        other.entries[0].labels.push(ARCHIVED.into());
+        let both = Index::merge3(Some(&was), &index, &other);
+        assert!(both.entries[0].trashed() && both.entries[0].archived());
+        index.entries[0].labels.pop();
+        assert_eq!((seen(&index), index.unread()), (before, unread));
+    }
 }

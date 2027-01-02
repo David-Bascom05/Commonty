@@ -50,6 +50,16 @@ struct Opened {
     // whether the fleet's planet opened, and when that was last asked: a
     // fleet without one is asked again after a while, not at every look
     planet: Option<(bool, std::time::Instant)>,
+    // files a newer version of was found while the older was being opened:
+    // that opening is used once and not kept
+    older: Vec<String>,
+}
+impl Opened {
+    fn newest(&mut self, file: &str) -> bool {
+        let had = self.older.len();
+        self.older.retain(|f| f != file);
+        self.older.len() == had
+    }
 }
 impl OfSitting for Opened {
     const APP: &'static str = "map";
@@ -57,7 +67,7 @@ impl OfSitting for Opened {
 
 /// The admin keys fleet.json lists: the only signers of public records.
 pub fn admins() -> Vec<String> {
-    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet/fleet.json")).unwrap_or_default();
+    let fleet = commonty_app_device::signin::fleet();
     fleet["adminKeys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from)).collect()
 }
 
@@ -67,6 +77,11 @@ fn boxes_of(c: &commonty_storage::client::Client) -> Vec<(String, Arc<dyn PieceS
     c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path))
         .map(|(k, routes)| (hex::encode(k), Arc::new(RemoteStore::new(k, signer.clone(), routes)) as Arc<dyn PieceStore>))
         .collect()
+}
+
+fn keep(dir: &std::path::Path, file: &str, s: &Signed) -> Result<(), String> {
+    let b = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(dir, &format!("{file}.record"), &b, None).map_err(|e| e.to_string())
 }
 
 // a public file, read from the boxes through a cache sealed to this device
@@ -80,21 +95,29 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
         Ok((boxes, key))
     })?;
     let admins = admins();
-    // the record last read, checked again; a newer one from the boxes replaces it
-    let kept_as = format!("{file}.record");
-    let kept = std::fs::read(dir.join(&kept_as)).ok()
+    // the record last read, checked again
+    let kept = std::fs::read(dir.join(format!("{file}.record"))).ok()
         .and_then(|b| serde_json::from_slice::<Signed>(&b).ok())
         .and_then(|s| s.open(&admins).ok().map(|r| (s, r)))
         .filter(|(_, r)| r.name == file);
-    let record = match (kept, public::newest(file, &admins, &boxes)) {
-        (Some(k), Ok(n)) if n.1.version <= k.1.version => k.1,
-        (_, Ok((s, r))) => {
-            let b = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
-            commonty_storage::boxes::atomic_write(&dir, &kept_as, &b, None).map_err(|e| e.to_string())?;
+    let record = match kept {
+        // drawn from at once; whether the boxes have a newer one is asked
+        // behind it, and the next part asked for opens that one
+        Some((_, r)) => {
+            let (dir, file, version, boxes) = (dir.clone(), file.to_string(), r.version, boxes.clone());
+            device.behind(Opened::APP, move |s| {
+                let Ok((signed, n)) = public::newest(&file, &admins, &boxes) else { return };
+                if n.version > version && keep(&dir, &file, &signed).is_ok() {
+                    s.memory(|o: &mut Opened| { o.tiles = None; o.glyphs = None; o.older.push(file); });
+                }
+            });
             r
         }
-        (Some(k), Err(_)) => k.1,
-        (None, Err(e)) => return Err(format!("{file} is not on this fleet yet: {e}")),
+        None => {
+            let (s, r) = public::newest(file, &admins, &boxes).map_err(|e| format!("{file} is not on this fleet yet: {e}"))?;
+            keep(&dir, file, &s)?;
+            r
+        }
     };
     Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(CACHE_DIR), cap: cap(device), key: *key }))))
 }
@@ -105,7 +128,7 @@ fn tiles(device: &Device) -> Result<Arc<PmTiles<Src>>, String> {
         return Ok(t);
     }
     let t = Arc::new(PmTiles::open(Src(reader(device, FILE)?))?);
-    s.memory(|o: &mut Opened| o.tiles = Some(t.clone())).ok_or("locked")?;
+    s.memory(|o: &mut Opened| if o.newest(FILE) { o.tiles = Some(t.clone()) }).ok_or("locked")?;
     Ok(t)
 }
 
@@ -116,7 +139,7 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
     }
     let r = reader(device, GLYPHS)?;
     let g = Arc::new((r.clone(), Pack::open(&r)?));
-    s.memory(|o: &mut Opened| o.glyphs = Some(g.clone())).ok_or("locked")?;
+    s.memory(|o: &mut Opened| if o.newest(GLYPHS) { o.glyphs = Some(g.clone()) }).ok_or("locked")?;
     Ok(g)
 }
 
@@ -295,5 +318,141 @@ mod world_tests {
         assert!(top.windows(5).any(|w| w == b"earth") && top.windows(5).any(|w| w == b"water"));
         assert!(super::world_tile("5/0/0").unwrap().is_empty());
         for bad in ["", "0/0", "x/0/0", "0/1/0", "300/0/0"] { assert!(super::world_tile(bad).map_or(true, |t| t.is_empty()), "{bad}"); }
+    }
+}
+
+// A town's name for a photo's place, from the built-in world alone: nothing
+// about where a photo was taken is asked of a box.
+const NEAR_KM: f64 = 50.0;
+
+/// The nearest town the built-in world names, within 50 km.
+pub fn near(lat: f64, lon: f64) -> Option<&'static str> {
+    if !(-85.0..=85.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) { return None; }
+    let (all, up) = (all_towns(), NEAR_KM / 111.0);
+    let from = all.partition_point(|t| t.0 < lat - up);
+    all[from..].iter().take_while(|t| t.0 <= lat + up).map(|t| (apart((lat, lon), (t.0, t.1)), t.2.as_str()))
+        .filter(|(km, _)| *km <= NEAR_KM).min_by(|a, b| a.0.total_cmp(&b.0)).map(|t| t.1)
+}
+
+/// Every town the built-in world names, by latitude: a search asks it of every
+/// photo there is. The same for everyone, so kept as it is
+fn all_towns() -> &'static [(f64, f64, String)] {
+    static ALL: std::sync::OnceLock<Vec<(f64, f64, String)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let (Ok(w), n) = (world(), 1u32 << WORLD_ZOOM) else { return Vec::new() };
+        let mut all = Vec::new();
+        for (x, y) in (0..n).flat_map(|x| (0..n).map(move |y| (x, y))) {
+            let Ok(Some(t)) = w.tile(WORLD_ZOOM, x, y) else { continue };
+            all.extend(towns(&t).into_iter().map(|(px, py, name)| { let (lat, lon) = town_at(x, y, px, py); (lat, lon, name) }));
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all
+    })
+}
+// where a town in a tile is
+fn town_at(x: u32, y: u32, px: f64, py: f64) -> (f64, f64) {
+    let n = f64::from(1u32 << WORLD_ZOOM);
+    ((std::f64::consts::PI * (1.0 - 2.0 * (f64::from(y) + py) / n)).sinh().atan().to_degrees(), (f64::from(x) + px) / n * 360.0 - 180.0)
+}
+
+// kilometres between two places
+fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let half = |x: f64, y: f64| ((y - x).to_radians() / 2.0).sin().powi(2);
+    let h = half(a.0, b.0) + a.0.to_radians().cos() * b.0.to_radians().cos() * half(a.1, b.1);
+    2.0 * 6371.0 * h.sqrt().min(1.0).asin()
+}
+
+// A protobuf message's fields: (number, its number or its bytes)
+enum Value<'a> { Number(u64), Bytes(&'a [u8]) }
+fn varint(b: &mut &[u8]) -> Option<u64> {
+    let mut n = 0;
+    for shift in (0..64).step_by(7) {
+        let (first, rest) = b.split_first()?;
+        *b = rest;
+        n |= u64::from(first & 0x7f) << shift;
+        if first & 0x80 == 0 { return Some(n); }
+    }
+    None
+}
+fn fields(mut b: &[u8]) -> impl Iterator<Item = (u64, Value<'_>)> {
+    std::iter::from_fn(move || {
+        let key = varint(&mut b)?;
+        let long = match key & 7 { 0 => return Some((key >> 3, Value::Number(varint(&mut b)?))), 1 => 8, 2 => usize::try_from(varint(&mut b)?).ok()?, 5 => 4, _ => return None };
+        let (v, rest) = b.split_at_checked(long)?;
+        b = rest;
+        Some((key >> 3, Value::Bytes(v)))
+    })
+}
+
+// a vector tile's towns: where in the tile (0 to 1), and the name, the
+// English one where it has one
+fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
+    let text = |b: &[u8]| std::str::from_utf8(b).ok().map(String::from);
+    let mut out = Vec::new();
+    for layer in fields(tile).filter_map(|f| match f { (3, Value::Bytes(b)) => Some(b), _ => None }) {
+        let (mut name, mut keys, mut values, mut features, mut extent) = (None, Vec::new(), Vec::new(), Vec::new(), 4096);
+        for f in fields(layer) {
+            match f {
+                (1, Value::Bytes(b)) => name = text(b),
+                (2, Value::Bytes(b)) => features.push(b),
+                (3, Value::Bytes(b)) => keys.push(text(b).unwrap_or_default()),
+                (4, Value::Bytes(b)) => values.push(fields(b).find_map(|v| match v { (1, Value::Bytes(s)) => text(s), _ => None })),
+                (5, Value::Number(n)) => extent = n.max(1),
+                _ => {}
+            }
+        }
+        if name.as_deref() != Some("places") { continue; }
+        for f in features {
+            let (mut tags, mut at) = (Vec::new(), Vec::new());
+            for (k, v) in fields(f) {
+                let Value::Bytes(mut b) = v else { continue };
+                let into = match k { 2 => &mut tags, 4 => &mut at, _ => continue };
+                while let Some(n) = varint(&mut b) { into.push(n); }
+            }
+            let of = |key: &str| tags.as_chunks::<2>().0.iter().find(|t| usize::try_from(t[0]).ok().and_then(|k| keys.get(k)).is_some_and(|k| k == key))
+                .and_then(|t| values.get(usize::try_from(t[1]).ok()?)?.clone());
+            // a point: one move, then x and y
+            let ([_, x, y, ..], Some("locality")) = (&at[..], of("kind").as_deref()) else { continue };
+            let zigzag = |n: u64| ((n >> 1) as i64 ^ -((n & 1) as i64)) as f64 / extent as f64;
+            if let Some(name) = of("name:en").or_else(|| of("name")) { out.push((zigzag(*x), zigzag(*y), name)); }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod near_tests {
+    use super::{near, towns};
+
+    #[test]
+    fn a_town_is_found_across_the_edge_of_its_tile_and_every_place_answers() {
+        // the world's tiles name a town in one of the two it is by
+        assert_eq!(near(27.761, 85.244), Some("Kathmandu"));
+        for bad in [f64::NAN, f64::INFINITY, 91.0, -1000.0] { assert_eq!(near(bad, bad), None); }
+        let (t, mut named) = (std::time::Instant::now(), 0);
+        for a in 0..170 { for o in 0..119 { named += usize::from(near(-84.9 + f64::from(a) * 0.997, -179.9 + f64::from(o) * 3.013).is_some()); } }
+        assert!(named > 50, "{named}");
+        eprintln!("{named} of 20,230 places named in {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_place_is_near_the_town_the_built_in_world_names() {
+        for (lat, lon, town) in [(40.71, -74.0, "New York"), (51.5, -0.12, "London"), (35.68, 139.7, "Tokyo"), (-33.87, 151.2, "Sydney"), (-36.85, 174.76, "Auckland")] {
+            assert_eq!(near(lat, lon), Some(town), "{lat}, {lon}");
+        }
+        // a town the built-in world leaves out, the middle of the Atlantic, the pole, no place at all
+        for (lat, lon) in [(42.36, -71.06), (30.0, -45.0), (90.0, 0.0), (0.0, 999.0), (f64::NAN, 0.0), (0.0, 180.0), (0.0, -180.0)] { assert_eq!(near(lat, lon), None, "{lat}, {lon}"); }
+    }
+
+    #[test]
+    fn a_tile_cut_short_or_changed_names_what_it_can() {
+        let t = super::world().unwrap().tile(4, 4, 5).unwrap().unwrap();
+        assert!(!towns(&t).is_empty());
+        for n in (0..t.len()).step_by(997) {
+            let _ = towns(&t[..n]);
+            let mut bad = t.clone();
+            bad[n] ^= 0xff;
+            let _ = towns(&bad);
+        }
     }
 }

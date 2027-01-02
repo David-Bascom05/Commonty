@@ -11,13 +11,21 @@
     lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
-    # the last release every box has run, whose code the mixed-release tests
-    # run beside this tree's (tests/storage/mixed.nix, tests/control/
-    # control-vm.nix, tests/network/
-    # mixed-feed.nix); nothing that ships reads it. It goes with the code
-    # for 0.46 (docs/design/addresses.md, Mixed releases)
-    released.url = "github:David-Bascom05/Commonty/v0.46";
+    # the release the boxes run, whose code the mixed-release tests run beside
+    # this tree's (docs/design/addresses.md, Mixed releases); nothing that
+    # ships reads it. After each box release .github/release/released.py moves
+    # it, the lock and tests/storage/released-package.nix
+    released.url = "github:David-Bascom05/Commonty/v0.48";
     released.flake = false;
+    # box release 0.48, the oldest whose game servers a test rebuilds
+    # (tests/games/games-rebuild-vm.nix): stays while such servers are about
+    games-made-by.url = "github:David-Bascom05/Commonty/v0.48";
+    games-made-by.flake = false;
+    # the controller that is live, which must open the state this tree's writes
+    # (tests/default.nix, control-way-back). Changed on each deploy of a
+    # controller, to its commit
+    controller.url = "github:David-Bascom05/Commonty/71a1e50461e81e890c4ba809a9145b48c363d2b1";
+    controller.flake = false;
   };
 
   outputs =
@@ -97,6 +105,8 @@
         {
           # the app for Android, unsigned (app/android.nix)
           android-apk = android.release;
+          # the same for a TV whose Android is 32-bit
+          android-tv-apk = android.tv;
           # after changing app/android's dependencies (app/android.nix)
           android-deps-update = android.depsUpdate;
         }

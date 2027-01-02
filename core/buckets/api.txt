@@ -39,9 +39,6 @@ crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub id: String
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub last_used: Option<u64>
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub name: String
-crate::local: #[derive(Debug, Serialize)] pub struct Made
-crate::local: #[derive(Debug, Serialize)] pub struct Made :: pub id: String
-crate::local: #[derive(Debug, Serialize)] pub struct Made :: pub secret: String
 crate::local: impl Drop for Running
 crate::local: impl Local
 crate::local: impl Local :: pub fn add_bucket(&self, name: &str, thing: Bucket) -> Result<(), String>
@@ -51,7 +48,7 @@ crate::local: impl Local :: pub fn keep_used(&self) -> Result<(), String>
 crate::local: impl Local :: pub fn keys(&self) -> Vec<Shown>
 crate::local: impl Local :: pub fn make_asking_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn make_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String>
-crate::local: impl Local :: pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String>
+crate::local: impl Local :: pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>, keys: Arc<KeyStore>) -> Result<Local, String>
 crate::local: impl Local :: pub fn remove_bucket(&self, name: &str, now: u64) -> Result<(), String>
 crate::local: impl Local :: pub fn replace_key(&self, old: &str, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn serve(&self, port: u16) -> Result<Running, String>
@@ -63,9 +60,7 @@ crate::local: pub struct Local
 crate::local: pub struct Local :: pub server: Arc<Server>
 crate::local: pub struct Running
 crate::local: pub struct Running :: pub address: std::net::SocketAddr
-crate::local: pub trait Keep: Send + Sync
-crate::local: pub trait Keep: Send + Sync :: fn load(&self) -> Result<Option<Vec<u8>>, String>
-crate::local: pub trait Keep: Send + Sync :: fn save(&self, state: &[u8]) -> Result<(), String>
+crate::local: pub use commonty_accounts_limited::store::
 crate::md5: pub fn md5(data: &[u8]) -> [u8; 16]
 crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order
 crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub at: u64
@@ -132,10 +127,6 @@ crate::public: pub struct Request<'a> :: pub query: &'a str
 crate::public: pub trait Chunks: Send + Sync
 crate::public: pub trait Chunks: Send + Sync :: fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>>
 crate::s3: #[derive(Debug, Clone, Copy)] pub struct Error(pub u16, pub &'static str, pub &'static str)
-crate::s3: #[derive(Default)] pub struct Keys
-crate::s3: #[derive(Default)] pub struct Keys :: pub list: KeyList
-crate::s3: #[derive(Default)] pub struct Keys :: pub secrets: HashMap<String, String>
-crate::s3: #[derive(Default)] pub struct Keys :: pub seen: Seen
 crate::s3: impl Error
 crate::s3: impl Error :: pub fn reply(self) -> Reply
 crate::s3: impl From<Bad> for Error
@@ -170,10 +161,11 @@ crate::s3: pub struct Request<'a> :: pub query: &'a[(String, String)]
 crate::s3: pub struct Server
 crate::s3: pub struct Server :: pub asks: Mutex<Asks>
 crate::s3: pub struct Server :: pub buckets: RwLock<BTreeMap<String, Thing>>
-crate::s3: pub struct Server :: pub keys: RwLock<Keys>
+crate::s3: pub struct Server :: pub keys: Arc<RwLock<Keys>>
 crate::s3: pub struct Server :: pub place: Place
 crate::s3: pub struct Server :: pub store: Arc<dyn Store>
-crate::s3: pub struct Server :: pub used: Mutex<BTreeMap<String, u64>>
+crate::s3: pub struct Server :: pub used: Arc<Mutex<BTreeMap<String, u64>>>
+crate::s3: pub use commonty_accounts_limited::store::Live as Keys
 crate::service: pub fn delete(store: &dyn Store, permit: &Permit<Bucket>) -> Result<(), Failed>
 crate::service: pub fn get(store: &dyn Store, permit: &Permit<Bucket>) -> Result<Option<Object>, Failed>
 crate::service: pub fn list(store: &dyn Store, permit: &Permit<Bucket>, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed>

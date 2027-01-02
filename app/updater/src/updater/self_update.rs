@@ -55,6 +55,9 @@ fn open(data: &Path) -> String {
     d.status().username.unwrap()
 }
 
+/// The releases both sides speak of; every request goes to the stand-in
+const REPO: &str = "David-Bascom05/Commonty";
+
 /// This process's version, as written at the end of its own file
 fn own_version() -> String {
     let file = std::fs::read(std::env::current_exe().unwrap()).unwrap();
@@ -86,7 +89,7 @@ fn as_the_installed_app() {
         app.handle(),
         &client,
         &key,
-        &repo().unwrap(),
+        REPO,
         Version::parse(&version).unwrap(),
         &at,
     ));
@@ -129,7 +132,7 @@ fn stand_in(new_app: Vec<u8>, key: &minisign::SecretKey) -> StandIn {
         let sig = minisign::sign(None, key, bytes, Some(comment), None).unwrap();
         base64::engine::general_purpose::STANDARD.encode(sig.to_string())
     };
-    let index = serde_json::to_vec(&AppIndex::new(&repo().unwrap(), Version::parse("0.14").unwrap())).unwrap();
+    let index = serde_json::to_vec(&AppIndex::new(REPO, Version::parse("0.14").unwrap())).unwrap();
     let index_signature = sign(&index, "timestamp:1700000000\tfile:app.json").into_bytes();
     let signature = sign(&new_app, "timestamp:1700000000\tfile:app.AppImage\tversion:0.14.0");
     let platform = serde_json::json!({ "url": format!("{url}/package"), "signature": signature });

@@ -7,14 +7,16 @@
 use super::*;
 
 pub(super) const LINE: &str = "page";
-const ID: &str = "page:";
+pub(super) const ID: &str = "page:";
+/// What undo knows the deletion of an inner page by its line as
+pub(super) const GONE: &str = "gone:";
 
 pub(super) fn target(b: &Block) -> Option<&str> {
     if b.kind == LINE { b.props.get(LINE)?.as_str() } else { None }
 }
 
 fn line_json(n: &PageNode) -> Value {
-    json!({ "id": format!("{ID}{}", n.page), "type": LINE, "page": n.page, "kind": n.kind, "title": n.title, "icon": n.icon, "text": "" })
+    json!({ "id": format!("{ID}{}", n.page), "type": LINE, "page": n.page, "kind": n.kind, "title": n.title, "icon": n.icon, "own": own_icon(&n.own), "text": "" })
 }
 
 fn write_line(d: &mut Doc, at: usize, sub: &str) -> Result<String, String> {
@@ -35,7 +37,13 @@ impl Pages {
         for b in self.page_doc(page)?.blocks() {
             if b.kind != LINE { out.push(block_json(&b)); continue; }
             if let Some(&i) = target(&b).and_then(|p| place.get(p)) {
-                if !std::mem::replace(&mut stands[i], true) { out.push(line_json(&node.children[i])); }
+                if !std::mem::replace(&mut stands[i], true) {
+                    let mut v = line_json(&node.children[i]);
+                    if let Some(d) = depth(&b) { v["depth"] = json!(d); }
+                    if let Some(n) = column(&b) { v["column"] = json!(n); }
+                    if b.props.get("inline") == Some(&json!(true)) && node.children[i].kind == "database" { v["inline"] = json!(true); }
+                    out.push(v);
+                }
             }
             if !b.text.is_empty() {
                 let mut v = block_json(&b);
@@ -44,19 +52,25 @@ impl Pages {
             }
         }
         out.extend(node.children.iter().zip(stands).filter(|(_, s)| !s).map(|(n, _)| line_json(n)));
+        own::found(self.page_doc(page)?, &mut out);
         self.name_links(&mut out);
         Ok(out)
     }
 
     /// A page's blocks as they were, with what the pages in them are called now
     pub(super) fn named(&self, blocks: &[Block]) -> Vec<Value> {
-        let mut names: HashMap<String, (String, String)> = HashMap::new();
-        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon)))); }
+        let mut names: HashMap<String, PageNode> = HashMap::new();
+        if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page.clone(), n))); }
         let mut out: Vec<Value> = blocks.iter().map(|b| {
             let mut v = block_json(b);
             if let Some(p) = target(b) {
                 v[LINE] = json!(p);
-                if let Some((title, icon)) = names.get(p) { v["title"] = json!(title); v["icon"] = json!(icon); }
+                if let Some(n) = names.get(p) {
+                    v["title"] = json!(n.title);
+                    v["icon"] = json!(n.icon);
+                    if let Some(o) = own_icon(&n.own) { v["own"] = json!(o); }
+                    if n.kind == "database" && b.props.get("inline") == Some(&json!(true)) { v["inline"] = json!(true); }
+                }
             }
             v
         }).collect();
@@ -121,7 +135,9 @@ impl Pages {
         let (_, node) = self.find(page).ok_or("no such page")?;
         // gone, or moved elsewhere, since the window drew it
         if !node.children.iter().any(|n| n.page == sub) { return Ok(()); }
-        self.delete_page(sub).map(|_| ())
+        self.delete_page(sub)?;
+        self.page_doc(page)?.track_other(&format!("{GONE}{sub}"), "", "gone");
+        Ok(())
     }
 }
 

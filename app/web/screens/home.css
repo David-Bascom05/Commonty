@@ -13,7 +13,6 @@
 .home-page .apps.arranging .app:hover { transform: none; box-shadow: none; }
 .home-page .app.dragging { position: relative; z-index: 2; transition: none; cursor: grabbing; }
 .home-page .app.dragging .tile { box-shadow: 0 18px 40px rgba(22, 48, 79, .28); }
-.home-page .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .home-page .tile { flex: none; position: relative; width: 88px; height: 88px; border-radius: 24px; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(22, 48, 79, .18); }
 /* every app's tile its own colour from the palette, none alike (the walk's HomeTileColours) */
 .home-page .tile.files { background: var(--green); }
@@ -24,9 +23,13 @@
 .home-page .tile.sites { background: var(--picked); color: var(--navy); }
 .home-page .tile.movies { background: #2E6F8E; }
 .home-page .tile.projects { background: #6F7A2E; }
+.home-page .tile.ai { background: #1F9D8A; } /* the app's own, as each tile's */
 .home-page .tile.music { background: #8C4A6E; }
 .home-page .tile.pages { background: #56616F; }
+.home-page .tile.dictation { background: #8A52B0; } /* the app's own tile, as every app has */
 .home-page .tile.passwords { background: #5B3E96; }
+.home-page .tile.translate { background: #B8336A; } /* a tile's own colour, clear of the others */
+.home-page .tile.friends-tile { background: #C2607A; } /* a tile of its own, not near any other: the palette's are taken */
 .home-page .tile .icon { width: 40px; height: 40px; }
 .home-page .count { position: absolute; top: -6px; right: -6px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--amber); color: var(--navy); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid var(--ground); }
 
@@ -35,6 +38,8 @@
 .results h2 { font-size: 16px; font-weight: 700; }
 .hit { display: grid; grid-template-columns: 24px minmax(0, 1fr) 120px; gap: 14px; align-items: center; width: 100%; padding: 0 20px; height: 56px; border: 0; background: none; text-align: left; color: var(--ink); font: 15px var(--sans); cursor: pointer; }
 .hit + .hit { border-top: 1px solid var(--line-soft); }
+.hit.said { height: 72px; grid-template-rows: 1fr 1fr; row-gap: 2px; }
+.hit.said > .icon, .hit.said > .at { grid-row: 1 / 3; } .hit.said > .what { align-self: end; } .hit.said > .found-line { grid-column: 2; grid-row: 2; align-self: start; }
 .hit:hover { background: var(--panel); }
 .hit .icon { color: var(--ink-3); }
 .hit .what { min-width: 0; display: flex; gap: 10px; align-items: baseline; }
@@ -52,4 +57,7 @@
   .home-page .tile { width: 76px; height: 76px; border-radius: 22px; }
   .results { padding: 20px 16px; }
   .hit { grid-template-columns: 24px minmax(0, 1fr) auto; padding: 0 16px; }
+  .hit.person { height: auto; min-height: 56px; padding-block: 8px; }
+  .hit.person .what { flex-direction: column; gap: 2px; }
+  .hit.person .what b, .hit.person .what span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }

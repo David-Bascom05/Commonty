@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "controller": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798321524,
+        "narHash": "sha256-ZX1on7lH9bPyNMEAoDnRKjT/NVfI6IS4SiIbSA+jWyo=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "71a1e50461e81e890c4ba809a9145b48c363d2b1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "71a1e50461e81e890c4ba809a9145b48c363d2b1",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1789760033,
@@ -49,6 +66,23 @@
       "original": {
         "owner": "NixOS",
         "repo": "flake-compat",
+        "type": "github"
+      }
+    },
+    "games-made-by": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "ref": "v0.48",
+        "repo": "Commonty",
         "type": "github"
       }
     },
@@ -133,23 +167,25 @@
     "released": {
       "flake": false,
       "locked": {
-        "lastModified": 1797797029,
-        "narHash": "sha256-dKfREUUkhxAVrrlYAAWm0io+fBIz6mOxmL7uVlvRaqA=",
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "efd6fd05ba6e6f75c13414f5b4a3f0ff05ee782e",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
-        "ref": "v0.46",
+        "ref": "v0.48",
         "repo": "Commonty",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
+        "controller": "controller",
         "disko": "disko",
+        "games-made-by": "games-made-by",
         "kernel": "kernel",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs",

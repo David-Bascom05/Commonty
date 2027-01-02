@@ -23,6 +23,7 @@ let
         "commonty-git-box"
         "commonty-git-monty"
         "commonty-git-testing"
+        "commonty-git-keys"
         "commonty-agent"
       ]
       (rust.workspace { }).workspaceMembers;
@@ -59,6 +60,11 @@ if runTests then
       # agent (testing/, never in a build for members)
       name = "commonty-git-testing";
       path = withGit members.commonty-git-testing [ device ];
+    }
+    {
+      # stock git over HTTP with a limited key (keys/, the app serves it)
+      name = "commonty-git-keys";
+      path = withGit members.commonty-git-keys [ ];
     }
     {
       # the agent's requests, frames, socket, program choice, limits, install

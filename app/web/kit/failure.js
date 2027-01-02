@@ -28,6 +28,8 @@ adopt("failure", `
 
 const KEEP = 20;
 let kept = [], made = [];
+// each belongs to the time the app was open when it was made, and goes with it
+let time = 0;
 // where the page is and what it is, { version, commit, system, screen }; and
 // `explain(text)`, which answers { plain, where, causes } for the app's words
 let about = () => ({}), explain = null;
@@ -57,7 +59,7 @@ export function failure(e, more = null) {
   if (known?.text === text) return known;
   const { id, action, code, stack = e instanceof Error ? places(e.stack) : places(new Error().stack).slice(1) } = known ?? {};
   const f = new Failure({ id, at: new Date(), screen: about().screen, action, stack, code: e instanceof Error && e.name !== "Error" ? e.name : code,
-    ...(told ? e : {}), ...more, text });
+    ...(told ? e : {}), ...more, text, time });
   f.id ??= Math.random().toString(36).slice(2, 8).padEnd(6, "0");
   made = [f, ...made].slice(0, KEEP);
   return f;
@@ -71,14 +73,16 @@ function learn(f) {
 // the last ones, newest first; the same one again counts up instead, and one
 // said in more words ("Not saved: <e>") takes the place of what it is from
 export function keep(f) {
-  if (kept.includes(f)) return f;
+  if (kept.includes(f) || past(f)) return f;
   f.times = (kept.find((k) => k.text === f.text)?.times ?? 0) + 1;
   kept = [f, ...kept.filter((k) => k.text !== f.text && k.id !== f.id)].slice(0, KEEP);
   return f;
 }
 export function recent() { return [...kept]; }
 // at the lock: what is shown in them is the person's
-export function forget() { kept = []; made = []; }
+export function forget() { kept = []; made = []; time++; }
+// whether it is from before the last lock: neither kept nor shown any more
+export function past(f) { return f.time !== time; }
 
 // what is copied, ready to paste
 export function details(f) {
@@ -91,17 +95,16 @@ export function details(f) {
   return `${lines.join("\n")}\n`;
 }
 
-// a page may write to the clipboard only straight after a press, so the
-// promise of the text is handed over in it, not the text a moment later
-async function toClipboard(f) {
-  const ready = learn(f);
+// Text to the clipboard, or the promise of it: whether it got there. A page may
+// write there only straight after a press, so the promise is handed over in it,
+// not the text a moment later
+export async function copyText(text) {
   try {
-    if (ready) await navigator.clipboard.write([new ClipboardItem({ "text/plain": ready.then(() => new Blob([details(f)], { type: "text/plain" })) })]);
-    else await navigator.clipboard.writeText(details(f));
+    if (text instanceof Promise) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+    else await navigator.clipboard.writeText(text);
     return true;
   } catch { /* no clipboard for this page: the older way */ }
-  await ready;
-  const t = el("textarea", { value: details(f), className: "sr", ariaHidden: "true" }), on = document.activeElement;
+  const t = el("textarea", { value: await text, className: "sr", ariaHidden: "true" }), on = document.activeElement;
   document.body.append(t);
   t.select();
   const did = document.execCommand("copy");
@@ -109,6 +112,8 @@ async function toClipboard(f) {
   on?.focus({ preventScroll: true });
   return did;
 }
+
+const toClipboard = (f) => { const ready = learn(f); return copyText(ready ? ready.then(() => details(f)) : details(f)); };
 
 // how a copy went, for a screen reader: one place for the page, there before
 // the first words are, and outside every button, whose name would hide it
