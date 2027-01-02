@@ -314,8 +314,10 @@ crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Fou
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query
 crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
+crate::photos_search: impl Query :: pub fn holds(&self, taken: i64, offset: i16, is: impl Fn(&str) -> bool) -> bool
 crate::photos_search: impl Query :: pub fn of(typed: &str, now: Now) -> Query
 crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
+crate::photos_search: pub fn days_apart(typed: &str, now: Now) -> (String, Option<Query>)
 crate::photos_search: pub fn suggest(typed: &str, now: Now, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
 crate::photos_search: pub fn typed(view: &str) -> Option<&str>
 crate::photos_search: pub struct Query
