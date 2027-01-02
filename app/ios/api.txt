@@ -1,0 +1,9 @@
+# commonty-app-ios: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, PartialEq, Eq, Clone)] pub enum Refusal
+crate: #[derive(Debug, PartialEq, Eq, Clone)] pub enum Refusal :: Failed(String)
+crate: #[derive(Debug, PartialEq, Eq, Clone)] pub enum Refusal :: Gone
+crate: #[derive(Debug, PartialEq, Eq, Clone)] pub enum Refusal :: NoPasscode
+crate: #[derive(Debug, PartialEq, Eq, Clone)] pub enum Refusal :: Person
+crate: impl From<Refusal> for String
+crate: impl std::fmt::Display for Refusal
+crate: pub fn call(name: &str, arg: &[u8]) -> Result<Vec<u8>, Refusal>

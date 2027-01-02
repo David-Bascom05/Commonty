@@ -554,6 +554,8 @@ pub fn run() {
     builder
         .setup(move |app| {
             titlebar::buttons();
+            #[cfg(target_os = "ios")]
+            commonty_app_device::ios::place_page();
             let dir = match own {
                 Some(d) => d,
                 None => app.path().app_data_dir()?,

@@ -125,6 +125,7 @@ members = [
     "app/core",
     "app/backup",
     "app/keystore",
+    "app/ios",
     "app/authn",
     "app/device",
     "app/org",
@@ -196,6 +197,8 @@ opt-level = 0
 [profile.test.package.commonty-app-games]
 opt-level = 0
 [profile.test.package.commonty-app-git]
+opt-level = 0
+[profile.test.package.commonty-app-ios]
 opt-level = 0
 [profile.test.package.commonty-app-keystore]
 opt-level = 0

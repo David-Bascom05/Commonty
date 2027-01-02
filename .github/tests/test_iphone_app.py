@@ -40,6 +40,9 @@ class IphoneApp(unittest.TestCase):
             self.assertNotRegex(f, r"\.(mobileprovision|p12|cer|p8|xcodeproj/.*)$")
         self.assertEqual(re.findall(r'"--sign", "([^"]*)"', (ROOT / "app/ios/build.py").read_text()), ["-"])
 
+    def test_both_builds_name_the_same_oldest_ios(self):
+        self.assertIn(f'const OLDEST: &str = "{build.OLDEST}";', (ROOT / "app/ios/build.rs").read_text())
+
     def test_the_simulator_s_app_knows_no_live_address(self):
         text = (ROOT / "app/tauri/src/lib.rs").read_text()
         self.assertRegex(text, r'if cfg!\(all\(target_os = "ios", target_abi = "sim"\)\) \|\| [^\n]*TEST_MODES[^\n]*\{\n\s*commonty_app_device::signin::refuse_pinned\(\);')

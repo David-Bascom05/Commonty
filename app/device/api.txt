@@ -3,6 +3,7 @@ crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
+crate: #[cfg(target_os = "ios")] pub mod ios
 crate: #[cfg(target_os = "linux")] pub mod desktop_env
 crate: pub mod account
 crate: pub mod accountkey
@@ -736,6 +737,7 @@ crate::invites: impl Device :: pub fn join_invites(&self) -> Result<(), String>
 crate::invites: pub const FOLDER: &str
 crate::invites: pub fn next(all: &Changes, held: Option<&Held>, who: &[(Key, Stand)], now: u64) -> (ServerList, Change)
 crate::invites: pub type Changes = BTreeMap<String, Change>
+crate::ios: pub fn place_page()
 crate::kept: #[cfg(any(test, feature = "testing"))] pub mod meanwhile
 crate::kept: impl Kept
 crate::kept: impl KeptFiles
