@@ -192,14 +192,15 @@ impl Service for Photos {
         device.photos_talk_send();
         // news of shared albums that a lock left unsaid (photos_news.rs)
         photos_news::wait(device);
-        // dates and pictures an earlier version left out (photos_mend.rs)
-        device.photos_mend();
         // what arrived while the library was not being watched
         if photos::used_here(device) {
             photos::read_again(device);
             photos_switches::tidy(device);
             photos_by_look::watch(device);
         }
+        // dates and pictures an earlier version left out (photos_mend.rs): it
+        // may take long, so nothing waits for it
+        device.photos_mend();
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         photos_here::kept_files(device, id)

@@ -26,7 +26,8 @@ so whichever of the two files comes last makes them one. Nobody has to call anyt
 - They stay two entries, and the film's has the link `with` to its picture (facts.rs). So both
   originals are kept as they came, and a version that doesn't know the link shows two.
 - A film hidden or in Trash by itself is left there. A picture has one film.
-- Those of an earlier version are joined in the background after an unlock (photos_mend.rs).
+- Those of an earlier version are joined in the background after an unlock (photos_mend.rs),
+  last of all; a phone does it only while it charges and nothing counts what it loads.
   Each short film is asked for its mark, then only the pictures one may belong to, and those
   named as the ones with a film inside are (`PXL_….MP.jpg`, `MVIMG_…`). Reading every picture
   would fetch the whole library from a box. So a Samsung's picture that was in the library

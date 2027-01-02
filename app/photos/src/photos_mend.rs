@@ -78,7 +78,7 @@ impl PhotosMendExt for Device {
             std::thread::sleep(PAUSE);
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
-        if !self.photos_mend_moments(&p, &b) || !self.photos_mend_undrawn(&p, &b) || !self.photos_mend_raw(&p, &b) { return; }
+        if !self.photos_mend_undrawn(&p, &b) || !self.photos_mend_raw(&p, &b) { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
         let ids: Vec<[u8; 32]> = p.read().pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
@@ -108,13 +108,19 @@ impl PhotosMendExt for Device {
             }
         }
         if made > 0 { eprintln!("photos: {made} videos and HEIC given pictures of their own"); }
+        self.photos_mend_moments(&p, &b);
     }
     // Live Photos that came in as two, each joined: first the films are asked
-    // for their mark, then the pictures one may belong to
+    // for their mark, then the pictures one may belong to. These are read
+    // whole, over a large library a lot: last, and a phone does it while it
+    // charges and nothing counts what it loads, else another time
     fn photos_mend_moments(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
+        let mut heat = crate::photos_by_look::Heat::default();
+        let mut may = move || heat.plugged() && !commonty_app_device::metered::metered();
         loop {
             let ids: Vec<[u8; 32]> = p.read().library().unasked().into_iter().take(BATCH).collect();
             if ids.is_empty() { return true; }
+            if !may() { return false; }
             for id in ids {
                 if self.photos_unlocked().is_err() { return false; }
                 let m = match p.read().own_moment(b, &id) { Ok(m) => m, Err(e) => { eprintln!("photos: Live Photos not joined, a file not read: {e}"); return false; } };

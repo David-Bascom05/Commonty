@@ -265,6 +265,32 @@ fn a_phone_looks_only_while_it_charges_and_finds_what_is_known_without() {
     assert_eq!(search(&d, "red", vec![]).n, Some(1), "the search asks for no power");
 }
 
+/// The threat: on a phone just updated, every short video of the library is downloaded at once, on its battery
+#[test]
+fn a_phone_asks_an_old_librarys_files_of_live_photos_only_while_it_charges() {
+    let Some(power) = std::env::var_os(PHONE) else {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = "e2e_look::a_phone_asks_an_old_librarys_files_of_live_photos_only_while_it_charges";
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", me, "--nocapture"]).env(PHONE, tmp.path().join("power")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    };
+    use crate::photos_mend::{mending_now, PhotosMendExt};
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let id = add(&d, &[("PXL_1.MP", RED)])[0].as_str().unwrap().to_string();
+    until("the unlock's own mending is over", || !mending_now(&d.dir));
+    // as an earlier version left it: nothing asked
+    let p = crate::photos::library_of(&d).unwrap();
+    p.write().change(&Store(&d), &hex::decode(&id).unwrap().try_into().unwrap(), 1, |l| { l.items.get_mut(&id).unwrap().other.remove("looked"); Ok(()) }).unwrap();
+    let left = || p.read().library().unasked().len();
+    d.photos_mend();
+    assert_eq!(left(), 1, "not on its battery");
+    std::fs::write(&power, b"").unwrap();
+    d.photos_mend();
+    assert_eq!(left(), 0);
+}
+
 static BREAKS: std::sync::Mutex<std::collections::BTreeSet<[u8; 32]>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 /// What happens while one photo is looked at
 type Meanwhile = Box<dyn FnOnce() + Send>;
