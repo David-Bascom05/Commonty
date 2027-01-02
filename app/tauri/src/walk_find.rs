@@ -25,7 +25,7 @@ pub(crate) fn find(args: &Value) -> Result<Value, String> {
         }
         "files" => {
             let all = answer("list_things", &json!({ "space": a.space }))?;
-            let said = if a.space.is_empty() { answer("files", &json!({ "action": { "do": "search", "query": a.words } }))? } else { Value::Null };
+            let said = if a.space.is_empty() { answer("files", &json!({ "action": { "do": "search", "query": a.words } })).unwrap_or(Value::Null) /* the walk's Files says so in a shared space */ } else { Value::Null };
             let small = a.words.to_lowercase();
             let of = |t: &Value, how: How, said: Option<&Value>| {
                 let name = s(t, "name");
