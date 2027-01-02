@@ -1220,6 +1220,12 @@ in
     cat log
     mv log $out
   '';
+  # Cover text in Markup: shown, chosen and covered (tests/window/photos-cover.mjs)
+  photos-cover-window = inBrowser "photos-cover-window" [ ] ''
+    node ${./window}/photos-cover.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''
