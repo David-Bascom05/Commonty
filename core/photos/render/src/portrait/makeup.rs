@@ -49,6 +49,9 @@ pub fn lay(s: &mut Sheet, soft: &[Plane; 3], on: &Plane, k: f32, p: &Pigment) {
         for (now, d) in s.now.iter_mut().zip(d).skip(1) { now.v[i] += d; }
     }
 }
+// how much more of it darker skin needs for the same to be seen, 0 to 1:
+// what is made for it has more pigment too
+fn rich(mid: f32) -> f32 { rise(-0.5, -2.4, mid) }
 // and one nothing shows through: a pencil, a lash
 fn cover(s: &mut Sheet, on: &Plane, k: f32, to: [f32; 3]) {
     for i in 0..on.v.len() { let w = on.v[i] * k; if w > 1e-4 { for (now, to) in s.now.iter_mut().zip(to) { now.v[i] += (to - now.v[i]) * w; } } }
@@ -92,19 +95,20 @@ fn blush(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
         };
         let on = p.near(&ids, r).with(&skin.face, |a, b| a * b);
         // over its own colour only the redder of the two is seen
-        lay(s, &soft, &on, k * 0.42, &Pigment { to: chosen("makeup", "blush", h), mid, body: 0.30 });
+        lay(s, &soft, &on, k * (0.42 + 0.20 * rich(mid)), &Pigment { to: chosen("makeup", "blush", h), mid, body: 0.30 + 0.25 * rich(mid) });
     });
 }
 
 // shade where a face falls back, in the skin's own colour and a little browner
 fn contour(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
+    let mid = bright(skin.tone.map(|t| t.0));
     sides(one, "contour", |side, k, h| {
         let pick = |a: &[usize], b: &[usize]| if side == 0 { a.to_vec() } else { b.to_vec() };
         let (cheek, jaw, temple) = (pick(&[93, 147, 187], &[323, 376, 411]), pick(&[132, 58, 172, 136, 150], &[361, 288, 397, 365, 379]), pick(&[21, 54, 103], &[251, 284, 332]));
         let parts: &[(&[usize], f32, f32)] = match h.style { 0 => &[(&cheek, 0.24, 0.8), (&jaw, 0.20, 0.7), (&temple, 0.24, 0.6)], 1 => &[(&cheek, 0.15, 1.3), (&temple, 0.18, 0.8)], _ => &[(&jaw, 0.20, 1.2)] };
         for (ids, r, more) in parts {
             let on = p.near(ids, *r).with(&skin.all, |a, b| a * b);
-            shade(s, &on, -0.30 * k * more);
+            shade(s, &on, -(0.30 + 0.45 * rich(mid)) * k * more);
             for (v, on) in s.now[1].v.iter_mut().zip(&on.v) { *v += on * 0.10 * k * more; }
         }
     });
@@ -117,6 +121,7 @@ fn nose(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
 }
 fn highlight(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
     let soft = three(|c| s.now[c].blur_in(&skin.face, 0.03 * p.e));
+    let more = 1.0 + 1.1 * rich(bright(skin.tone.map(|t| t.0)));
     sides(one, "highlight", |side, k, h| {
         let m = side;
         let wet = h.style == 1;
@@ -126,7 +131,7 @@ fn highlight(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
             // (what both sides share is half of each)
             let half = if i == 2 { 0.5 } else { 1.0 };
             let on = p.near(ids, r * if wet { 0.75 } else { 1.0 }).with(&skin.face, |a, b| a * b * half);
-            let much = k * if wet { 0.46 } else { 0.30 };
+            let much = k * if wet { 0.46 } else { 0.30 } * more;
             shade(s, &on, much);
             lay(s, &soft, &on, k * 0.35, &Pigment { to, mid: 0.0, body: 0.0 });
         }
@@ -207,8 +212,9 @@ fn shadow(s: &mut Sheet, p: &Places, skin: &Skin, one: &One) {
             3 => { let (a, b) = (near(&rim[..8], 0.24), near(&rim[17..], 0.20)); lid.with(&a.with(&b, f32::max), |x, y| x * y) }
             _ => low(0.10),
         };
-        let p0 = Pigment { to: chosen("makeup", "shadow", h), mid: middle_of(s, &lid), body: 0.5 };
-        lay(s, &soft, &on, k * if h.style == 1 { 0.85 } else { 0.62 }, &p0);
+        let mid = middle_of(s, &lid);
+        let p0 = Pigment { to: chosen("makeup", "shadow", h), mid, body: 0.5 + 0.25 * rich(mid) };
+        lay(s, &soft, &on, k * if h.style == 1 { 0.85 } else { 0.62 + 0.13 * rich(mid) }, &p0);
         // the lid's middle lighter between the two
         if h.style == 3 { let on = near(&rim[9..16], 0.10).with(&lid, |a, b| a * b); shade(s, &on, 0.22 * k); }
     });
@@ -481,9 +487,14 @@ fn clear(s: &mut Sheet, p: &Places, skin: &Skin, k: f32) {
     let mut on = p.filled(&OVAL).with(&skin.over, |a, b| a * b);
     for (ids, by) in [(&EYES[0][..], 0.01), (&EYES[1][..], 0.01), (&BROWS[0][..], 0.03), (&BROWS[1][..], 0.03), (&LIPS[..], 0.01)] { on = on.with(&p.grown(ids, by), |a, b| a * (1.0 - b)); }
     let soft = three(|c| s.now[c].blur_in(&on, 0.03 * p.e));
-    let tone = skin.tone.map(|t| t.0);
+    // the forehead and the chin have the least on them: what this face is there
+    // it is without makeup, unless they are covered
+    let plain = p.near(&[151, 108, 337, 109, 338], 0.22).with(&p.near(&[152, 148, 377, 176, 400], 0.16), f32::max).with(&skin.face, |a, b| a * b);
+    let plain: Vec<usize> = (0..plain.v.len()).filter(|&i| plain.v[i] > 0.5).collect();
+    let own = if (plain.len() as f32) < 0.05 * p.e * p.e { skin.tone } else { [0, 1, 2].map(|c| if c == 0 { skin.tone[0] } else { middle(plain.iter().map(|&i| s.now[c].v[i]).collect()) }) };
+    let tone = own.map(|t| t.0);
     // what this skin varies by itself is no makeup: on dark skin that is more
-    let vary = skin.tone.map(|t| 0.7 * t.1);
+    let vary = own.map(|t| 0.7 * t.1);
     // pigments are neither very light nor very dark: they darkened light skin,
     // and dark skin they made lighter
     let dark = rise(-1.0, -2.2, bright(tone));

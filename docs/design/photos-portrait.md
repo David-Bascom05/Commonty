@@ -181,6 +181,9 @@ copied from a photo.
   that touches a line going on behind it stays, as that line does. A parting is
   filled only between hair on two sides. The hairs on the neck, arms and legs go,
   not a mole, and nothing on the face: brows, lashes and lines are there.
+- **Looks** (`core/photos/core/src/portrait_looks.rs`): ten whole looks, each with a
+  strength. The edit keeps the look whole, and a slider set by hand counts over it. A
+  look chosen takes the place of the makeup there was.
 - **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
@@ -188,8 +191,7 @@ copied from a photo.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
 Not yet: hair coloured by a brush; its volume, crown, line and frame, which come
-with the shape; whole looks, a person's own and one
-taken from a photo; the points of a face moved by hand; brows, lips and eyes bent,
+with the shape; a person's own looks and one taken from a photo; the points of a face moved by hand; brows, lips and eyes bent,
 which come with the shape; shape; video.
 
 ## Makeup, per skin tone
@@ -200,11 +202,16 @@ On made-up faces of the ten tones of the Monk scale
 | | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Lips, degrees of hue from the colour named | 1.3 | 1.2 | 1.2 | 1.1 | 0.9 | 0.7 | 0.5 | 0.5 | 0.2 | 0.2 |
-| Blush at 60, how much is seen (logarithms) | 0.09 | 0.08 | 0.08 | 0.07 | 0.05 | 0.06 | 0.06 | 0.08 | 0.10 | 0.13 |
-| Eye shadow at 60 | 0.16 | 0.15 | 0.15 | 0.13 | 0.10 | 0.09 | 0.09 | 0.13 | 0.19 | 0.24 |
-| Contour at 60 | 0.09 | 0.09 | 0.09 | 0.09 | 0.09 | 0.10 | 0.10 | 0.10 | 0.11 | 0.11 |
-| Highlight at 60 | 0.06 | 0.06 | 0.06 | 0.07 | 0.08 | 0.09 | 0.08 | 0.08 | 0.08 | 0.08 |
-| Makeup taken off again, percent | 67 | 67 | 64 | 64 | 65 | 58 | 39 | 30 | 37 | 39 |
+| Blush at 60, how far the cheek looks from before | 0.067 | 0.062 | 0.064 | 0.053 | 0.037 | 0.039 | 0.050 | 0.060 | 0.067 | 0.069 |
+| Eye shadow at 60, violet | 0.122 | 0.116 | 0.121 | 0.106 | 0.082 | 0.038 | 0.033 | 0.044 | 0.056 | 0.062 |
+| Contour at 60 | 0.059 | 0.058 | 0.059 | 0.056 | 0.058 | 0.073 | 0.070 | 0.057 | 0.046 | 0.038 |
+| Highlight at 60 | 0.047 | 0.049 | 0.047 | 0.049 | 0.050 | 0.063 | 0.060 | 0.048 | 0.040 | 0.033 |
+| Makeup taken off again, percent | 77 | 76 | 74 | 73 | 65 | 61 | 52 | 36 | 37 | 35 |
+
+How far is in Oklab, whose steps are as wide to the eye among dark colours as among
+light ones; 0.02 is just seen. Darker skin gets more pigment for the same strength:
+with the same amount, blush on tones 6 to 10 was 0.022 to 0.026. A shadow darker than
+the skin, as the Evening look's, still shows little on the darkest tones.
 
 By the spec's own rule taking makeup off is **not done**: it does less on dark
 skin. `makeup.mend` has no measure yet.

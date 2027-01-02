@@ -273,7 +273,7 @@ mod tests {
     fn the_stages_before_adjust_are_each_kept() {
         assert_eq!(STAGES[KEPT].tools, ["noise"], "the first of light and colour");
         let photo = Photo::of(&RgbImage::from_fn(64, 48, |x, y| Rgb([x as u8 * 3, y as u8 * 4, 90])), (64, 48));
-        let blur = |n: i32| Tool::new(1, json!(n));
+        let blur = |n: i32| Tool::new(1, json!({ "amount": n, "blur": 1.0 }));
         let mut r = with("exposure", 1, 1.0);
         r.set("sharper", Some(blur(40)));
         let made = |r: &Recipe| { photo.light(r).unwrap(); photo.before.lock().unwrap().iter().map(|b| b.1.clone()).collect::<Vec<_>>() };
