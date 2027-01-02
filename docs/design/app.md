@@ -209,7 +209,7 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
-  releases `app-v0.N`. Each finds its newest release through a signed file in
+  releases `app-v0.N`, and a patch of one `app-v0.N.P`. Each finds its newest release through a signed file in
   the release tagged `index`: `os.json` for boxes, `app.json` for the app.
   Neither relies on "latest" or GitHub's API
   ([publishing](../internal/releases.md)).

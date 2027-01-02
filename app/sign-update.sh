@@ -4,19 +4,21 @@
 # GitHub built is signed: the bundle of package.yml's run on main at <commit>,
 # a commit whose tests passed (commonty checks). Its bytes must match the
 # digest GitHub recorded for it. Never a file from elsewhere.
-#   app/sign-update.sh <0.N> <commit> <platform> <file in the artifact> [<out dir>]
+#   app/sign-update.sh <0.N or 0.N.P> <commit> <platform> <file in the artifact> [<out dir>]
 # e.g. app/sign-update.sh 0.8 <sha> linux-x86_64 appimage/Commonty_0.8.0_amd64.AppImage
 # Writes the package, <package>.minisig and <package>.sig into <out dir> (here).
 set -euo pipefail
 [ "$#" -ge 4 ] && [ "$#" -le 5 ] || {
-  echo "usage: $0 <0.N> <commit> <platform> <file in the artifact> [<out dir>]" >&2; exit 2; }
+  echo "usage: $0 <0.N or 0.N.P> <commit> <platform> <file in the artifact> [<out dir>]" >&2; exit 2; }
 version=$1
 rev=$2
 platform=$3
 inside=$4
 out=${5:-.}
 repo_slug=David-Bascom05/Commonty
-[[ $version =~ ^0\.[1-9][0-9]*$ ]] || { echo "the version is 0.N" >&2; exit 1; }
+[[ $version =~ ^0\.[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] || { echo "the version is 0.N, or 0.N.P for a patch" >&2; exit 1; }
+# the whole number the app and its files carry: 0.14 is 0.14.0, a patch has its own
+case $version in *.*.*) semver=$version;; *) semver=$version.0;; esac
 [[ $rev =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "the commit is a full id" >&2; exit 1; }
 [[ $platform =~ ^[a-z0-9]+-[a-z0-9_]+$ ]] || { echo "invalid platform" >&2; exit 1; }
 case "/$inside/" in */../*|*/./*|//*) echo "invalid path in the artifact" >&2; exit 1;; esac
@@ -33,7 +35,7 @@ api() { gh api -H 'Accept: application/vnd.github+json' "repos/$repo_slug/$1"; }
 
 # the commit's app is this version
 is=$(git -C "$repo" show "$rev:app/tauri/tauri.conf.json" | jq -r .version)
-[ "$is" = "$version.0" ] || { echo "the app of $rev is $is, not $version.0" >&2; exit 1; }
+[ "$is" = "$semver" ] || { echo "the app of $rev is $is, not $semver" >&2; exit 1; }
 
 # the package workflow's finished, passing run for this platform, started by hand on main at that commit
 run=$(api "actions/runs?head_sha=$rev&event=workflow_dispatch&per_page=100" | jq -r --arg title "package $platform" --arg repo "$repo_slug" --arg rev "$rev" '
@@ -74,10 +76,10 @@ cp "$work/package" "$package"
 # password: given on stdin, so the script runs without a terminal. The
 # trusted comment names the version, which the app requires, and the commit
 echo | tools minisign -S -s <(base64 -d "$keys/app-update") -m "$package" -x "$package.minisig" \
-  -t "timestamp:$(date +%s)	file:$(basename "$package")	version:$version.0	rev:$rev"
+  -t "timestamp:$(date +%s)	file:$(basename "$package")	version:$semver	rev:$rev"
 # checked against the update key the app holds
 pub=$(python3 -c 'import json,sys,base64; print(base64.b64decode(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"]).decode().splitlines()[1])' \
   "$repo/app/tauri/tauri.conf.json")
 tools minisign -V -P "$pub" -m "$package" -x "$package.minisig" -q
 base64 -w0 "$package.minisig" > "$package.sig"
-echo "signed $package: GitHub's bundle from run $run, version $version.0, commit $rev" >&2
+echo "signed $package: GitHub's bundle from run $run, version $semver, commit $rev" >&2

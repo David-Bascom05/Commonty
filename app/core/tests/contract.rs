@@ -41,23 +41,32 @@ fn a_lock_during_an_unlock_wins() {
 
 #[test]
 fn versions_have_one_spelling() {
-    assert_eq!(Version::parse("0.12"), Some(Version { major: 0, minor: 12 }));
-    for bad in ["0.012", "+0.1", "0.1.0", "0", "a.b", ""] {
+    assert_eq!(Version::parse("0.12"), Some(Version { major: 0, minor: 12, patch: 0 }));
+    for bad in ["0.012", "+0.1", "0.1.0", "0.1.02", "0", "a.b", ""] {
         assert_eq!(Version::parse(bad), None, "{bad}");
     }
     let v = Version::from_semver("1.4.0").unwrap();
     assert_eq!(v.semver(), "1.4.0");
     assert_eq!(v.to_string(), "1.4");
-    assert_eq!(Version::from_semver("1.4.1"), None);
+    let patch = Version::from_semver("1.4.1").unwrap();
+    assert_eq!((patch.to_string(), patch.semver()), ("1.4.1".into(), "1.4.1".into()));
+    assert!(patch > v && Version::parse("1.4.1") == Some(patch));
+    assert_eq!(Version::from_semver("1.4.1-rc1"), None);
 }
 
 #[test]
 fn an_update_installs_only_the_listed_newer_version() {
-    let listed = Version { major: 0, minor: 5 };
+    let listed = Version { major: 0, minor: 5, patch: 0 };
     assert_eq!(decide("0.4.0", listed, "0.5.0"), Decision::Install);
     assert_eq!(decide("0.4.0", listed, "0.6.0"), Decision::NotListed);
     assert_eq!(decide("0.5.0", listed, "0.5.0"), Decision::NotNewer);
-    assert_eq!(decide("0.6.0", Version { major: 0, minor: 3 }, "0.3.0"), Decision::NotNewer);
+    assert_eq!(decide("0.6.0", Version { major: 0, minor: 3, patch: 0 }, "0.3.0"), Decision::NotNewer);
+    // a patch is newer than its whole release, and older than the next one
+    let patch = Version { major: 0, minor: 5, patch: 3 };
+    assert_eq!(decide("0.5.0", patch, "0.5.3"), Decision::Install);
+    assert_eq!(decide("0.5.3", patch, "0.5.3"), Decision::NotNewer);
+    assert_eq!(decide("0.6.0", patch, "0.5.3"), Decision::NotNewer);
+    assert_eq!(decide("0.5.0", patch, "0.5.4"), Decision::NotListed);
     assert_eq!(decide("0.4.0", listed, "0.5.0-rc1"), Decision::Malformed);
     assert_eq!(signed_version("timestamp:1\tfile:a\tversion:0.5.0"), Some("0.5.0"));
 }

@@ -23,26 +23,33 @@ export const SUMS_SINCE = "0.13";
 // too, and the newer of the two is the floor
 export const FLOOR = "0.12";
 
-// What the page offers, by kind: each file's exact name in release 0.N. Every
+// What the page offers, by kind: each file's exact name in a release. Every
 // one must be signed. Before SUMS_SINCE nothing signed the Mac disk images,
 // so a Mac is offered the app itself, the .app.tar.gz the updater signs
 export function kinds(v) {
+  const s = semver(v);
   const sums = compareVersions(v, SUMS_SINCE) >= 0;
   return {
-    appimage: `Commonty_${v}.0_amd64.AppImage`,
-    deb: `Commonty_${v}.0_amd64.deb`,
-    exe: `Commonty_${v}.0_x64-setup.exe`,
-    msi: `Commonty_${v}.0_x64_en-US.msi`,
-    macArm: sums ? `Commonty_${v}.0_aarch64.dmg` : `Commonty_${v}.0_aarch64.app.tar.gz`,
-    macIntel: sums ? `Commonty_${v}.0_x64.dmg` : `Commonty_${v}.0_x86_64.app.tar.gz`,
+    appimage: `Commonty_${s}_amd64.AppImage`,
+    deb: `Commonty_${s}_amd64.deb`,
+    exe: `Commonty_${s}_x64-setup.exe`,
+    msi: `Commonty_${s}_x64_en-US.msi`,
+    macArm: sums ? `Commonty_${s}_aarch64.dmg` : `Commonty_${s}_aarch64.app.tar.gz`,
+    macIntel: sums ? `Commonty_${s}_x64.dmg` : `Commonty_${s}_x86_64.app.tar.gz`,
     apk: `commonty-${v}.apk`,
   };
 }
 export const KINDS = Object.keys(kinds("0.0"));
 
+// A release's version in its one spelling: 0.14, and 0.14.3 for its third
+// patch, never 0.14.0
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)(\.[1-9]\d*)?$/;
+// as the files' names and signatures have it: 0.14 is 0.14.0
+export function semver(v) { return v.split(".").length === 2 ? `${v}.0` : v; }
+
 export function compareVersions(a, b) {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
-  return x[0] - y[0] || x[1] - y[1];
+  const [x, y] = [a, b].map((v) => semver(v).split(".").map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
@@ -120,7 +127,7 @@ function parseSums(text) {
 
 // the newest app release, every check passed
 export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () => {} }) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(minimum)) throw new Error(`not a version: ${minimum}`);
+  if (!VERSION.test(minimum)) throw new Error(`not a version: ${minimum}`);
   if (compareVersions(minimum, FLOOR) < 0) minimum = FLOOR;
   const pk = publicKey(key);
   const index = await bytes(fetcher, INDEX);
@@ -128,7 +135,7 @@ export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () =
   checkSigned((await bytes(fetcher, `${INDEX}.sig`)).toString("utf8"), pk, { data: index });
   const named = JSON.parse(index.toString("utf8"));
   const version = named.version;
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? "")) throw new Error("the index names no version");
+  if (!VERSION.test(version ?? "")) throw new Error("the index names no version");
   if (compareVersions(version, minimum) < 0) throw new Error(`the index names ${version}, older than ${minimum}`);
   const tag = `app-v${version}`;
   const base = `https://github.com/${REPO}/releases/download/${tag}`;
@@ -149,7 +156,7 @@ export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () =
     if (!assets.has(SUMS) || !assets.has(`${SUMS}.sig`)) throw new Error(`${tag} has no signed ${SUMS}`);
     const text = await bytes(fetcher, `${base}/${SUMS}`);
     const f = checkSigned((await bytes(fetcher, `${base}/${SUMS}.sig`)).toString("utf8"), pk, { data: text });
-    if (f.file !== SUMS || f.version !== `${version}.0`) throw new Error(`${SUMS}'s signature names ${f.file} ${f.version}`);
+    if (f.file !== SUMS || f.version !== semver(version)) throw new Error(`${SUMS}'s signature names ${f.file} ${f.version}`);
     sums = parseSums(text.toString("utf8"));
   }
 
@@ -171,7 +178,7 @@ export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () =
     if (sums && sums.get(name) !== d.sha256) throw new Error(`${name} is not the file ${SUMS} names`);
     {
       const f = checkSigned((await bytes(fetcher, `${base}/${name}.sig`)).toString("utf8"), pk, { blake: d.blake });
-      if (f.file !== name || f.version !== `${version}.0`) throw new Error(`${name}'s signature names ${f.file} ${f.version}`);
+      if (f.file !== name || f.version !== semver(version)) throw new Error(`${name}'s signature names ${f.file} ${f.version}`);
     }
     if (github !== d.sha256) throw new Error(`${name}: GitHub's SHA-256 is not the signed file's`);
     const sha256 = d.sha256;

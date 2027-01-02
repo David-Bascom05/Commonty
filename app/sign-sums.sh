@@ -10,12 +10,13 @@
 # updater packages', releases.md step 3) that verifies with the update key's
 # public half (app/tauri/tauri.conf.json) for exactly that file and version.
 # The list, sizes and hashes are shown, and signing waits for "y".
-#   app/sign-sums.sh <folder of the release's files> 0.N <update key file>
+#   app/sign-sums.sh <folder of the release's files> <0.N or 0.N.P> <update key file>
 set -euo pipefail
 dir=$1 version=$2 key=$3
 here=$(cd "$(dirname "$0")" && pwd)
-[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "not a version: $version" >&2; exit 1; }
-v=$version.0
+[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.[1-9][0-9]*)?$ ]] || { echo "not a version: $version" >&2; exit 1; }
+# the whole number the app and its files carry: 0.14 is 0.14.0, a patch has its own
+case $version in *.*.*) v=$version;; *) v=$version.0;; esac
 # the names workers/site/release.mjs offers, from SUMS_SINCE on
 files=("Commonty_${v}_amd64.AppImage" "Commonty_${v}_amd64.deb" "Commonty_${v}_x64-setup.exe"
   "Commonty_${v}_x64_en-US.msi" "Commonty_${v}_aarch64.dmg" "Commonty_${v}_x64.dmg" "commonty-${version}.apk")

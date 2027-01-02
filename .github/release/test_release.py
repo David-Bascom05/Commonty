@@ -81,6 +81,13 @@ class Gate(unittest.TestCase):
         self.assertEqual(gate.to_start(f, REV, True), [["vm.yml"], *(["package.yml", "-f", f"platform={p}"] for p in (
             "windows-x86_64", "darwin-aarch64", "darwin-x86_64"))])
 
+    def test_an_app_release_and_its_patch_have_one_tag_each(self):
+        self.assertEqual([gate.app_tag(v) for v in ("0.14.0", "0.14.3", "0.10.0", "0.15.10")],
+                         ["app-v0.14", "app-v0.14.3", "app-v0.10", "app-v0.15.10"])
+        for bad in ("0.14", "0.14.03", "0.14.3-rc1", "0.14.0.0", "0.0.0", ""):
+            with self.assertRaises(gate.Refused):
+                gate.app_tag(bad)
+
     def test_a_5xx_is_asked_again_and_any_other_answer_decides(self):
         import io
         import urllib.error
