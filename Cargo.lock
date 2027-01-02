@@ -3138,6 +3138,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-look"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-photos-core",
+ "commonty-photos-select",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-photos-monty"
 version = "0.1.0"
 dependencies = [
@@ -3159,6 +3170,17 @@ dependencies = [
  "rustybuzz",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "commonty-photos-select"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-photos-core",
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
