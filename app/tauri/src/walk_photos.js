@@ -285,14 +285,17 @@ window.__hands = (() => {
         must($(".ph-ed-src > img, .ph-ed-src").closest(".ph-ed-stage") && Number($(".ph-angle input").value) === Number(dial.ariaValueNow), "the degrees beside it");
         await key("ctrl+z"); await wait(300); must(Number(named("Straighten", ".ph-ed-strip").ariaValueNow) === 0, "the dial is not undone");
       }
-      // a filter and how strong
-      await tab("Filters"); const looks = document.querySelectorAll(".ph-looks button");
-      must(looks.length > 5, `${looks.length} filters`);
-      await click([...looks].find((b) => (b.ariaLabel ?? b.textContent).trim() === "Mono")); await wait(250);
-      const strong = $(".ph-ed-src").style.filter, slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
-      must(strong, "a filter picked shows nothing");
-      await to(slide.left + slide.width / 2, slide.top + slide.height / 2); await hand("click", 1); await wait(250);
-      must($(".ph-ed-src").style.filter !== strong, "its strength shows nothing");
+      // a look and how strong: the device draws both, and another picture is shown
+      await tab("Filters"); await until(() => document.querySelectorAll(".ph-looks button").length > 20);
+      const looks = [...document.querySelectorAll(".ph-looks button")], shown = () => $(".ph-ed-src > img")?.src;
+      must(looks.length > 20, `${looks.length} looks`);
+      const taken = shown(), mono = looks.find((b) => b.ariaLabel === "Mono");
+      mono.scrollIntoView(); await wait(150); await click(mono);
+      must(await until(() => shown() !== taken), "a look picked shows nothing");
+      await wait(300);
+      const strong = shown(), slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
+      await to(slide.left + slide.width / 4, slide.top + slide.height / 2); await hand("click", 1);
+      must(await until(() => shown() !== strong) && shown() !== taken, "its strength shows nothing");
       // the eyedropper, beside the colour without opening it
       await tab("Markup");
       const drop = named("Pick a colour from the photo", ".ph-mk"), chip = $(".ph-chip"), a = chip.getBoundingClientRect(), b = drop.getBoundingClientRect();
