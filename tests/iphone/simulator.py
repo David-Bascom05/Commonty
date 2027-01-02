@@ -52,6 +52,19 @@ class Phone:
         self.id = simctl("create", "commonty-test", phone["identifier"], runtime["identifier"], capture_output=True).stdout.strip()
         print(f"simulator: {phone['name']}, iOS {runtime['version']}", flush=True)
         simctl("bootstatus", self.id, "-b", stdout=subprocess.DEVNULL)
+        self.calm()
+
+    def calm(self, most=420):
+        """A simulator just made goes on setting itself up, and a screen's
+        steps then wait minutes: the app opens once pictures come quickly"""
+        began, quick = time.monotonic(), 0
+        while quick < 5 and time.monotonic() - began < most:
+            at = time.monotonic()
+            self.picture("calm")
+            quick = quick + 1 if time.monotonic() - at < 1.5 else 0
+            time.sleep(2)
+        (self.pictures / "calm.png").unlink(missing_ok=True)
+        print(f"the simulator {'is calm' if quick == 5 else 'is still busy'} after {time.monotonic() - began:.0f} s", flush=True)
 
     def gone(self):
         subprocess.run(["xcrun", "simctl", "shutdown", self.id], check=False, timeout=120)
