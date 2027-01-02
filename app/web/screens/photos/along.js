@@ -4,7 +4,8 @@
 // the page or the device here: it is handed what reads them.
 "use strict";
 
-// fewer than these left on a side: the month beside it is read
+// fewer than these left on a side: the month beside it is read (`near()` says
+// another number)
 export const NEAR = 3;
 
 // `first`: the photo opened, alone until the rest is read, and for good when
@@ -12,7 +13,7 @@ export const NEAR = 3;
 // `read(month)`: that month's photos; `month`: the one `first` is in. Or
 // `whole()`: every photo there is to go through, as an album has. `came()`
 // is told when there are more beside the one shown
-export function along(first, { months, read, month, whole, came = () => {} }) {
+export function along(first, { months, read, month, whole, near = () => undefined, came = () => {} }) {
   let list = [first], at = 0;
   let all = [], from = 0, to = 0; // the months, and those of them read: from..to
   let known = false; // the list has the one opened in its place
@@ -45,7 +46,8 @@ export function along(first, { months, read, month, whole, came = () => {} }) {
     const on = (async () => {
       const mine = turn;
       for (;;) {
-        const before = at < NEAR && from > 0, after = list.length - 1 - at < NEAR && to < all.length - 1;
+        const few = near() ?? NEAR;
+        const before = at < few && from > 0, after = list.length - 1 - at < few && to < all.length - 1;
         if (!before && !after) return;
         const got = await readMonth(all[after ? to + 1 : from - 1].month);
         if (mine !== turn) return;

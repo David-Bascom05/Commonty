@@ -60,9 +60,7 @@
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
 /* a photo's details end above him */
 .ph-viewer .ph-info { padding-bottom: var(--corner-h); }
-/* (the window's own bar is the video's lower edge) */
-.ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
-.ph-map-credit { right: calc(8px + var(--corner-w)); }
+.ph-map-wrap > .ph-map-credit { right: calc(8px + var(--corner-w)); }
 @media (max-width: 720px) {
   .mu-bar { padding-right: max(16px, var(--corner-w)); }
   .mu-bar .mu-ctls { --corner-x: var(--corner); }

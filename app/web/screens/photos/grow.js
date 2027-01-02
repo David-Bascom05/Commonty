@@ -6,9 +6,20 @@
 const TIME = 150, EASE = "cubic-bezier(.2, .7, .3, 1)";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// The tile being pressed, and where it stands: read as the finger or the mouse
+// goes down, so that opening, which begins as it comes up, lays out nothing
+// for it. Opened by a key there is none, and the photo is just there
+const TILE = ":is(.ph-tile, .ph-sq)";
+let pressed = null;
+globalThis.document?.addEventListener("pointerdown", (e) => {
+  const t = e.target.closest?.(TILE);
+  pressed = t ? { id: t.dataset.id, at: t.getBoundingClientRect() } : null;
+}, { capture: true, passive: true });
+export const pressedAt = (id) => (pressed?.id === id ? pressed.at : null);
+
 // where a photo's tile stands on the page now, in the window or not at all
-export function tileAt(id) {
-  const t = document.querySelector(`:is(.ph-tile, .ph-sq)[data-id="${id}"]`), r = t?.getBoundingClientRect();
+function tileAt(id) {
+  const t = document.querySelector(`${TILE}[data-id="${id}"]`), r = t?.getBoundingClientRect();
   return r && r.width && r.bottom > 0 && r.top < innerHeight ? r : null;
 }
 // A picture at `at` looking as its tile does: as small, its middle square
@@ -20,10 +31,13 @@ export function asTile(at, tile) {
 }
 const WHOLE = { transform: "none", clipPath: "inset(0px 0px)" };
 
-// `box`, just drawn in its place, out of its tile
+// `box`, just drawn in its place, out of its tile. Its place is read from
+// what it was given: measured, the page would be laid out once more before
+// the photo is seen
 export function opens(box, tile) {
   if (!box || !tile || calm()) return;
-  box.animate([asTile(box.getBoundingClientRect(), tile), WHOLE], { duration: TIME, easing: EASE });
+  const [left, top, width, height] = ["left", "top", "width", "height"].map((k) => parseFloat(box.style[k]));
+  box.animate([asTile({ left, top, width, height }, tile), WHOLE], { duration: TIME, easing: EASE });
 }
 
 // The picture `img` seen at `at`, over the page that comes in its place, back

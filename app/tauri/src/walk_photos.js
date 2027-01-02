@@ -60,8 +60,10 @@ window.__hands = (() => {
     async buttons(part) {
       await place();
       const wrong = [], must = (what) => { if (!buttons()) wrong.push(what); };
-      // at rest they are gone, and a move of the pointer brings them
-      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); await to(x + 40, y + 40); await wait(250); must(`${what}, then moved`); };
+      // at rest they are gone, and a move of the pointer brings them: to
+      // another place each time, for one to where it is already is no move
+      let aside = 40;
+      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); aside = 100 - aside; await to(x + aside, y + 40); await wait(250); must(`${what}, then moved`); };
       const zoom = (name) => $(`.ph-zoom [aria-label="${name}"]`);
       if (part === 1) {
         await opened();
@@ -242,10 +244,11 @@ window.__hands = (() => {
       must(points("Next") === -points("Previous"), "both arrows point one way");
       // the details below, by the wheel
       await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 4, "--delay", 40, 5);
-      if (await until(() => viewer().scrollTop > 8 && $(".ph-facts")?.children.length > 6, 3000)) {
+      if (await until(() => viewer().scrollTop > 8 && document.querySelectorAll(".ph-fact").length > 6, 3000)) {
         const facts = $(".ph-facts").textContent;
-        for (const [k, v] of [["Camera", "NIKON Z 50"], ["Lens", "NIKKOR"], ["Exposure", "1/125 s, f/6.3, ISO 400"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", "Near "], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
+        for (const [k, v] of [["Camera", "NIKON Z 50, "], ["", "f/6.3, 1/125, ISO 400"], ["Lens", "NIKKOR"], ["Size", "6048 x 4024, 24 megapixels, 27"], ["Place", ""], ["File", "DSC_6052"]]) must(facts.includes(k + v), `the details lack ${k} ${v}`);
         must(!/program|from:/i.test(facts), "the details say where it came from");
+        must(await until(() => $(".ph-little[data-drawn] canvas")?.clientHeight > 100, 8000), "no small map");
       } else wrong.push(`no details: ${$(".ph-facts")?.textContent}`);
       await hand("click", "--repeat", 6, "--delay", 40, 4); await until(() => viewer().scrollTop === 0); await wait(300);
       await key("0"); await until(() => !zoomed());

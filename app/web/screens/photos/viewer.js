@@ -9,7 +9,9 @@ import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/vid
 import * as here from "../../here.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
-import { exposure, lens, measure } from "./facts.js";
+import { filmBar } from "../../shared/photo/film.js";
+import { sides } from "../../shared/photo/strip.js";
+import { exposure, lens, measure, place } from "./facts.js";
 import { chooseAlbum } from "./pick.js";
 import { share, shares } from "./share.js";
 import { brief, day } from "./said.js";
@@ -17,11 +19,14 @@ import { addFact, addViewAct, rows, shows as tell } from "./one.js";
 import { actsForOne, said } from "./acts.js";
 import { onPhone } from "./phone.js";
 import { presses } from "./steps.js";
-import { closes, opens, tileAt } from "./grow.js";
+import { closes, opens, pressedAt } from "./grow.js";
 import { along } from "./along.js";
 import { peopleIn } from "./people.js";
+import { opensMenu } from "./rightclick.js";
+import { trouble } from "./trouble.js";
+import { smallMap, letSmallGo } from "./smallmap.js";
 import { many } from "./many.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, thumb, ownThumbs, tileUrl, ahead, fitAhead, deepUrl, editOf, noted, month, monthsOf, forgetMonths, again, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // a turned video, fitted to its stage the other way round: when its size is
 // known, and whenever the stage changes size. It takes no room before it is
@@ -56,12 +61,14 @@ export function playIn(stage, url, id, opened, download) {
   const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
   const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
   const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id } });
-  v.controls = true;
+  const bar = filmBar(v, stage.closest(".ph-viewer") ?? stage.parentNode ?? stage);
   v.ariaLabel = "Video";
   v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
+    bar.leave();
+    bar.el.remove();
     const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
@@ -73,34 +80,39 @@ export function playIn(stage, url, id, opened, download) {
     fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
-    // the window's own controls would turn with the picture: these stay upright
-    v.controls = false;
-    const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-    const toggle = act("Pause", "pause", () => (v.paused ? v.play() : v.pause()));
-    const shows = (what) => { toggle.ariaLabel = toggle.title = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
-    const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
-      oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
-    const time = el("span", { className: "ph-time", text: "0:00" });
-    v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
-    v.addEventListener("play", () => shows("pause"));
-    v.addEventListener("pause", () => shows("play"));
-    stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
   };
-  return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+  stage.after(bar.el);
+  const stop = got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+  return () => { bar.leave(); stop?.(); };
 }
 
 // the details' own rows; others add theirs (one.js)
 addFact({ name: "Caption", at: 0, shows: (d, one) => one.readOnly && d.caption });
 addFact({ name: "Camera", at: 20, shows: (d) => d.camera });
+addFact({ name: "Albums", at: 15, late: true, shows: async (d, one) => {
+  if (one.readOnly) return null;
+  const of = (await invoke("photos", { action: { do: "albums" } })).filter((a) => a.items.includes(one.id));
+  return of.length ? el("span", { className: "ph-in" }, ...of.map((a) => el("c-button", { label: a.name, size: "small", variant: "secondary", onclick: () => go("photoAlbum", { album: a.id }) }))) : null;
+} });
 const shot = { id: null, p: null };
 const shots = (one) => { if (shot.id !== one.id) Object.assign(shot, { id: one.id, p: invoke("photos", { action: { do: "shot", id: one.id } }).catch((e) => { shot.id = null; throw e; }) }); return shot.p; };
+// the camera and how it was set, in one line; the camera at once
+addFact({ name: "Camera", at: 20, late: true, shows: (d, one) => {
+  if (one.entry.media === 1) return d.camera;
+  const line = (s) => [d.camera, exposure(s)].filter(Boolean).join(", ");
+  if (!d.camera) return shots(one).then(line);
+  const says = el("span", { text: d.camera });
+  shots(one).then((s) => { says.textContent = line(s); }, () => {}); // the original is out of reach: the camera's name stands
+  return says;
+} });
 addFact({ name: "Lens", at: 21, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(lens) });
-addFact({ name: "Exposure", at: 22, late: true, shows: (d, one) => one.entry.media !== 1 && shots(one).then(exposure) });
 addFact({ name: "Size", at: 30, shows: (d) => measure(d, bytes) });
 addFact({ name: "People", at: 50, shows: (d) => d.people?.join(", ") });
+addFact({ name: "In it", at: 51, wide: true, shows: (d, one) => !one.readOnly && !d.hidden && peopleIn(one.id) });
+addFact({ name: "Map", at: 41, late: true, wide: true, shows: (d) => d.place && smallMap(d.place, place(d)) });
 addFact({ name: "File", at: 90, shows: (d) => d.name });
 
-addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search"], does: ({ ids }) => chooseAlbum(ids) });
+addViewAct({ title: "Add to album", icon: "plus", views: ["timeline", "favourites", "search", "person"], does: ({ ids }) => chooseAlbum(ids) });
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
@@ -114,7 +126,7 @@ export const photo = {
   render(p) {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
-    const tile = tileAt(p.id); // the grid is on the page still
+    let tile = pressedAt(p.id); // until the first picture grew out of it
     window.__photoShown = -1;
     window.__videoStarted = -1;
     // where the time went, ms from the tap, for the walk's PhotoOpen note
@@ -127,13 +139,16 @@ export const photo = {
     // opened from an album: the ways on and back are that album's (from Files,
     // `close` below)
     const from = p.readOnly ? undefined : p.from;
-    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
+    // from the map: back to it, and through the photos of the group opened
+    const back = (else_) => (from ? go("photoAlbum", from) : p.onMap ? go("photoMap", { group: p.onMap.among }) : go("photos", else_));
+    const among = p.onMap?.among && new Set(p.onMap.among.map((e) => e.id));
     // the photo shown and those beside it: the whole view's, an album's, or
     // what another app showed it among
     const first = { id: p.id, media: p.media ?? 0, w: p.w, h: p.h };
     const whole = p.among ? async () => p.among : from ? () => albumPhotos(from.album) : p.month === undefined ? async () => [] : null;
-    const line = along(first, { month: p.month, whole, months: () => monthsOf(view), read: (m) => month(view, m), came: () => { ends(); } });
+    const line = along(first, { month: p.month, whole, months: async () => (among ? [...new Set(p.onMap.among.map((e) => e.month))].map((m) => ({ month: m })) : monthsOf(view)), read: async (m) => (await month(view, m)).filter((e) => !among || among.has(e.id)), near: () => (strips ? sides(innerWidth) : undefined), came: () => { ends(); } });
     let left = false; // another screen is shown
+    let strips = false; // the strip is there: as many are read as fill it
     let gone = 0; // the way last gone: more is read ahead there
     // the stop of the video playing now, if one is
     let stopVideo = null;
@@ -233,6 +248,14 @@ export const photo = {
       // what is in Trash has nowhere further to go by a key
       keys: p.readOnly ? {} : { ...Object.fromEntries(adds.filter((a) => a.key).map((a) => [a.key, () => does(a)])), f: () => heart.click(), ...(sends ? { s: sends } : {}), e: edit, ...(trashed ? {} : { Delete: out }) },
       step: (way) => { if (line.step(way)) { gone = way; show(); } },
+      small: (n) => {
+        if (!strips) { strips = true; line.more().catch(fail); }
+        const e = line.beside(n); return e?.taken === undefined ? null : { id: e.id, small: (wanted) => ready().then(() => thumb(ownThumbs, tileUrl(e.id), wanted)) };
+      },
+      go: (n, quick) => {
+        for (let k = Math.abs(n); k && line.step(Math.sign(n)); k--) gone = Math.sign(n);
+        if (quick) glimpse(); else show();
+      },
       beside: (way) => { const e = line.beside(way); return e && { p: picture(e.id), size: size(e) }; },
       again: picture,
       original: (id) => {
@@ -243,8 +266,17 @@ export const photo = {
       letGo: (id) => { invoke("photos", { action: { do: "deepDone", id, edit: asked.get(id) } }).catch(() => {}); }, // only tells the app its tiles may go
     });
     const { root, stage, info } = eye;
+    // the right click on it: what the bar and More offer, in words
+    root.addEventListener("contextmenu", (e) => {
+      if (!stage.contains(e.target) || e.target.closest("video")) return;
+      const row = (label, icon, onpick) => ({ label, icon, onpick }), now = one(), loved = Boolean(now.entry.flags & 1);
+      opensMenu(e, stage, p.readOnly || eye.touched ? [] : [...(sends ? [row("Share", "invite", sends)] : []),
+        ...adds.filter((a) => a.has(now)).map((a) => row(said(a.title, [now.entry]), said(a.icon, [now.entry]), () => does(a))),
+        row(loved ? "Take out of Favourites" : "Favourite", "heart", () => heart.click()), row("Edit", "pen", edit), ...less(),
+        trashed ? row("Restore", "undo", out) : row("Move to Trash", "trash", out)]);
+    });
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { left = true; tell(null); below?.leave(); stopVideo?.(); eye.leave(); leftHidden(); };
+    photo.leave = () => { left = true; tell(null); below?.leave(); letSmallGo(); stopVideo?.(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -255,6 +287,29 @@ export const photo = {
     // `part`: what its edits leave may be a small part, larger in the original
     const size = (e) => (e.w ? { w: e.w, h: e.h, part: Boolean(editOf(e.id)) } : undefined);
     const ends = () => eye.ends(line.beside(-1), line.beside(1));
+    // on the way along the strip: its picture alone, one at a time, the
+    // newest asked for next. All the rest comes once it stops
+    let looking = false;
+    const glimpse = () => {
+      const e = line.now;
+      ends();
+      line.more().catch(fail);
+      drawWhen(e);
+      if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
+      if (looking) return;
+      looking = true;
+      picture(e.id).then((img) => {
+        looking = false;
+        if (left || stopVideo) return;
+        if (img) eye.show(e.id, img, size(e));
+        if (line.now !== e) glimpse();
+      });
+    };
+    const put = (e, img) => {
+      eye.show(e.id, img, size(e));
+      if (tile && e.id === p.id) opens(stage.querySelector(".ph-pic"), tile);
+      tile = null;
+    };
     const show = () => {
       const e = line.now;
       ends();
@@ -270,7 +325,7 @@ export const photo = {
       picture(e.id).then((img) => {
         phase(had ? "ready" : "decoded");
         if (line.now !== e) return;
-        if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+        if (img) { put(e, img); shownNow(); } else eye.empty(trouble(el("div", { className: "empty" }), "This photo could not be shown", "no picture of this photo came", show));
       });
       const next = [1, -1, 2, -2].map((n) => (gone < 0 ? -n : n)).concat([3, 4, 5].map((n) => n * gone).filter(Boolean)).map(line.beside).filter(Boolean).map((x) => x.id);
       fitAhead(next);
@@ -283,15 +338,14 @@ export const photo = {
       if (line.now !== e) return;
       drawWhen({ id: e.id, taken: d.taken, offset: d.offset_minutes, sure: d.sure });
       at.textContent = d.near ?? "";
-      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", placeholder: "Add a caption", onchange: () => change("caption", { text: caption.value || null }) });
       below?.leave();
-      below = rows(d, one());
-      info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        p.readOnly || d.hidden ? null : peopleIn(e.id), below.el));
+      below = rows(d, one(), caption && el("div", { className: "ph-caption" }, caption));
+      info.replaceChildren(below.el);
     }
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); opens(stage.querySelector(".ph-pic"), tile); shownNow(); } });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { put(first, img); shownNow(); } });
     // those beside it, for swiping; one not in its month (moved, or just
     // added) stays what is shown, alone, never replaced by another; so does
     // one opened from another app, which knows no month

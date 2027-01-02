@@ -96,7 +96,14 @@ with 20,000 made-up photos.
   slides, grows or follows.
 - The ones beside it are decoded ahead on both sides, five in the way last
   gone, within a limit in bytes that depends on the device's memory.
-- Not yet: the strip of small photos, and shared albums in this viewer.
+- A strip of small photos lies along the foot with the bars, the one shown in
+  the middle. Dragged, thrown or turned with the wheel it runs along them: on
+  the way each is shown by its picture alone, one read at a time and the newest
+  next, and its details, its video and what is ahead come where it stops. The
+  strip's pictures are the grid's own small ones. It is drawn after the photo
+  has been, never before. To a screen reader and the keyboard it is not there:
+  the arrows do the same (`strip.js`).
+- Not yet: shared albums in this viewer.
 
 **Where one is in time**
 
@@ -157,3 +164,61 @@ photos.favourite   ids, on       marks favourites
 photos.hide        ids           asks each time, by how many
 photos.restore     ids           only what it moved to Trash itself since the unlock
 ```
+
+## By the keyboard, and as a screen reader has it
+
+- The grid is one Tab stop. The arrows, Home, End and the Page keys go from
+  photo to photo through the whole view, drawn yet or not; up and down keep to
+  their column. Enter opens, Space takes. Back from a photo the keys go on from
+  the one last looked at (`keys.js`).
+- The ring is drawn inside the tile, 3 px navy with a white line, so it is seen
+  on any photo and no edge cuts it.
+- A tile is called by all that is known in a line: "Video, 42 seconds, Nov 24,
+  2025, 4:12 PM, New York, favourite". Months and days are headings. The rows
+  stand in the page in the order they are seen.
+- A right click, or the menu key, has what the bars offer, in words: for the
+  tile, for all that are taken when it is one of them, and on the open photo.
+  A held finger selects and has no menu (`rightclick.js`).
+- Not yet: a day taken by the keyboard alone, and the caption in a tile's name.
+
+## Videos, and what goes wrong
+
+- One bar for every video, turned or not: play, the way through it, the time,
+  the sound, the whole screen. What was played is white. It comes and goes with
+  the other bars. Space plays and stops, `m` is the sound, an arrow on the line
+  goes five seconds. The sound taken away stays away for the next one, until
+  the app is closed (`shared/photo/film.js`).
+- What could not be read says so where it belongs, in a few words, with Try
+  again and the kit's Copy details: a month in its place in the grid, the
+  library in the head, a photo where it would stand (`trouble.js`). The grid
+  keeps what it has meanwhile.
+- The map no longer counts its missing parts: nobody can do anything about them.
+
+## The details under a photo
+
+- Three columns over the whole width: what it is (the caption, when it was
+  taken, the albums it is in, and what other parts add), where it is from, and
+  how it was made. On a phone one column. A row says by its number which
+  column it stands in (`one.js`).
+- The camera and how it was set are one line: "NIKON Z 50, 35 mm, f/6.3,
+  1/125, ISO 400". The camera stands there at once; the rest is read from the
+  original and comes when it is there. The lens has a line of its own.
+- A place is said by its name, with a small map under it. In numbers it is said
+  only where no town is near. The map is the app's own, drawn once the details
+  are looked at, one for all photos looked at, and given back when the viewer
+  is left (`smallmap.js`). A press opens the map there.
+- Nothing empty stands between a photo and its details: the photo stays where
+  it is until they have come up to its foot, and goes up with them from there.
+
+## The map
+
+- Each photo and each group is a small picture, a group by its newest, with how
+  many it has. The circles the map draws itself stand under them, so there is
+  something at once, and more than 200 at a time stay circles (`mappins.js`).
+- A press on a group shows its photos in a strip under the map, newest first.
+  One opened from there goes on through that group alone, and back from it is
+  the map with the strip as it was. To look closer: the wheel, two fingers, or
+  plus.
+- While nobody has moved the map, a window that changes its shape shows all the
+  photos again. Once moved it stays, and a group whose photos are under it
+  stays in sight.
