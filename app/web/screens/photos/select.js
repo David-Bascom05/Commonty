@@ -41,9 +41,7 @@ adopt("photos-select", `
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  /* in the place of the sections, which are out of reach meanwhile */
-  .ph-page:has(.ph-many:not([hidden])) .ph-nav { visibility: hidden; }
-  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 4px; } /* the page ends above the sections' bar, 4 px lower than this one */
+  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 60px; } /* the page itself ends above the safe area */
 }
 `);
 
