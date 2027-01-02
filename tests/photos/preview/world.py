@@ -6,8 +6,8 @@ photos in <folder>/world, with world.json saying what each is.
 
 The openly licensed photos in photos.tsv are fetched and checked by their
 hash; the rest is made here: shots taken in a row, screenshots, an edited copy
-of some. Dates, places and captions are made up, but for the dates of NASA's.
-Needs Pillow; after it nothing needs a network."""
+of some, and of some a motion photo, a HEIC or a raw file (DNG) in its place. Dates, places and captions are made up, but for the dates of NASA's.
+Needs Pillow, numpy, ffmpeg and heif-enc; after it nothing needs a network."""
 import concurrent.futures as cf
 import hashlib
 import io
@@ -15,12 +15,15 @@ import json
 import os
 import random
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,6 +108,87 @@ def shot(im, r):
     return ImageEnhance.Brightness(im).enhance(r.uniform(0.93, 1.07))
 
 
+def motion(jpeg):
+    """A motion photo, as Google's camera keeps one: the film behind the
+    picture, here a slow move into it"""
+    with tempfile.TemporaryDirectory() as t:
+        still, film = os.path.join(t, "a.jpg"), os.path.join(t, "a.mp4")
+        with open(still, "wb") as f:
+            f.write(jpeg)
+        w, h = (n // 2 * 2 for n in Image.open(still).size)
+        move = f"scale={w * 3}:{h * 3},zoompan=z='1+on/240':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=48:s={w}x{h}:fps=24,format=yuv420p"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", still, "-vf", move, "-frames:v", "48", "-c:v", "libx264", "-crf", "26", "-movflags", "+faststart", film], check=True, timeout=120)
+        with open(film, "rb") as f:
+            film = f.read()
+    said = b"http://ns.adobe.com/xap/1.0/\0" + (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+        'xmlns:Camera="http://ns.google.com/photos/1.0/camera/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" '
+        'Camera:MotionPhoto="1" Camera:MotionPhotoVersion="1" Camera:MotionPhotoPresentationTimestampUs="1000000"><Container:Directory><rdf:Seq>'
+        '<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li>'
+        f'<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{len(film)}" Item:Padding="0"/></rdf:li>'
+        "</rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"
+    ).encode()
+    return jpeg[:2] + b"\xff\xe1" + struct.pack(">H", len(said) + 2) + said + jpeg[2:] + film
+
+
+def heic(jpeg):
+    with tempfile.TemporaryDirectory() as t:
+        a, b = os.path.join(t, "a.jpg"), os.path.join(t, "a.heic")
+        with open(a, "wb") as f:
+            f.write(jpeg)
+        subprocess.run(["heif-enc", "-q", "60", "-o", b, a], check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(b, "rb") as f:
+            return f.read()
+
+
+def raw(jpeg, when):
+    """A raw file (DNG) as a made-up camera's sensor would have seen the
+    photo: one colour at each place, and the camera's own picture in it"""
+    im = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    w, h = (n // 2 * 2 for n in im.size)
+    v = np.asarray(im)[:h, :w].astype(np.float64) / 255
+    v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+    weak, black, white = (0.5, 1.0, 0.625), 512, 16383
+    sees = np.empty((h, w))
+    for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
+        sees[y::2, x::2] = v[y::2, x::2, c] * weak[c]
+    sees = (sees * (white - black) + black).round().astype("<u2").tobytes()
+    short, long = (lambda *n: struct.pack(f"<{len(n)}H", *n)), (lambda *n: struct.pack(f"<{len(n)}I", *n))
+    ratio = lambda *n: b"".join(struct.pack("<ii", round(x * 10000), 10000) for x in n)
+    text = lambda t: t.encode() + b"\0"
+    # from XYZ to linear sRGB (IEC 61966-2-1), then to the sensor
+    matrix = [n * weak[i] for i, row in enumerate([(3.2406, -1.5372, -0.4986), (-0.9689, 1.8758, 0.0415), (0.0557, -0.2040, 1.0570)]) for n in row]
+
+    def ifd(at, tags):
+        """A list of tags at `at`: (number, kind, how many, the value)"""
+        head, more, end = struct.pack("<H", len(tags)), b"", at + 2 + len(tags) * 12 + 4
+        for tag, kind, n, value in sorted(tags):
+            if len(value) > 4:
+                value, more = long(end + len(more)), more + value + b"\0" * (len(value) % 2)
+            head += struct.pack("<HHI", tag, kind, n) + value.ljust(4, b"\0")
+        return head + long(0) + more
+
+    said = text(f"{when:%Y:%m:%d %H:%M:%S}")
+    camera = ifd(8, [(0x9003, 2, 20, said), (0x9004, 2, 20, said)])
+    shown = 8 + len(camera)
+    size = len(ifd(shown, [(259, 3, 1, short(6)), (513, 4, 1, long(0)), (514, 4, 1, long(0))]))
+    picture = ifd(shown, [(259, 3, 1, short(6)), (513, 4, 1, long(shown + size)), (514, 4, 1, long(len(jpeg)))]) + jpeg + b"\0" * (len(jpeg) % 2)
+    first = shown + len(picture)
+    tags = lambda strip: [
+        (254, 4, 1, long(0)), (256, 4, 1, long(w)), (257, 4, 1, long(h)), (258, 3, 1, short(16)), (259, 3, 1, short(1)), (262, 3, 1, short(32803)),
+        (271, 2, 8, text("Made up")), (272, 2, 7, text("Camera")), (273, 4, 1, long(strip)), (274, 3, 1, short(1)), (277, 3, 1, short(1)), (278, 4, 1, long(h)),
+        (279, 4, 1, long(w * h * 2)), (306, 2, 20, said), (330, 4, 1, long(shown)), (33421, 3, 2, short(2, 2)), (33422, 1, 4, bytes([0, 1, 1, 2])), (34665, 4, 1, long(8)),
+        (50706, 1, 4, bytes([1, 4, 0, 0])), (50708, 2, 7, text("Camera")), (50714, 3, 1, short(black)), (50717, 3, 1, short(white)),
+        (50721, 10, 9, ratio(*matrix)), (50728, 5, 3, ratio(*weak)), (50778, 3, 1, short(21)),
+    ]
+    strip = first + len(ifd(first, tags(0)))
+    return b"II*\0" + long(first) + camera + picture + ifd(first, tags(strip)) + sees
+
+
+def as_kind(kind, jpeg, when):
+    return motion(jpeg) if kind == "motion" else heic(jpeg) if kind == "heic" else raw(jpeg, when)
+
+
 def screenshot(r):
     """A made-up screen of a phone: a talk, a list or a ticket"""
     im = Image.new("RGB", (1080, 2340), "#ffffff")
@@ -143,11 +227,14 @@ def screenshot(r):
 def made(job):
     """One photo of the library: written, and its line of world.json"""
     at, world, cache_file, block, seed, item = job
+    kind = item.pop("kind", None)
     if cache_file is None:
         b = screenshot(random.Random(seed))
     elif seed is None:
         with open(cache_file, "rb") as f:
             b = with_exif(f.read(), block)
+        if kind:
+            b = as_kind(kind, b, datetime.fromtimestamp(item["taken"], timezone.utc))
     else:
         out = io.BytesIO()
         shot(Image.open(cache_file).convert("RGB"), random.Random(seed)).save(out, "JPEG", quality=88, exif=block)
@@ -174,6 +261,8 @@ def main():
     today = datetime.now(timezone.utc)
     trips = TRIPS + [("", 52.37, 4.9, f"{today - timedelta(days=round(365.25 * y) + 2):%Y-%m-%d}", 16) for y in range(1, 6)] * 2
     jobs, n = [], 0
+    # of every so many photos one, each kind of its own (the rest stay as they were drawn)
+    kinds = {5: "motion", 15: "heic", 25: "motion", 35: "raw"}
     utc = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
     for line, file in zip(lines, files):
         source, _, h, _, _, said, lat, lon, _ = line
@@ -200,7 +289,11 @@ def main():
         for i in range(1 + (r.choice([1, 2, 3, 4]) if r.random() < 0.4 else 0)):
             t = when + timedelta(seconds=i * 2)
             own = item if i == 0 else {"albums": item["albums"]}
-            jobs.append((f"{t:%Y%m%d_%H%M%S}_{h[:6]}{i or ''}.jpg", world, file, exif(t, place, camera), None if i == 0 else n * 10 + i, {**own, "taken": int(t.timestamp())}))
+            kind = kinds.get(n % 50) if i == 0 and source == "coco" else None
+            if kind:
+                own = {**own, "kind": kind}
+            end = {"motion": ".MP.jpg", "heic": ".heic", "raw": ".dng"}.get(kind, ".jpg")
+            jobs.append((f"{t:%Y%m%d_%H%M%S}_{h[:6]}{i or ''}{end}", world, file, exif(t, place, camera), None if i == 0 else n * 10 + i, {**own, "taken": int(t.timestamp())}))
         n += 1
     for i in range(160 if not most else most // 12):
         t = utc("2022-01-01") + timedelta(days=r.random() * 1800)

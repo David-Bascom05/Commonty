@@ -8,6 +8,8 @@
   writeShellApplication,
   python3,
   bubblewrap,
+  ffmpeg-headless,
+  libheif,
   commonty-app,
 }:
 let
@@ -19,8 +21,13 @@ in
 writeShellApplication {
   name = "commonty-preview";
   runtimeInputs = [
-    (python3.withPackages (p: [ p.pillow ]))
+    (python3.withPackages (p: [
+      p.numpy
+      p.pillow
+    ]))
     bubblewrap
+    ffmpeg-headless
+    (lib.getBin libheif)
   ];
   text = ''
     home=''${1:-''${XDG_CACHE_HOME:-$HOME/.cache}/commonty-preview}
