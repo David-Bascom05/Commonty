@@ -121,7 +121,7 @@ export function pages({ it, page, show, add, change }) {
 const plain = { turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, filter: null, trim: null, markup: [] };
 const FRAMES = [["None", null], ["White", { color: "#FFFFFF", width: 0.04 }], ["Instant", { color: "#FFFFFF", width: 0.05, foot: 0.18, shadow: true }], ["Black", { color: "#1B2420", width: 0.03 }], ["Gold", { color: "#C9A24B", width: 0.03 }]];
 // one photo's tools
-export function photoTools({ page, tile, set, stage, replace, remove, order, all }) {
+export function photoTools({ page, tile, set, stage, replace, remove, order, all, whole }) {
   const t = tile(), c = stage.cell(t.id), p = page();
   // (turned: so is its shape, and where the eye and its faces are)
   const turnBy = () => set((x) => {
@@ -155,5 +155,5 @@ export function photoTools({ page, tile, set, stage, replace, remove, order, all
     oninput: (e) => stage.scaled({ tile: t.id }, e.detail / 100 / (tile().view?.zoom ?? 1)) }) : null;
   const lock = p.free ? act("Lock", "padlock", () => { set((x) => { if (x.locked) delete x.locked; else x.locked = true; }); lock.ariaPressed = String(Boolean(tile().locked)); }) : null;
   if (lock) lock.ariaPressed = String(Boolean(t.locked));
-  return [zoom, act("Turn", "turn-right", turnBy, "R"), act("Mirror", "flip", mirror), filter, frame, ...(p.free ? [act("Forward", "to-front", () => order(1), "]"), act("Backward", "to-back", () => order(-1), "["), lock] : []), act("Replace", "repicture", replace), act("Remove", "trash", remove, "Delete")].filter(Boolean);
+  return [zoom, whole ? act("Edit photo", "adjust", whole, "E") : null, act("Turn", "turn-right", turnBy, "R"), act("Mirror", "flip", mirror), filter, frame, ...(p.free ? [act("Forward", "to-front", () => order(1), "]"), act("Backward", "to-back", () => order(-1), "["), lock] : []), act("Replace", "repicture", replace), act("Remove", "trash", remove, "Delete")].filter(Boolean);
 }

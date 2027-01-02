@@ -61,7 +61,8 @@ export function stage(it, { page, pick, edit, wrong, room }) {
     w = Math.round(Math.min(bw, bh * a));
     h = Math.round(w / a);
     side = Math.min(w, h);
-    sheet.style.cssText = `left:${Math.round(m.l + (bw - w) / 2)}px;top:${Math.round(m.t + (bh - h) / 2)}px;width:${w}px;height:${h}px`;
+    // (each by itself: its ground is a style of it too)
+    Object.assign(sheet.style, { left: `${Math.round(m.l + (bw - w) / 2)}px`, top: `${Math.round(m.t + (bh - h) / 2)}px`, width: `${w}px`, height: `${h}px` });
     draw();
   }
 

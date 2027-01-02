@@ -402,6 +402,21 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             let long = a["long"].as_u64().filter(|n| (1..=4096).contains(n)).ok_or("no such size")? as u32;
             picture(&collage::smaller(from.photo(&t, long)?, long))
         }
+        // a photo of it with another edit, from the photo editor: its shape,
+        // and where the eye goes, are that picture's
+        "collageEdited" => {
+            let from = From::asked(d, a, open)?;
+            let t: Tile = given(&a["tile"], "a photo")?;
+            if from.of.is_some() || t.kept.is_some() { return Err("this photo can't be edited here".into()); }
+            let i = from.seen(&t)?.filter(|i| i.trashed.is_none()).ok_or("no such photo")?;
+            let (w, h) = from.sized(i)?;
+            if let Some(r) = &t.edit { r.check()?; }
+            let (_, _, w, h) = t.edit.as_ref().map_or((0, 0, w, h), |r| r.frame(w, h));
+            let mut t = Tile { w, h, view: None, faces: Vec::new(), ..t };
+            let seen = collage::see(&*from.small(&t)?);
+            (t.focus, t.score, t.color) = (seen.focus, seen.score, Some(seen.color));
+            Ok(json!({ "tile": t }))
+        }
         "collagePiece" => {
             let from = From::asked(d, a, open)?;
             let p: Piece = given(&a["piece"], "a thing put there")?;

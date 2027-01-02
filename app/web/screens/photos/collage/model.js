@@ -103,6 +103,8 @@ export function held({ id, collage, kept }, { drawn, fail, ask = asked, together
     look: () => (same() && !due ? keep(true) : Promise.resolve()),
     begin: soon, // one just made is kept without a change
     async flush() { await asking.catch(() => {}); await keep(); }, // what failed was said where it was asked
+    // on the page once more, after the photo editor (collage.js, whole)
+    again(page) { ({ drawn, fail } = page); over = changed = false; },
     // left: kept, and its picture in the library made anew
     async leave() {
       over = true;

@@ -136,5 +136,8 @@ Threats, each with a test (`tests/together.rs`, `album_collages.rs`, `e2e_togeth
 Left here: videos stand still in one made together; programs reach no shared album yet
 (photos.md), so none of these either.
 
-Left: each photo in a collage can be moved, turned, mirrored, filtered and framed there;
-the whole editor for it waits for the editor to open on an edit that is handed to it.
+Each photo in a collage can be moved, turned, mirrored, filtered and framed there. "Edit
+photo" opens the photo editor on the edit it has in the collage; what is done there is the
+collage's, and the photo itself stays as it is. The button is there where the editor takes an
+edit handed to it (`photoEdit.handed`), not in a collage made together, whose photos are the
+album's, and not for a picture kept of a photo that is gone.
