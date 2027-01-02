@@ -2911,11 +2911,12 @@ fn desktop() -> Vec<Step> {
         // the middle one of a single pass's two or three goes over by chance. Every pass goes
         // the same way, so its jumps are the first pass's again (the same key pressed again at once is
         // not the same: that is quicker)
-        // A machine slow at decoding is slow at the near jump too: there the player may take 40 ms
-        // more than the window takes alone for the same seek, elsewhere the limit holds as it is
+        // A machine slow at decoding is slow at the near jump too: there it may take 1.6
+        // times what the window takes alone for the same seek (1.35 measured; 3 with the key's jump
+        // 100 ms late), elsewhere the limit holds as it is
         s("PlayerJumpSeenTwice", "window.__seenPass()", "=(window.__note = window.__seenErr ?? '') === '' && window.__seenPasses === 2"),
         s("PlayerJumpSeenThrice", "window.__seenPass()",
-            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j || window.__seenPasses !== 3) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': Math.max(170, j['the window alone'].median + 40), 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
+            r#"=(() => { const j = window.__seens; window.__note = (window.__seenErr ?? '') + (window.__seenLog ?? []).join(' | '); if (!j || window.__seenPasses !== 3) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__seenClock ?? [])}; far forward spent (ms from the ask): ${window.__seenFarStages}`; const most = { 'near forward': Math.max(170, 1.6 * j['the window alone'].median), 'near back': 100, 'far forward': 320, 'far after resting': 180, 'far back': 280 }; return Object.entries(most).every(([k, ms]) => j[k].median <= ms) && !window.__seenClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; document.documentElement.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
