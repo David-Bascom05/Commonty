@@ -46,19 +46,6 @@ const older = {
     const f = await (await import("./games/games.js")).find(q);
     return [...f.servers, ...f.games].map((r) => ({ title: r.title, under: r.sub, how: "named", open: r.to }));
   } },
-  people: { all: true, async find(q) {
-    const is = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
-    const name = q.replace(/^@/u, "").toLowerCase();
-    const [l, one] = await Promise.all([invoke("people", { action: { do: "list" } }),
-      invoke("people", { action: { do: "find", name, here: true } }).catch(() => null)]); // nobody has it: friends alone show
-    // by the name they set and their username, as in Friends
-    const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name))).map((f) => ({ ...f, state: "friend" }));
-    if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-    return found.map((f) => {
-      const state = is[f.state] ?? "Add as a friend";
-      return { title: f.face?.name || f.name, under: f.face?.name ? `${f.name} · ${state}` : state, how: "named", person: true, open: ["friends", { find: f.name }] };
-    });
-  } },
   git: { entered: true, async find(q, space) {
     const r = await invoke("git", { space: space.id ?? "", action: { do: "search", q } });
     return (r.hits ?? []).map((h) => ({ title: h.name, under: h.description, at: h.updated, how: "named", open: ["git", { to: `/${encodeURIComponent(h.owner)}/${encodeURIComponent(h.name)}` }] }));
@@ -102,9 +89,10 @@ export const search = {
     const all = () => [...new Set([...inHomeOrder(catalog).map((a) => a.key), "people"])].filter((a) => (can.includes(a) || older[a]) && inSpaces(a).length);
 
     const row = (app, space, h, q) => {
-      const b = el("button", { type: "button", className: `hit${h.person ? " person" : ""}`, onclick: async () => { if (!h.person) await pickSpace(space.id); go(...h.open); } }, // a whole row, with its icon, line and day
+      const person = app === "people";
+      const b = el("button", { type: "button", className: `hit${person ? " person" : ""}`, onclick: async () => { if (!person) await pickSpace(space.id); go(...h.open); } }, // a whole row, with its icon, line and day
         icon(app === "files" ? "file" : appOf(app).icon), el("span", { className: "what" }, el("b", { text: h.title, title: h.title }), el("span", { text: h.under ?? "", title: h.under ?? "" }),
-          spaces.length > 1 && !h.person ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: h.at ? when(h.at, app === "mail") : "" }));
+          spaces.length > 1 && !person ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: h.at ? when(h.at, app === "mail") : "" }));
       if (h.line) { b.classList.add("said"); b.append(lineOf({ ...h.line, query: q })); }
       return b;
     };
