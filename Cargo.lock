@@ -1528,6 +1528,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-reading"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-ai-runtime"
 version = "0.1.0"
 dependencies = [
