@@ -902,7 +902,8 @@ pub(crate) fn versions(root:&Path)->io::Result<Vec<Version>> {
 }
 
 pub(crate) fn read(root: &Path, name: &str, digest: &str) -> io::Result<Vec<u8>> {read_limited(root,name,digest,80*1024*1024)}
-pub(crate) fn read_limited(root: &Path, name: &str, digest: &str,limit:u64) -> io::Result<Vec<u8>> {
+// where `name`'s kept versions are, once its own record of its name agrees
+fn version_folder(root:&Path,name:&str,digest:&str)->io::Result<PathBuf> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid retained digest"));
     }
@@ -913,6 +914,16 @@ pub(crate) fn read_limited(root: &Path, name: &str, digest: &str,limit:u64) -> i
     if read_bounded(base.join("name"))? != name.as_bytes() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "retained name is corrupt"));
     }
+    Ok(base)
+}
+/// Whether `read` would give the version back, without holding it
+pub(crate) fn check(root:&Path,name:&str,digest:&str)->io::Result<()> {
+    let base=version_folder(root,name,digest)?;
+    if digest_file(&base.join(digest))?==digest || digest_file(&checked(root,&format!("{DIRECTORY}/objects/{digest}"))?)?==digest {return Ok(());}
+    Err(io::Error::new(io::ErrorKind::InvalidData,"retained version is corrupt"))
+}
+pub(crate) fn read_limited(root: &Path, name: &str, digest: &str,limit:u64) -> io::Result<Vec<u8>> {
+    let base=version_folder(root,name,digest)?;
     let bytes = crate::boxes::read_blob(&base.join(digest),limit)?;
     if blake3::hash(&bytes).to_hex().as_str() == digest {return Ok(bytes);}
     // Another alias may already have repaired the shared content-addressed
