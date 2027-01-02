@@ -7,7 +7,7 @@ import { el } from "../../kit/dom.js";
 import "../../kit/row.js";
 import "../../kit/toggle.js";
 
-const ICONS = { memories: "clock", looks: "search" };
+const ICONS = { memories: "clock", people: "person", looks: "search" };
 
 // `ask(action)` asks the device. The rows; `start` reads them
 export function switches({ ask, fail }) {
@@ -15,7 +15,7 @@ export function switches({ ask, fail }) {
   const show = (lines) => {
     const on = (key) => lines.find((l) => l.key === key)?.on ?? false;
     body.replaceChildren(...lines.filter((l) => !l.of || on(l.of)).map((l) => el("c-row", { className: l.of ? "part" : "", dataset: { key: l.key },
-      icon: ICONS[l.of ?? l.key] ?? "image", title: l.name, end: el("c-toggle", { label: l.name, checked: l.on, onchange: (e) => set(l.key, e.detail) }) })));
+      icon: ICONS[l.of ?? l.key] ?? "photos", title: l.name, end: el("c-toggle", { label: l.name, checked: l.on, onchange: (e) => set(l.key, e.detail) }) })));
   };
   const read = () => ask({ do: "switches" }).then(show);
   // drawn anew, the keyboard stays on the switch; one not taken goes back to what is so
