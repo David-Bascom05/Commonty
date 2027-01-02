@@ -38,7 +38,7 @@ native! {
     fn ce_net_open(threads: c_int, stop: *const c_void) -> *mut Raw;
     fn ce_net_begin(n: *mut Raw, things: c_int) -> c_int;
     fn ce_net_close(n: *mut Raw);
-    fn ce_net_weight(n: *mut Raw, data: *const f32, ne: *const i64) -> c_int;
+    fn ce_net_weight(n: *mut Raw, data: *const f32, ne: *const i64, by: *const f32, parts: i64) -> c_int;
     fn ce_net_input(n: *mut Raw, ne: *const i64) -> c_int;
     fn ce_net_step(n: *mut Raw, op: c_int, from: *const c_int, count: c_int, p: *const i64) -> c_int;
     fn ce_net_ready(n: *mut Raw, out: *const c_int, count: c_int) -> c_int;
@@ -96,17 +96,19 @@ enum Value<'a> {
 }
 
 #[derive(Debug)]
-enum Thing {
+enum Thing<'a> {
     Input([i64; 4]),
-    /// (without its numbers where the engine has them already)
-    Weight { ne: [i64; 4], numbers: Vec<f32> },
+    /// The file's own numbers where they are as the engine wants them, since a large model is not to be in memory once
+    /// more; `by`: one number for each of as many equal parts, which the engine puts in. (None at all where the engine
+    /// has them already)
+    Weight { ne: [i64; 4], numbers: Cow<'a, [f32]>, by: Vec<f32> },
     Step { op: Op, from: Vec<usize>, p: [i64; 8] },
 }
 
 /// What is to be built: checked, and not yet anything of ggml's
 #[derive(Debug, Default)]
-struct Plan {
-    things: Vec<Thing>,
+struct Plan<'a> {
+    things: Vec<Thing<'a>>,
     made: usize,
     work: u64,
     /// the weights are in the engine, from a picture of another size: only the steps are wanted
@@ -165,7 +167,7 @@ impl Node {
     }
 }
 
-impl Plan {
+impl<'a> Plan<'a> {
     fn room(&mut self, shape: &[usize]) -> Said<()> {
         if !holds(shape) {
             return Err("the model makes something of a shape Commonty can't hold".into());
@@ -174,7 +176,7 @@ impl Plan {
         Ok(())
     }
 
-    fn weight<'n>(&mut self, shape: &[usize], numbers: impl Into<Cow<'n, [f32]>>) -> Said<Made> {
+    fn weight(&mut self, shape: &[usize], numbers: impl Into<Cow<'a, [f32]>>) -> Said<Made> {
         let numbers = numbers.into();
         if !holds(shape) || count(shape) != Some(numbers.len()) {
             return Err("the model's numbers don't fit their shape".into());
@@ -183,13 +185,13 @@ impl Plan {
     }
 
     /// The same, of numbers that are laid out anew for the engine, which is done once
-    fn turned<'n>(&mut self, shape: &[usize], numbers: impl FnOnce() -> Cow<'n, [f32]>) -> Said<Made> {
-        let numbers = if self.again { Vec::new() } else { numbers().into_owned() };
+    fn turned(&mut self, shape: &[usize], numbers: impl FnOnce() -> Cow<'a, [f32]>) -> Said<Made> {
+        let numbers = if self.again { Cow::default() } else { numbers() };
         // one would only make faces that are like nothing, or everything
         if numbers.iter().any(|n| !n.is_finite()) {
             return Err("the model has numbers in it that are none".into());
         }
-        self.things.push(Thing::Weight { ne: ne(shape), numbers });
+        self.things.push(Thing::Weight { ne: ne(shape), numbers, by: Vec::new() });
         Ok(Made { at: self.things.len() - 1, shape: shape.to_vec() })
     }
 
@@ -217,7 +219,7 @@ impl Plan {
 const P: [i64; 8] = [0; 8];
 
 struct Reading<'a> {
-    plan: Plan,
+    plan: Plan<'a>,
     have: HashMap<&'a str, Value<'a>>,
     /// how often each thing is asked for
     uses: HashMap<&'a str, usize>,
@@ -281,12 +283,14 @@ impl<'a> Reading<'a> {
                 if self.plan.again {
                     return Ok(x);
                 }
-                if let Thing::Weight { numbers, .. } = &mut self.plan.things[kernel] {
-                    let each = numbers.len() / by.len();
-                    numbers.chunks_mut(each).zip(&by).for_each(|(k, s)| k.iter_mut().for_each(|v| *v *= s));
+                if let Thing::Weight { by: before, .. } = &mut self.plan.things[kernel] {
+                    if before.is_empty() {
+                        before.resize(by.len(), 1.0);
+                    }
+                    before.iter_mut().zip(&by).for_each(|(b, s)| *b *= s);
                 }
                 if let Thing::Weight { numbers, .. } = &mut self.plan.things[a] {
-                    for ((v, s), m) in numbers.iter_mut().zip(&by).zip(&more) {
+                    for ((v, s), m) in numbers.to_mut().iter_mut().zip(&by).zip(&more) {
                         *v = *v * s + m;
                     }
                 }
@@ -925,7 +929,7 @@ fn gelus(file: &Graph) -> Gelus<'_> {
 }
 
 /// The steps for a picture of this shape, and which are the outputs. `again`: without the weights' numbers
-fn plan(file: &Graph, input: [usize; 4], again: bool) -> Said<(Plan, Vec<Made>)> {
+fn plan(file: &Graph, input: [usize; 4], again: bool) -> Said<(Plan<'_>, Vec<Made>)> {
     let [(name, wants)] = file.inputs.as_slice() else { return Err("the model wants more than a picture".into()) };
     if wants.len() != 4 || wants.iter().zip(input).skip(1).any(|(w, d)| w.is_some_and(|w| w != d)) || input[0] != 1 {
         return Err("the model wants a picture of another size".into());
@@ -995,15 +999,20 @@ impl Net {
             return Err("This device cannot run models.".into());
         }
         crate::processor()?;
-        let (plan, out) = plan(&file, input, false)?;
         // SAFETY: the net keeps `stop` for as long as the engine may read it
         let raw = unsafe { ce_net_open(threads.clamp(1, 64) as c_int, stop.as_ptr().cast()) };
         if raw.is_null() {
             return Err("the engine did not start".into());
         }
         let mut net = Net { raw, said: file.said.clone(), file, shape: [0; 4], out: Vec::new(), stop };
-        net.build(&plan, &out, input)?;
+        net.build(input, false)?;
         Ok(net)
+    }
+
+    /// For one that never sees a picture of another size: the file's numbers are let go, as the engine has its own
+    pub fn of_one_size(mut self) -> Net {
+        self.file = Graph::default();
+        self
     }
 
     /// Made ready for pictures of another size, by the same bounds. After a refusal it takes none until one fits
@@ -1011,14 +1020,15 @@ impl Net {
         if input == self.shape {
             return Ok(());
         }
-        let (plan, out) = plan(&self.file, input, true)?;
-        self.build(&plan, &out, input)
+        self.build(input, true)
     }
 
-    fn build(&mut self, plan: &Plan, out: &[Made], input: [usize; 4]) -> Result<(), String> {
+    fn build(&mut self, input: [usize; 4], again: bool) -> Result<(), String> {
+        let (plan, out) = plan(&self.file, input, again)?;
         self.shape = [0; 4];
         let raw = self.raw;
-        // SAFETY: each pointer is of this call, and every number was checked by `plan`; the weights stay until `ready` has copied them
+        // SAFETY: each pointer is of this call, and every number was checked by `plan`; the weights stay until `ready` has
+        // copied them, and have a whole part for each of `by`
         unsafe {
             if ce_net_begin(raw, plan.things.len() as c_int) != 0 {
                 return Err("not enough memory for the model".into());
@@ -1026,7 +1036,10 @@ impl Net {
             for thing in &plan.things {
                 let at = match thing {
                     Thing::Input(ne) => ce_net_input(raw, ne.as_ptr()),
-                    Thing::Weight { ne, numbers } => ce_net_weight(raw, if plan.again { std::ptr::null() } else { numbers.as_ptr() }, ne.as_ptr()),
+                    Thing::Weight { ne, numbers, by } => {
+                        let of = |v: &[f32]| if v.is_empty() { std::ptr::null() } else { v.as_ptr() };
+                        ce_net_weight(raw, of(numbers), ne.as_ptr(), of(by), by.len() as i64)
+                    }
                     Thing::Step { op, from, p } => {
                         let from: Vec<c_int> = from.iter().map(|f| *f as c_int).collect();
                         ce_net_step(raw, *op as c_int, from.as_ptr(), from.len() as c_int, p.as_ptr())

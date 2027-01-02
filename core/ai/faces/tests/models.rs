@@ -10,7 +10,7 @@ fn bytes(p: PathBuf) -> Vec<u8> {
 fn ready(id: &str) -> Ready {
     let m = models::by_id(id).unwrap();
     let file = if id == "sface" { sface() } else { auraface() };
-    Ready::open(&m.file.sha256, &bytes(finder()), &bytes(points()), &bytes(file), Some((m.wants, m.likeness)), 4).unwrap()
+    Ready::open(&m.file.sha256, &bytes(finder()), &bytes(points()), bytes(file), Some((m.wants, m.likeness)), 4, Default::default()).unwrap()
 }
 fn look(r: &mut Ready, p: &Rgb) -> Vec<Face> {
     r.look(&Picture::new(p.w, p.h, &p.bytes).unwrap()).unwrap()
@@ -88,7 +88,7 @@ fn a_finder_alone_gives_every_point_steady_enough_to_draw_on() {
 /// A person's own file: known by what it is, not by its name
 #[test]
 fn an_own_file_is_asked_how_it_wants_its_picture_and_what_its_numbers_mean() {
-    let open = |own: &[u8]| Ready::open("mine", &bytes(finder()), &bytes(points()), own, None, 4);
+    let open = |own: &[u8]| Ready::open("mine", &bytes(finder()), &bytes(points()), own.to_vec(), None, 4, Default::default());
     for (id, file) in [("sface", sface()), ("auraface", auraface())] {
         let file = bytes(file);
         let (mut mine, mut theirs) = (open(&file).unwrap(), ready(id));
@@ -107,4 +107,35 @@ fn an_own_file_is_asked_how_it_wants_its_picture_and_what_its_numbers_mean() {
     // a network of another use, and a file that is none
     assert!(open(&bytes(finder())).is_err());
     assert!(open(b"not a model").is_err());
+}
+
+#[test]
+fn a_look_that_is_told_to_stop_ends_and_says_so() {
+    let m = models::by_id("sface").unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut r = Ready::open("s", &bytes(finder()), &bytes(points()), bytes(sface()), Some((m.wants, m.likeness)), 4, stop.clone()).unwrap();
+    let p = light();
+    let p = Picture::new(p.w, p.h, &p.bytes).unwrap();
+    assert_eq!(r.look(&p).unwrap().len(), 1);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(r.look(&p).is_err());
+}
+
+#[test]
+#[ignore = "prints what memory a model takes"]
+fn memory() {
+    let said = |what: &str| {
+        let s = std::fs::read_to_string("/proc/self/status").unwrap();
+        println!("{what}: {:?}", s.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).collect::<Vec<_>>());
+    };
+    for (id, at) in [("sface", sface()), ("auraface", auraface())] {
+        let m = models::by_id(id).unwrap();
+        std::fs::write("/proc/self/clear_refs", "5").unwrap();
+        said("before");
+        let mut r = Ready::open(id, &bytes(finder()), &bytes(points()), bytes(at), Some((m.wants, m.likeness)), 4, Default::default()).unwrap();
+        said(id);
+        let p = light();
+        r.look(&Picture::new(p.w, p.h, &p.bytes).unwrap()).unwrap();
+        said("looked");
+    }
 }
