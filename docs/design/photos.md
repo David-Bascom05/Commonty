@@ -655,6 +655,19 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
+### The editor on a phone: the spec
+
+Decided with David, 2027-01-02, after using it on his phone.
+
+- A phone has an editor layout of its own, in a file and a style sheet of its own. It is never the
+  desktop's page made narrow.
+- Both share the recipe, what each tool does, the drawing and the saving: the same edit gives the
+  same picture on either.
+- On a phone the photo is above, centred, as large as the room allows, and no control ever covers
+  it. Below it are the controls of one tool at a time and a row of tabs, in reach of a thumb. Cancel
+  and Save are always in reach.
+- A tool is done when it has been used by touch at 412 x 867 and 360 x 740, as well as with a mouse.
+
 ### Saving an edit: the spec
 
 Decided with David 2027-01-01, not built. It goes before what Editing says of an edit being
