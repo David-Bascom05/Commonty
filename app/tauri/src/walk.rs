@@ -515,6 +515,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "music" => what == "open",
         // what was said and written is in the device's own copy, the recorder in its memory
         "dictation" => true,
+        // the phone's own camera reads it
+        "scan_code" => true,
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
