@@ -131,6 +131,8 @@ pub trait Source: Send + Sync {
     fn here(&self) -> Option<u64>;
     /// the member's storage (games_worlds.rs): a file, or None
     fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
+    /// whether `store_read` answers from this device, no box asked
+    fn store_here(&self, path: &str) -> bool;
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// a file on this device saved as `path`'s newest version: its id
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>;
@@ -189,7 +191,8 @@ impl Heard {
     /// This look with what an earlier one heard and this one did not ask or
     /// was not told: a status alone, a box that did not answer, or one that
     /// left the settings or backups unanswered
-    fn after(mut self, old: Heard, page: bool) -> Heard {
+    fn after(mut self, id: &str, old: Heard, page: bool) -> Heard {
+        crate::games_worlds::keep_shown(&mut self.worlds, &old.worlds, id);
         if page && self.error.is_none() {
             if self.settings.is_null() { self.settings = old.settings; }
             if self.backups.is_null() { self.backups = old.backups; }
@@ -247,6 +250,8 @@ struct State {
     // backups taken into storage: a pass under way, when the last ended,
     // and why a server's last was not taken
     taking: bool,
+    /// the lists of kept worlds that are only on the boxes are being fetched
+    fetching: bool,
     passed: u64,
     took: BTreeMap<String, String>,
     // a roll back under way, or why the last failed
@@ -774,11 +779,12 @@ impl Games {
         let (s, id) = (src.clone(), id.to_string());
         src.later(Box::new(move || {
             let heard = self.look(&*s, &id, page);
+            let to_come = heard.as_ref().map(|h| crate::games_worlds::to_come(&h.worlds)).unwrap_or_default();
             let _ = self.at(&*s, |st| {
                 st.looking.remove(&id);
                 if let Some(h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
-                    let h = h.after(old, page);
+                    let h = h.after(&id, old, page);
                     st.heard.insert(id.clone(), h);
                 }
                 // a Join is over once the server says it runs
@@ -789,6 +795,7 @@ impl Games {
                 }
             });
             self.save(&*s);
+            self.fetch_later(&s, &id, to_come);
         }));
     }
 
@@ -1773,6 +1780,20 @@ impl Games {
         });
     }
 
+    pub(crate) fn fetch_start(&self, src: &dyn Source) -> bool {
+        self.at(src, |st| !std::mem::replace(&mut st.fetching, true)) == Ok(true)
+    }
+
+    // the page of `id` reads the kept worlds again, if any came
+    pub(crate) fn fetch_end(&self, src: &dyn Source, id: &str, came: bool) {
+        let _ = self.at(src, |st| {
+            st.fetching = false;
+            if let Some(h) = st.heard.get_mut(id).filter(|_| came) {
+                h.at = 0;
+            }
+        });
+    }
+
     pub fn take_end(&self, src: &dyn Source) {
         let _ = self.at(src, |st| {
             st.taking = false;
@@ -2091,6 +2112,15 @@ impl Source for Live {
         })
     }
 
+    fn store_here(&self, path: &str) -> bool {
+        // the version `get` reads
+        let here = |c: &commonty_storage::client::Client| {
+            let shown = c.list_under(path).into_iter().find(|l| l.path == path && !l.conflict);
+            shown.is_none_or(|l| c.heads_of(path).iter().find(|v| v.id == l.version).is_some_and(|v| c.version_here(v)))
+        };
+        self.on().and_then(|d| d.with_client(|c| Ok(here(c)))).unwrap_or(true)
+    }
+
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.on()?.by("games").with_client_lent(|c| {
             c.put(path, bytes).map_err(|e| e.to_string())?;
@@ -2374,6 +2404,7 @@ mod tests {
         fn keep(&self, bytes: &[u8]) { *self.kept.lock().unwrap() = Some(bytes.to_vec()); }
         fn here(&self) -> Option<u64> { (!self.over.load(std::sync::atomic::Ordering::SeqCst)).then_some(1) }
         fn store_read(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Ok(None) }
+        fn store_here(&self, _: &str) -> bool { true }
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
@@ -2509,7 +2540,7 @@ mod tests {
         let new = Heard { status, plan: json!({ "restarts": [] }), ..Heard::default() };
         assert_eq!(see(Place::Manager, &new)["can"]["schedule"], true);
         assert_eq!((&see(Place::Player, &new)["can"]["schedule"], &see(Place::Player, &new)["planned"]["next"]["at"]), (&json!(false), &json!(5)));
-        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(new, true);
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after("a.sam", new, true);
         assert_eq!(see(Place::Manager, &silent)["can"]["schedule"], true);
         // off for its downtime: said so, and not joined
         let down = Heard { status: json!({ "vm": false, "asleep": true, "want_running": true, "planned": { "off": { "until": 9 } } }), ..Heard::default() };
@@ -2833,12 +2864,36 @@ mod tests {
     #[test]
     fn settings_a_box_leaves_unanswered_stay_as_last_heard() {
         let old = || Heard { settings: json!({ "settings": { "A": "1" } }), backups: json!({ "backups": [] }), players: json!({ "players": ["ana"] }), ..Heard::default() };
-        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after(old(), true);
+        let now = Heard { players: json!({ "players": [] }), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!((now.settings, now.backups, now.players), (old().settings, old().backups, json!({ "players": [] })));
-        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after(old(), true);
+        let newer = Heard { settings: json!({ "settings": { "A": "2" } }), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!(newer.settings["settings"]["A"], "2");
-        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(old(), true);
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after("00000000000000a1", old(), true);
         assert_eq!((silent.settings, silent.players), (old().settings, Value::Null));
+    }
+
+    // while one server's list of kept worlds is still to come, only what was
+    // shown of that server stays; what was read just now is not undone
+    #[test]
+    fn only_the_list_still_to_come_shows_as_before() {
+        let (mine, gone, third) = ("00000000000000a1", "00000000000000b2", "00000000000000c3");
+        let other = |id: &str, n: u64| json!({ "id": id, "name": id, "worlds": [{ "version": format!("1:{n}") }] });
+        let look = |kept: Value, others: Value, to_come: Value| Heard { worlds: json!({ "kept": kept, "others": others, "toCome": to_come }), ..Heard::default() };
+        let old = || look(json!(["one"]), json!([other(gone, 1), other(third, 1)]), json!([]));
+        let now = look(json!(["one", "two"]), json!([other(third, 2)]), json!([gone])).after(mine, old(), true).worlds;
+        assert_eq!((&now["kept"], &now["others"]), (&json!(["one", "two"]), &json!([other(gone, 1), other(third, 2)])));
+        let now = look(json!([]), json!([other(third, 2)]), json!([mine])).after(mine, old(), true).worlds;
+        assert_eq!((&now["kept"], &now["others"]), (&json!(["one"]), &json!([other(third, 2)])));
+    }
+
+    // a look that read no lists of kept worlds says nothing of them
+    #[test]
+    fn a_look_without_kept_worlds_leaves_them_unsaid() {
+        let old = || Heard { worlds: json!({ "kept": ["one"], "others": [], "toCome": [] }), ..Heard::default() };
+        let status = Heard::default().after("00000000000000a1", old(), false);
+        assert_eq!(status.worlds, old().worlds, "a status alone keeps what was shown");
+        let page = Heard::default().after("00000000000000a1", old(), true);
+        assert_eq!(page.worlds, Value::Null, "the page shows no lists, not broken ones");
     }
 
     // a box that stops answering takes who is on with it, never what it said

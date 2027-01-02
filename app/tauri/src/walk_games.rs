@@ -540,6 +540,10 @@ impl Source for Stand {
         Ok(world().store.get(path).and_then(|l| l.last()).map(|(_, b)| b.clone()))
     }
 
+    fn store_here(&self, _: &str) -> bool {
+        true
+    }
+
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         put(&mut world(), path, bytes.to_vec());
         Ok(())

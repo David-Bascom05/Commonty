@@ -712,7 +712,8 @@ function worldsSection(s, again) {
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
     s.backupTooLarge ? el("p", { className: "spec", text: `The last backup is ${size(s.backupTooLarge)}, too large to keep in your storage: at most 2 GB fits. It is on the server only.` }) : null,
     w.kept.length || !(s.unheard && s.owner) ? el("h3", { text: "Kept" }) : null,
-    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
+    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : (s.unheard && s.owner) || w.toCome?.length ? null : el("p", { className: "spec", text: "None yet." }),
+    w.toCome?.length ? el("p", { className: "spec", role: "status", text: "Kept worlds are still being fetched" }) : null,
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
