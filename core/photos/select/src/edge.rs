@@ -1,7 +1,7 @@
 //! Soft edges: a mask's edge moved onto the photo's own, hair and fur partly
-//! selected and not cut. A guided filter (He, Sun and Tang, 2010), written
-//! here from the paper.
-use crate::{Mask, Picture, Why};
+//! selected and not cut (matte.rs). Where too much is in doubt for that, a
+//! guided filter (He, Sun and Tang, 2010), written here from the paper.
+use crate::{matte, Mask, Picture, Why};
 
 /// The mean of each pixel's square, `r` to each side, in time that does not
 /// grow with `r`; at the picture's edge, of what is in it.
@@ -44,19 +44,22 @@ pub fn soften_to(mask: &Mask, picture: &Picture, by: f32) -> Result<Mask, Why> {
     // as the eye has it: dark hair on dark is an edge too
     let guide: Vec<f32> = (0..w * h).map(|i| { let p = picture.rgb[at(i)]; (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).max(0.0).cbrt() }).collect();
     let cover: Vec<f32> = (0..w * h).map(|i| f32::from(mask.cover()[at(i)]) / 255.0).collect();
+    let eye: Vec<[f32; 3]> = (0..w * h).map(|i| picture.rgb[at(i)].map(|v| v.max(0.0).cbrt())).collect();
+    let parts = matte::settled(&matte::Part { w, h, eye: &eye, cover: &cover }, r).unwrap_or_else(|| guided(&guide, &cover, w, h, r));
+    let mut out = vec![0u8; mask.cover().len()];
+    // what is all but in it, or all but not, is: no haze is left
+    for (i, v) in parts.into_iter().enumerate() { out[at(i)] = (((v - 0.05) / 0.9).clamp(0.0, 1.0) * 255.0).round() as u8; }
+    Mask::new(picture.w, picture.h, out)
+}
+
+fn guided(guide: &[f32], cover: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let of = |f: &dyn Fn(usize) -> f32| mean(&(0..w * h).map(f).collect::<Vec<_>>(), w, h, r);
-    let (mg, mc) = (mean(&guide, w, h, r), mean(&cover, w, h, r));
+    let (mg, mc) = (mean(guide, w, h, r), mean(cover, w, h, r));
     let (gg, gc) = (of(&|i| guide[i] * guide[i]), of(&|i| guide[i] * cover[i]));
     const LEAST: f32 = 1e-4; // less than this is noise, not an edge
     let a: Vec<f32> = (0..w * h).map(|i| (gc[i] - mg[i] * mc[i]) / ((gg[i] - mg[i] * mg[i]).max(0.0) + LEAST)).collect();
     let b: Vec<f32> = (0..w * h).map(|i| mc[i] - a[i] * mg[i]).collect();
     let (a, b) = (mean(&a, w, h, r), mean(&b, w, h, r));
-    let mut out = vec![0u8; mask.cover().len()];
-    for i in 0..w * h {
-        // far from any edge it stays as it was, without a haze
-        out[at(i)] = if mc[i] <= 0.001 { 0 } else if mc[i] >= 0.999 { 255 } else {
-            (((a[i] * guide[i] + b[i] - 0.05) / 0.9).clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-    }
-    Mask::new(picture.w, picture.h, out)
+    // far from any edge it stays as it was
+    (0..w * h).map(|i| if mc[i] <= 0.001 { 0.0 } else if mc[i] >= 0.999 { 1.0 } else { a[i] * guide[i] + b[i] }).collect()
 }

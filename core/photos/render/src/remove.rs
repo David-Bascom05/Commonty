@@ -4,7 +4,7 @@ use crate::ask::Seen;
 use crate::light::Picture;
 use crate::stages::See;
 use commonty_photos_core::{recipe::{Point, Recipe}, tools::Tool};
-use commonty_photos_remove::{fill, reflection, shadow, spot, Gone};
+use commonty_photos_remove::{fill, reflection, shadow, Gone};
 use commonty_photos_select as select;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -106,7 +106,7 @@ pub(crate) fn ask(r: &mut Recipe, v: &Value, seen: &dyn Seen) -> Result<Value, S
         ["spot"] => {
             let at = Point::deserialize(&asked["spot"]).map_err(|_| "a spot is a place, x and y from 0 to 1")?;
             let p = now(&all)?;
-            let Some(mask) = spot(&p, at).map_err(|e| e.to_string())? else { return Ok(said(&all, 0)) };
+            let Some(mask) = select::spot(&p, at).map_err(|e| e.to_string())? else { return Ok(said(&all, 0)) };
             (p, mask)
         }
         _ => return Err("a selection, a spot or back".into()),
