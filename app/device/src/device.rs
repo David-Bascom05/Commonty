@@ -2743,6 +2743,11 @@ pub fn leftover_keys(storage: &Path) -> Vec<String> {
 /// (so kept) on a read copy; stops at once when the device locks (the
 /// copy's sitting is revoked). How many were read
 fn keep_missing(after: &Client) -> usize {
+    // on a thread of its own, which has nobody's word for that
+    commonty_storage_net::relay_budget::background(|| keep_missing_here(after))
+}
+
+fn keep_missing_here(after: &Client) -> usize {
     let mut read = 0;
     for name in after.kept_missing() {
         if after.is_revoked() {
@@ -5204,6 +5209,29 @@ pub(crate) mod tests {
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
         let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap(), commonty_storage::FleetConfig::app(None)).unwrap();
         assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
+    }
+
+    // What is kept after a sync is read behind everybody, whoever asked for
+    // the sync: through the relay it goes within the background's part
+    #[cfg(unix)]
+    #[test]
+    fn what_is_kept_after_a_sync_is_read_as_background_work() {
+        use crate::testing::{second, until_whole, with_slow_box};
+        let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, slow) = with_slow_box(tmp.path());
+        let mut c = second(&d, &other.path().join("storage"), &slow);
+        c.put("photos/marks/one", b"a mark").unwrap();
+        c.sync().unwrap();
+        slow.pieces_read();
+        until_whole(&d);
+        let began = std::time::Instant::now();
+        while !d.with_client(|c| Ok(c.is_here("photos/marks/one"))).unwrap() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "never kept");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let read = slow.pieces_read();
+        assert!(!read.is_empty());
+        assert!(read.iter().all(|u| *u == commonty_storage_net::relay_budget::Urgency::Background), "{read:?}");
     }
 
     // Security review 2026-12-21: a read copy still held when the device

@@ -267,10 +267,9 @@ pub(crate) fn has_client(device: usize, sitting: u64) -> bool {
 // `f` as this thread would run it, on another: the program it answers, and
 // whether it is background work to the relay
 pub(crate) fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    use commonty_storage_net::relay_budget::{background, effective, Urgency};
-    let behind = effective(Urgency::Urgent) == Urgency::Background;
+    let behind = commonty_storage::boxes::behind();
     let f = commonty_agent::server::carry(f);
-    move || if behind { background(f) } else { f() }
+    move || commonty_storage::boxes::as_behind(behind, f)
 }
 
 /// Asks `service` for `what`, after what it was asked in `lane` before; never
