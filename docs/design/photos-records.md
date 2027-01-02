@@ -237,7 +237,7 @@ sees one file for each photo's facts.
 | The file of what was watched is lost or damaged | counted anew: later, never sooner | `the_watch_lost_starts_anew` |
 | The records store is empty: a new device, a recovery, a wrong folder | no entry names the originals, and a file no entry names is never freed | `an_empty_store_frees_nothing` |
 | An older or newer app on another device | its batch does not read: heard says no | core: `heard.rs` |
-| Killed at any write | the next pass goes on; putting back twice gives the same bytes | simulator: `killed_anywhere_with_all_of_it_at_once` |
+| Killed at any write | the next pass goes on; putting back twice gives the same bytes | simulator: `killed_anywhere_with_all_of_it_at_once`; `each_step_killed_at_every_write`, each step cut at every one of its writes in turn |
 | A deletion and a long-away device's favourite, caption or edit | the photo stays deleted, as only a putting back says "keep" | simulator: `several_devices_and_boxes_that_fail` |
 | Photos deleted for good pile up as records | about 300 bytes each, for good. 10,000 deleted photos are 3 MB | accepted |
 | Their captions and places stay, sealed, in the person's own store | a putting back needs them | question below |
