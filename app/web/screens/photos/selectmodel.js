@@ -11,7 +11,7 @@ const NAMES = { tiny: "Quick", base: "Better", large: "Best" };
 export const told = (s) => s.getting ? `Downloading, ${Math.floor(Math.min(1, s.got / Math.max(1, s.size)) * 100)} %` : s.ready ? "" : "Not downloaded yet";
 
 export function selectModel({ card, ask, fail }) {
-  const pick = el("c-select", { label: "Model for selecting", bare: true, size: "small" }), line = el("p", { role: "status" });
+  const pick = el("c-select", { label: "Model for selecting", bare: true, size: "small" }), line = el("p", { role: "status", className: "ph-looked" });
   const at = card("Selecting", el("div", { className: "ph-line" }, el("span", { text: "Model for selecting" }), pick), line);
   at.classList.add("wide");
   at.hidden = true;

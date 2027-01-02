@@ -21,7 +21,7 @@ export function told(s) {
 }
 
 export function peopleModel({ card, ask, fail }) {
-  const pick = el("c-select", { label: "Model", bare: true, size: "small", dataset: { of: "faces" } }), line = el("p", { role: "status" });
+  const pick = el("c-select", { label: "Model", bare: true, size: "small", dataset: { of: "faces" } }), line = el("p", { role: "status", className: "ph-looked" });
   const at = card("People", el("div", { className: "ph-line" }, el("span", { text: "Model for faces" }), pick), line);
   at.classList.add("wide");
   at.hidden = true;

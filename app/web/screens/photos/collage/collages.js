@@ -11,6 +11,7 @@ import { searched } from "../search.js";
 
 adopt("ph-collages", `
 .co-all { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px 16px; align-items: end; padding: 4px 0 90px; }
+.co-all > .empty { grid-column: 1 / -1; }
 .co-one { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
 .co-one span { display: grid; place-items: end center; width: 100%; height: 220px; container-type: size; }
 .co-one img { display: block; width: min(100cqw, 100cqh * var(--k)); aspect-ratio: var(--k); border-radius: 4px; box-shadow: 0 1px 6px rgba(15, 31, 51, .25); }

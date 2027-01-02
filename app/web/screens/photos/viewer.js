@@ -195,8 +195,8 @@ export const photo = {
       import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
     };
     // kept on this device, by its own id: what it is said to be there has
-    // nothing of the photo but its day
-    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: `${line.now.media === 1 ? "Video" : "Photo"}, ${day(line.now)}` }];
+    // nothing of the photo but its day, once that has come
+    const keeps = () => [{ app: "photos", id: `p/${line.now.id}`, title: [line.now.media === 1 ? "Video" : "Photo", ...(Number.isFinite(line.now.taken) ? [day(line.now)] : [])].join(", ") }];
     const keep = () => { const l = keeps(); if (here.stateOf(l).state) here.letGo(l); else here.keep(l); };
     const keeper = () => {
       const { state, pct } = here.stateOf(keeps());

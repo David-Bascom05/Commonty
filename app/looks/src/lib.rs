@@ -88,6 +88,15 @@ pub enum Blind {
     Gone(String),
 }
 
+/// What a person is told of a model that did not come: one that is not
+/// published yet is nothing they can mend
+fn why_not(e: &store::Error) -> Why {
+    match e {
+        store::Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => Why::Failed("Finding pictures by what is in them comes with a later version".into()),
+        e => Why::Failed(e.to_string()),
+    }
+}
+
 /// Why the model is not here
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Why {
@@ -182,7 +191,7 @@ pub fn get_from(device: &Device, source: fn() -> Box<dyn Fetch>, metered: fn() -
         let done = fetch(s.device(), &*source(), &go, &mut |n| mine.got.store(n, Ordering::SeqCst));
         *of(&mine.why) = match &done {
             Err(Not::Now) if now().0 => Why::Wifi,
-            Err(Not::Failed(e)) => Why::Failed(e.to_string()),
+            Err(Not::Failed(e)) => why_not(e),
             _ => Why::Nothing,
         };
         mine.getting.store(false, Ordering::SeqCst);
@@ -261,4 +270,16 @@ pub fn eyes(s: &Sitting) -> Result<Option<Eyes>, String> {
         return Ok(None);
     }
     by::eyes(s, held(s)?.processes.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_that_is_not_published_is_said_in_words_and_not_as_a_number() {
+        let said = |k| match why_not(&store::Error::Io(std::io::Error::new(k, "http status: 404"))) { Why::Failed(s) => s, w => panic!("{w:?}") };
+        assert!(said(std::io::ErrorKind::NotFound).ends_with("comes with a later version"));
+        assert_eq!(said(std::io::ErrorKind::TimedOut), "http status: 404");
+    }
 }
