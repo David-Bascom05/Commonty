@@ -1,7 +1,9 @@
 // A file open in the app: the one place every app opens a file in, whatever
 // kind it is (docs/design/previews.md, A file open). One bar everywhere: Back,
 // the name, what the app itself does with the file, and Save; under it the
-// kind's viewer (kinds.js) with its own buttons.
+// kind's viewer (kinds.js) with its own buttons. `words`: the app's Translate
+// (kit/translate.js), for what is there to be read. `reading`: the text in
+// pictures and scanned pages, and what the app does with it (shared/reading/open.js).
 //
 //   const v = fileViewer({ back, before, after });  v.show(file);
 //
@@ -46,10 +48,13 @@ adopt("file", `
 .fv-other { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--head-ink); }
 .fv-other b { color: var(--ink); font-size: var(--t-md); }
 .fv-other c-button { margin-top: 8px; }
-.fv-box { flex: 1; min-width: 0; min-height: 0; align-self: stretch; display: flex; justify-content: center; }
+.fv-box { position: relative; flex: 1; min-width: 0; min-height: 0; align-self: stretch; display: flex; justify-content: center; }
 .fv-box > c-preview { flex: 1; }
+.fv-box > .c-tr { display: flex; flex-direction: column; width: 860px; max-width: 100%; min-height: 0; }
+.fv-box > .c-tr > .c-tr-bar { flex: none; margin: 8px 0; } .fv-box > .c-tr > .fv-page { flex: 1; width: auto; }
 .fv-pic, .fv-video { max-width: 100%; max-height: 100%; min-width: 0; margin: auto; object-fit: contain; }
-.fv-own { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--ground); }
+.fv-laid { position: absolute; pointer-events: none; }
+.fv-own { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--ground); }
 .fv-video { width: 100%; height: 100%; }
 .fv-box audio { margin: auto; width: min(480px, 90%); }
 @media (max-width: 720px) {
@@ -67,16 +72,33 @@ const bytes = (n) => { let u = 0; for (; n >= 1000 && u < 4; u++) n /= 1000; ret
 /** A button of the bar, for an app's own too */
 export const barButton = (label, sign, f) => el("c-iconbutton", { className: "fv-act", icon: sign, label, onclick: f });
 
-export function fileViewer({ back, before = [], after = [] }) {
+// what of a file is words on the page, for its translation
+const READ = ":scope > .fv-page:not(c-code), .pv-paper > .side";
+
+export function fileViewer({ back, before = [], after = [], words, reading }) {
   const name = el("span", { className: "name" }), count = el("span", { className: "count" });
   const save = barButton("Save", "download", () => saves?.());
+  const translate = barButton("Translate", "translate", () => { words.node(readable(), { onclose: () => told() }); told(); });
+  translate.hidden = true;
+  // the text of a picture or a scanned page: taken whole, or read at a press
+  const inside = reading?.(() => {
+    text.hidden = !inside.can || inside.none;
+    text.disabled = inside.busy;
+    text.label = inside.has ? "Select the text" : inside.busy ? "Reading the text" : "Read the text";
+  });
+  const text = barButton("Read the text", "text", () => inside.press());
+  text.hidden = true;
+  const readable = () => (["text", "markdown", "document"].includes(stage.dataset.kind) ? stage.firstElementChild?.querySelector(READ) : null);
+  const told = () => { const i = words?.item(readable); translate.hidden = !i; if (i && translate.label !== i.label) { translate.label = i.label; translate.pressed = i.label !== "Translate"; } };
   const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
+  // a document is drawn after its viewer has come
+  if (words) words.ready().then(() => { told(); new MutationObserver(told).observe(stage, { childList: true, subtree: true, attributeFilter: ["data-state"] }); });
   const said = el("div", { className: "fv-said" });
   const node = el("div", { className: "fv" },
-    el("div", { className: "fv-bar c-dark" }, back ? barButton("Back", "back", back) : null, name, count, el("span", { className: "grow" }), ...before, save, ...after),
+    el("div", { className: "fv-bar c-dark" }, back ? barButton("Back", "back", back) : null, name, count, el("span", { className: "grow" }), ...before, text, translate, save, ...after),
     said, stage);
   let stop = null, saves = null, turn = 0;
-  const end = () => { turn++; stop?.(); stop = saves = null; };
+  const end = () => { turn++; inside?.shut(); stop?.(); stop = saves = null; };
 
   const card = (file) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: titleOf(file) }),
     el("span", { text: [kindOf(file.name, true), ...[file.size].filter((n) => n !== undefined && n !== null).map(bytes)].join(", ") }));
@@ -106,7 +128,7 @@ export function fileViewer({ back, before = [], after = [] }) {
     // drawn into a box of its own: one that comes late is in no page
     const box = el("div", { className: "fv-box" });
     stage.replaceChildren(box);
-    view().then((f) => f(box, file, cannot)).then((over) => {
+    view().then((f) => f(box, file, cannot, inside)).then((over) => {
       if (mine !== turn) { over?.(); return; }
       stop = over;
       // a viewer that saves what is open itself does so for the bar
@@ -114,7 +136,7 @@ export function fileViewer({ back, before = [], after = [] }) {
     }, cannot);
   }
   return {
-    node, stage, show, stop: end,
+    node, stage, show, stop: () => { end(); text.hidden = true; },
     /** the file that is open has another name now */
     named(now) { name.textContent = name.title = now; },
     /** changed and not saved */

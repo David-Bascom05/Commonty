@@ -149,8 +149,8 @@ MAY = {
     "app/tauri/src/monty.rs": {ASKED: "memory"},
     "app/tauri/src/webdata.rs": {OWN: "tidy_in"},
     "app/translate/src/lib.rs": {ASKED: "delete handle", OWN: "download"},
-    "app/translate/src/models.rs": {OWN: "one take"},
     "app/translate/src/selftest.rs": {OWN: "run"},
+    "app/translation/src/files.rs": {OWN: "one take", ASKED: "remove"},
     "app/updater/src/updater.rs": {OWN: "clear download replace"},
     "core/accounts/client/src/transport.rs": {CARRIES: "call"},
     "core/accounts/keys/src/content_recovery.rs": {
@@ -305,7 +305,14 @@ MAY = {
         "marked long enough by both clocks": "gc",
         "once a week: what purge and gc let go": "weekly",
     },
+    "core/photos/store/src/people.rs": {
+        "numbers of faces, made again from the photos: the switch off, or a model not in use; what a person said stays": "drop_all",
+        "numbers alone, made again from the photos, of a month emptied just before: none goes while some of the library is not read (photos_people.rs)": "sweep",
+        CARRIES: "delete",
+    },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    # read in the photos again: a month with no text left in it, and all of it once reading is switched off
+    "core/photos/store/src/words.rs": {OWN: "save", ASKED: "forget"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
     },

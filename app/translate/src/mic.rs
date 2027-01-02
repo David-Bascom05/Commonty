@@ -16,6 +16,9 @@ use std::sync::Arc;
 /// Work begun for a sitting: the device's `behind`
 type Behind = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
 
+/// The engine and the download every app's text has too
+pub(crate) type Shared = (Arc<commonty_app_translation::one::One>, Arc<crate::models::Download>);
+
 struct Phone {
     /// the emulator test's: it has less memory than the real models need
     test: bool,
@@ -109,16 +112,20 @@ impl Voice for Phone {
     }
 }
 
-pub fn translator(dir: PathBuf, device: Device) -> Arc<Translate> {
+pub fn translator(dir: PathBuf, device: Device, shared: Shared) -> Arc<Translate> {
     let d = device.clone();
-    with(dir, Box::new(move |work| d.behind("translate", |_| work())), Box::new(move || device.activity()))
+    with(dir, Box::new(move |work| d.behind("translate", |_| work())), Box::new(move || device.activity()), Some(shared))
 }
 
 /// The translator with the phone's microphone and voice, its work begun by
-/// `behind`, and told what they have to say
-pub(crate) fn with(dir: PathBuf, behind: Behind, used: Box<dyn Fn() + Send + Sync>) -> Arc<Translate> {
+/// `behind`, and told what they have to say. `shared`: with every app's text
+pub(crate) fn with(dir: PathBuf, behind: Behind, used: Box<dyn Fn() + Send + Sync>, shared: Option<Shared>) -> Arc<Translate> {
     let (test, manifest, load) = scripted(&dir).unwrap_or_else(|| (false, crate::models::shipped(), Box::new(Engine::load) as Load));
-    let it = Arc::new(Translate::new(dir, manifest, load, Box::new(Phone { test, behind, used })));
+    let it = Translate::new(dir, manifest, load, Box::new(Phone { test, behind, used }));
+    let it = Arc::new(match shared {
+        Some(s) => it.sharing(s),
+        None => it,
+    });
     let told: Arc<dyn Told> = it.clone();
     android::translate_tell(&told);
     it

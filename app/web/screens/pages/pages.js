@@ -40,6 +40,7 @@ import { waiting } from "./waiting.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
 import { asked, goneWords, inside as beneath, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
+import { translating } from "../../kit/translate.js";
 import { pageTop } from "./look.js";
 import { synced } from "./synced.js";
 import { startBox, templateNote } from "./start.js";
@@ -1587,14 +1588,17 @@ function starOf(page) {
   say();
   return b;
 }
+const inOwn = translating(invoke);
 function menuItems(page, spaces, aside) {
   const node = tree.find((n) => n.id === page);
   const space = spaces.find((s) => s.id === node?.section)?.title;
   const words = node?.kind !== "database";
   const at = () => sheets().find((v) => v.mirror.id === page);
+  // the page in the person's own language, where this device can
+  const translate = words && (() => { const i = inOwn.item(() => at()?.ed.body); return i && { ...i, run: i.onpick }; });
   if (node?.reads) return pageMenu([
     { note: space ? `Shared with ${space}, only to read` : `Shared by ${node.by}, only to read`, icon: "team" }, "-",
-    { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
+    { label: "Copy link", icon: "clip", run: () => copyAddress(page) }, translate,
     words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   const locked = tops.get(page)?.locked(), writes = words && !locked;
   return pageMenu([
@@ -1607,7 +1611,7 @@ function menuItems(page, spaces, aside) {
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     writes && !aside && !node?.row && !node?.form && { label: node?.template ? "No longer a template" : "Use as a template", icon: "file", run: () => ownTemplate(page, !node?.template) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
-    { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
+    { label: "Copy link", icon: "clip", run: () => copyAddress(page) }, translate,
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
     // its files, and those of the pages inside it: the words are here anyway
     node?.section === PRIVATE_SECTION && (() => { const { onpick, ...now } = device.item([{ app: "pages", id: page, title: node.title || "Untitled" }]); return { ...now, run: onpick }; }),
@@ -2420,6 +2424,7 @@ export const pages = {
   render(p) {
     // from now on: what comes in while this one is read must not bring back the one before
     drawn = p;
+    inOwn.ready();
     inPage = deeper(p) || !narrow.matches;
     const wrap = el("div", { className: `pages-screen editor${inPage ? " open" : ""}${moving.wide() ? " wide" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("c-iconbutton", { className: "pside-open", icon: "menu", size: "small", label: "Show the list of pages (Ctrl+\\)", onclick: () => moving.side(false) }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));

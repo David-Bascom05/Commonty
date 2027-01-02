@@ -97,6 +97,8 @@ struct World {
     /// storage and does not let go
     files_apps: bool,
     sync_holds: bool,
+    /// the language every app's Translate writes
+    reads: Option<String>,
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
@@ -162,6 +164,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     empty: false,
     files_apps: false,
     sync_holds: false,
+    reads: None,
     no_account: false,
     guest: false,
     password: true,
@@ -237,7 +240,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| json!(s.notes)), "space": w.space, "filesApps": w.files_apps, "reads": w.reads, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10, "recoveryTest": w.recovery_test.clone() })),
@@ -437,6 +440,7 @@ fn opened(id: &str) -> Result<Value, String> {
 }
 
 pub(crate) fn files_apps() -> bool { world().files_apps }
+pub(crate) fn reads() -> String { world().reads.clone().unwrap_or_else(|| "en".into()) }
 pub(crate) fn held_by_a_sync() {
     while world().sync_holds { std::thread::sleep(std::time::Duration::from_millis(20)); }
 }
@@ -507,7 +511,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
-        "translate" => true,
+        "translate" | "translation" | "reading" => true,
         "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
@@ -633,6 +637,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "translate" => crate::walk_translate::translate(&args["action"]),
+        // as a device on which nothing reads
+        "reading" => Ok(json!({ "can": false, "lines": null })),
+        "translation" => crate::walk_translate::translation(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
             match (args["action"]["do"].as_str(), APP.get()) {
@@ -663,6 +670,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" | "opened_note" => Ok(Value::Null),
+        "open_fit" => crate::fits_open::walked(&args["asked"]),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
@@ -712,7 +720,7 @@ fn agent(action: &Value) -> Value {
             ph.0 = false;
             if action["allow"] == true {
                 ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true,
-                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
+                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), people: action["people"] == true });
             }
         }
         Some("answer") if AGENT_CARD.lock().is_ok_and(|mut c| c.take().is_some()) => {}
@@ -721,7 +729,7 @@ fn agent(action: &Value) -> Value {
         _ => {}
     }
     let question = if ph.0 {
-        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
+        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true, "people": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
     } else if AGENT_PIN.load(Ordering::SeqCst) {
         Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
@@ -1675,6 +1683,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         return Ok(json!({}));
     }
+    if name == "reads" {
+        world().reads = value.as_str().map(Into::into);
+        return Ok(status_now()["settings"].clone());
+    }
     if name == "filesApps" {
         world().files_apps = value == true;
         return Ok(status_now()["settings"].clone());
@@ -2162,6 +2174,9 @@ fn desktop() -> Vec<Step> {
         s("MailBlock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Block sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('orders@store.example is blocked'))"),
         s("MailUnblock", "__w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Unblock sender'), 500)", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('is no longer blocked'))"),
         s("MailPictures", "__w.click('.mail-pictures button', 'Show pictures')", "=!document.querySelector('.mail-pictures') && document.querySelector('#mail-html').srcdoc.includes('data:image/png;base64,')"),
+        // the message in the person's own language, in its place, and the original again (kit/translate.js)
+        s("MailTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }); __w.click('.sender .about button', ''); setTimeout(() => __w.click('.c-menu button', 'Translate'), 500)", "=document.querySelector('.reader .c-tr-text')?.textContent.startsWith('[nl] ') && !document.querySelector('.c-tr-bar .c-spin') && !document.querySelector('.html-body').checkVisibility() && document.querySelector('.c-tr-bar').checkVisibility()"),
+        s("MailOriginal", "__w.click('.c-tr-bar c-button button', 'Show original')", "=!document.querySelector('.c-tr') && document.querySelector('.html-body iframe').checkVisibility()"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", "=document.querySelector('.ask-open .host')?.textContent === 'commonty.org'"),
         s("MailWords", "", "=document.querySelector('.mail .msg .start')?.checkVisibility() && document.querySelector('.mail .msg .start').textContent.startsWith('Here are the ones from the lake')"),
         // a conversation: one row with its number, the earlier message above
@@ -3170,7 +3185,7 @@ fn desktop() -> Vec<Step> {
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
-        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
+        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && document.querySelector('.ph-act[aria-label=Favourite]').ariaPressed === 'true'"),
         // Back is to the library; the map is opened again for the steps after
         s("PhotoMapBack", "(() => { window.__back = false; document.querySelector('.ph-act[aria-label=Back]').click(); setTimeout(() => { window.__back = Boolean(document.querySelector('.ph-nav button')) && !document.querySelector('.ph-viewer'); __w.click('.ph-nav button', 'Map'); }, 400); })()", "=window.__back && document.querySelector('.ph-map canvas') && document.querySelector('.ph-map-zoom button')"),
         // the way back to it: the same map, where it was left
@@ -3180,12 +3195,15 @@ fn desktop() -> Vec<Step> {
         // land drawn, and it zooms
         s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
-        s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "=(window.__note = `shows ${document.querySelector('#trash-days')?.value} days of 90`) && document.querySelector('#trash-days')?.value === '90'"),
-        s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Backup and Trash'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
+        s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Settings'))", "=(window.__note = `shows ${document.querySelector('#trash-days')?.value} days of 90`) && document.querySelector('#trash-days')?.value === '90'"),
+        s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Settings'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
+        // Memories off takes its parts' lines away, and on brings them back as they were
+        s("PhotoSwitches", "document.querySelector('.ph-switches [data-key=\"trips\"] button').click(); setTimeout(() => document.querySelector('.ph-switches [data-key=\"memories\"] button').click(), 300)", "=(window.__note = [...document.querySelectorAll('.ph-switches [data-key]')].map((l) => l.dataset.key).join()) && !document.querySelector('.ph-switches .part') && document.querySelector('.ph-switches [data-key=\"memories\"] button').ariaChecked === 'false' && document.querySelector('.ph-switches [data-key=\"looks\"]')"),
+        s("PhotoSwitchesBack", "document.querySelector('.ph-switches [data-key=\"memories\"] button').click()", "=document.querySelectorAll('.ph-switches .part').length === 5 && document.querySelector('.ph-switches [data-key=\"trips\"] button').ariaChecked === 'false'"),
         s("PhotosKeepAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'kept,none'"),
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         // a phone's own card: its switches, folders and what is up already; and the computer's again after it
-        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
+        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Settings'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('c-settings[data-app=files] c-toggle') && document.querySelector('c-settings[data-app=files] c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('c-settings .to button', 'Files')", ".fs-list .fs-row"),
@@ -3255,7 +3273,7 @@ fn desktop() -> Vec<Step> {
         // a formula typed into an empty cell: its result, in the look of what it adds up; and taken back
         s("FileSheetSum", "(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const o = document.querySelector('.pv-sheet .over'), key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); o.focus(); for (let i = 0; i < 5; i++) key('ArrowRight'); await wait(600); key('='); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '=sum(c2:c3)'; t.dispatchEvent(new Event('input', { bubbles: true })); key('Enter'); await wait(500); o.focus(); key('ArrowUp'); })()", "=document.querySelector('.pv-line .name').textContent === 'H2' && document.querySelector('.pv-line textarea').value === '=SUM(C2:C3)' && document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && !document.querySelector('.pv-line-said').textContent"),
         s("FileSheetSumUndone", "document.querySelector('.pv-tools button[aria-label=Undo]').click()", "=!document.querySelector('.pv-sheet .over').textContent.includes('$1,730.50') && document.querySelector('.pv-tools c-button button').disabled"),
-        s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Save,Delete'"),
+        s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Translate,Save,Delete'"),
         s("FileSaving", "document.querySelector('.fv-bar button[aria-label=Save]').click()", "=document.querySelector('.fv-save [role=status]')?.textContent.startsWith('Saving, ')"),
         s("FileSavingStop", "__w.click('.fv-save c-button button', 'Stop')", "=document.querySelector('.fv-save')?.offsetHeight === 0"),
         // a page's file: the same viewer and bar, without what is the page's to do
@@ -3488,6 +3506,8 @@ fn desktop() -> Vec<Step> {
         // what the files say inside: the line in the list, and the file opened there
         s("FilesInside", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'ladder'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Lake house plan.md' && document.querySelector('.fs-row .found-line').textContent.includes('Ask Ravi for the long ladder') && document.querySelector('.fs-row .found-line b').textContent === 'ladder' && document.querySelector('.fs-foot').textContent === '3 files not read yet' && document.querySelectorAll('.fs-row').length === 1"),
         s("FilesInsideOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-page.md') && (!CSS.highlights || [...CSS.highlights.get('found') ?? []].map(String).join() === 'ladder')"),
+        s("FilesTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }).then(() => document.querySelector('.fv-bar [aria-label=Translate]').click())", "=document.querySelector('.fv-stage .c-tr .fv-page.md')?.innerText.includes('[nl] ') && !document.querySelector('.c-tr-bar .c-spin') && document.querySelector('.fv-bar [aria-label=\"Show original\"]')?.ariaPressed === 'true'"),
+        s("FilesOriginal", "document.querySelector('.fv-bar [aria-label=\"Show original\"]').click()", "=!document.querySelector('.c-tr') && document.querySelector('.fv-page.md').checkVisibility() && document.querySelector('.fv-bar [aria-label=Translate]')"),
         s("FilesInsideSheet", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'tall wide'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Budget.xlsx' && document.querySelector('.found-line .at').textContent === 'Merged, row 2'"),
         s("FilesInsideSheetOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pv-sheets [role=tab][aria-selected=true]')?.textContent === 'Merged' && document.querySelector('.pv-sheet .found')?.offsetHeight > 0"),
         s("FilesInsideTable", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'february'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Summer/Budget 2027.csv'"),
@@ -3793,6 +3813,8 @@ fn desktop() -> Vec<Step> {
           "=window.__done && window.__asked.join() === 'Delete everything?,Cancel,true,Delete everything?,Cancel,true,Delete everything?,Cancel,true' && document.querySelectorAll('.monty-note').length === 2"),
         s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-empty')].some((r) => r.textContent.includes('Nothing yet'))"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('c-sidenav [aria-selected=true] .label')?.textContent === 'This device' && !!document.querySelector('c-toggle')"),
+        // the one language every app's Translate writes, said once
+        s("SettingsLanguage", "const pick = [...document.querySelectorAll('.settings c-select select')].find((x) => x.ariaLabel === 'Translate into'); pick.value = 'es'; pick.dispatchEvent(new Event('change', { bubbles: true }))", "=[...document.querySelectorAll('.settings c-select select')].find((x) => x.ariaLabel === 'Translate into')?.value === 'es'"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent
         s("CrashReportsOff", "", "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports'); return r && r.querySelector('c-toggle button')?.ariaChecked === 'false' && r.querySelector('.meta')?.textContent.startsWith('After a crash, sends') && !document.querySelector('.crash-ask'); })()"),
@@ -4586,6 +4608,8 @@ fn desktop() -> Vec<Step> {
         still("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]", "Pages is on Home before it is used, as every app is"),
         s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .leaf .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead .pgname > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily,acme'"),
         s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 5 && document.querySelector('.pages-screen .pline .pinside')?.textContent === 'Reno plan' && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
+        s("PagesTranslated", "window.__TAURI__.core.invoke('set_setting', { name: 'reads', value: 'nl' }); __w.click('.pmenu-open'); setTimeout(() => __w.click('.pmenu-item', 'Translate'), 200)", "=document.querySelector('.pages-screen .c-tr .blocks')?.innerText.includes('[nl] ') && !document.querySelector('.c-tr [contenteditable]') && !document.querySelector('.c-tr-bar .c-spin')"),
+        s("PagesOriginal", "__w.click('.pmenu-open'); setTimeout(() => __w.click('.pmenu-item', 'Show original'), 200)", "=!document.querySelector('.c-tr') && document.querySelectorAll('.pages-screen .blk').length === window.__n && !document.querySelector('.pages-screen').innerText.includes('[nl]')"),
         // another device goes on in the open page: without the cursor in it, with it, at a key, and with a block of its own
         s("PagesCame", "document.activeElement?.blur(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line, on the phone')"),
         s("PagesCameCursor", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent.startsWith('First line')); t.focus(); getSelection().collapse(t.firstChild, 10); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'The First line, on the phone' }, { do: 'set_text', block: 'w2', text: 'The First line here, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First line here, on the phone') && document.activeElement.textContent.startsWith('The First') && getSelection().anchorOffset === 14 && getSelection().isCollapsed"),
@@ -6410,7 +6434,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
-        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "many" if action["what"] == "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "changed": action["ids"], "undo": "1" })) }
         "open" | "month" if action["view"] == "hiddenTrash" => {
             let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
             if action["do"] == "month" { return Ok(there); }
@@ -6462,6 +6486,12 @@ fn photos(action: &Value) -> Result<Value, String> {
                 for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
             }
             Ok(b.clone())
+        }
+        // every line there will be, whether it is built or not
+        "switches" | "switch" => {
+            let mut off = SWITCHED_OFF.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(key) = action["key"].as_str() { off.retain(|k| k != key); if action["on"] == false { off.push(key.into()); } }
+            Ok(json!(commonty_photos_store::switches::SWITCHES.iter().map(|s| json!({ "key": s.key, "name": s.name, "of": s.of, "on": !off.iter().any(|k| k == s.key) })).collect::<Vec<_>>()))
         }
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
@@ -6557,6 +6587,7 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
 }
 // the phone's backup as the page is given it, null for a computer
 static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
+static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded

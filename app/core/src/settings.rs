@@ -79,6 +79,9 @@ pub struct Settings {
     /// Files' own switch: the apps' folders shown beside the person's files
     /// (docs/design/files.md, Names); off unless turned on
     pub files_apps: bool,
+    /// the language the person reads (core/translate, `Tongue::code`): what
+    /// every app's Translate translates into
+    pub reads: String,
 }
 
 /// What the New computer form starts with
@@ -135,6 +138,7 @@ impl Default for Settings {
             passwords_leaks: false,
             passwords_fingerprint: false,
             files_apps: false,
+            reads: "en".into(),
         }
     }
 }
@@ -234,6 +238,11 @@ impl Settings {
             "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
             "passwordsLeaks" => self.passwords_leaks = value.as_bool().ok_or("leaked passwords are looked for or not")?,
+            // the name alone is held to its shape here; app/translation knows which there are
+            "reads" => {
+                let code = value.as_str().filter(|c| (2..=8).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+                self.reads = code.ok_or("a language, such as nl")?.into();
+            }
             "filesApps" => self.files_apps = value.as_bool().ok_or("the apps' folders are shown or not")?,
             // one service at a time: {"mail": false}
             "previews" => {
@@ -302,6 +311,18 @@ mod tests {
         assert!(s.crash_always);
         s.set("crashReports", &json!(false)).unwrap();
         assert!(!s.crash_reports && !s.crash_always, "off is off, always too");
+    }
+
+    #[test]
+    fn the_language_read_is_a_languages_code() {
+        let mut s = Settings::default();
+        assert_eq!(s.reads, "en");
+        s.set("reads", &json!("zh-Hant")).unwrap();
+        assert_eq!(s.reads, "zh-Hant");
+        for bad in [json!(""), json!("x"), json!("Nederlands, please"), json!("nl\n"), json!(7)] {
+            assert!(s.set("reads", &bad).is_err(), "{bad}");
+        }
+        assert_eq!(s.reads, "zh-Hant");
     }
 
     // A value of another version's making leaves the rest as they are, and a

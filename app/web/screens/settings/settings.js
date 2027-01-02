@@ -5,6 +5,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { popup } from "../../kit/popup.js";
+import { translating } from "../../kit/translate.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../../kit/qr.js";
 import "../../kit/sidenav.js";
@@ -575,6 +576,7 @@ function device() {
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
+    language(s),
     lockScreen(s),
     crashReports(s, toggle),
     section("About", rows(
@@ -584,6 +586,20 @@ function device() {
       el("c-row", { icon: "info", title: "What's new", action: "Show", onaction: () => go("whatsNew") }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }),
       el("c-row", { icon: "info", title: "Report a bug", action: "Write", onaction: () => go("bugReport") }))));
+}
+
+// the language every app's Translate writes; no row where the device can't
+const words = translating(invoke);
+function language(s) {
+  const list = rows(), sect = section("Language", list);
+  sect.hidden = true;
+  words.ready().then((can) => {
+    if (!can) return;
+    const pick = el("c-select", { bare: true, size: "small", label: "Translate into", value: s.reads ?? "en", onchange: () => setting("reads", pick.value), options: words.tongues.map(([value, label]) => ({ value, label })) });
+    list.replaceChildren(el("c-row", { icon: "translate", title: "Translate into", end: pick }));
+    sect.hidden = false;
+  });
+  return sect;
 }
 
 // Crash reports (docs/design/app.md, Crash reports): off to start with;

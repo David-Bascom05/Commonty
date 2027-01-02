@@ -35,6 +35,7 @@ const allowed = new Set([
   "org",
   "agent",
   "photos",
+  "open_fit",
   "movies",
   "music",
   "pages",
@@ -60,6 +61,8 @@ const allowed = new Set([
   "files",
   "tv",
   "translate",
+  "reading",
+  "translation",
   "here",
 ]);
 // Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the

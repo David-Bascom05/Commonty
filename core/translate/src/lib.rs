@@ -15,6 +15,7 @@
 //! - `engine`: the whole interface; `Engine::write` is for typed text, a piece
 //!   (`pieces`) at a time
 //! - `pack`: the models' files, their hashes and licences
+//! - `Engine::text`: for written text alone, over any `Translator`
 //! - `tongues`: the languages for typed text
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
 
@@ -23,6 +24,7 @@ mod commit;
 #[cfg(test)]
 mod contract_test;
 pub mod engine;
+mod guess;
 mod listen;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod native;
@@ -33,7 +35,8 @@ mod talk;
 mod text;
 pub mod tongues;
 
-pub use engine::{Engine, Error, Event, Talk};
+pub use engine::{Engine, Error, Event, Talk, Translator};
+pub use guess::guess;
 pub use text::{detect, pieces};
 pub use tongues::Tongue;
 

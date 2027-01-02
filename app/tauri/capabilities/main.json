@@ -32,6 +32,7 @@
     "allow-scan-code",
     "allow-opened-code",
     "allow-opened-note",
+    "allow-open-fit",
     "allow-org",
     "allow-agent",
     "allow-photos",
@@ -62,6 +63,8 @@
     "allow-files",
     "allow-tv",
     "allow-translate",
+    "allow-reading",
+    "allow-translation",
     "allow-here"
   ]
 }
