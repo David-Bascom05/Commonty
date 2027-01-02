@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "commonty-app"
-version = "0.14.4"
+version = "0.14.5"
 dependencies = [
  "base64 0.22.1",
  "blake3",
