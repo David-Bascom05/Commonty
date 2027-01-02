@@ -1268,7 +1268,7 @@ mod tests {
         let mut store = Store::default();
         for (id, name) in [(mine, "Ours"), (gone, "Before")] {
             let version = store.put(&world_path(id), b"one");
-            let list = Index { name: name.into(), game: "terraria".into(), worlds: vec![World { version, save: 1, at: 10, bytes: 3 }] };
+            let list = Index { name: name.into(), game: "terraria".into(), worlds: vec![World { version, save: 1, at: 10, bytes: 3, without_mods: false }] };
             store.put(&index_path(id), &serde_json::to_vec(&list).unwrap());
         }
         let look = |s: &Store| {

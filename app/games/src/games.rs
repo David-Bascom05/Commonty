@@ -2540,7 +2540,7 @@ mod tests {
         let new = Heard { status, plan: json!({ "restarts": [] }), ..Heard::default() };
         assert_eq!(see(Place::Manager, &new)["can"]["schedule"], true);
         assert_eq!((&see(Place::Player, &new)["can"]["schedule"], &see(Place::Player, &new)["planned"]["next"]["at"]), (&json!(false), &json!(5)));
-        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(new, true);
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after("a.sam", new, true);
         assert_eq!(see(Place::Manager, &silent)["can"]["schedule"], true);
         // off for its downtime: said so, and not joined
         let down = Heard { status: json!({ "vm": false, "asleep": true, "want_running": true, "planned": { "off": { "until": 9 } } }), ..Heard::default() };
