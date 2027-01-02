@@ -22,7 +22,11 @@ export function smallMap(place, called) {
       if (it !== mine) return;
       if (!st.planet) mine.zoom = WORLD_ZOOM;
       // (no graphics card: the place stands there in words)
-      mine.map = new m.Map({ container: mine.land, style: land(s), center: mine.at, zoom: mine.zoom, interactive: false, attributionControl: false, localIdeographFontFamily: false, fadeDuration: 0 });
+      mine.map = new m.Map({ container: mine.land, style: land(s), center: mine.at, zoom: mine.zoom, interactive: false, attributionControl: false, localIdeographFontFamily: false, fadeDuration: 0,
+        // its picture is kept: this window forgets a canvas whose page moves
+        canvasContextAttributes: { preserveDrawingBuffer: true }, trackResize: false });
+      mine.sizes = new ResizeObserver(() => { mine.map.resize(); mine.map.redraw(); });
+      mine.sizes.observe(mine.land);
       mine.map.once("idle", () => {
         if (it !== mine) return;
         const { over, words } = layers(s);
@@ -44,6 +48,7 @@ export function smallMap(place, called) {
 // the viewer is left
 export function letSmallGo() {
   if (!it) return;
+  it.sizes?.disconnect();
   it.map?.remove();
   it = null;
   styles(false);
