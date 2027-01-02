@@ -693,7 +693,8 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const skip = (d) => {
     mark(d);
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", { at: cast.at }); return; }
-    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, clockAt() + d)));
+    const late = clockAt() + d;
+    setTimeout(() => seekTo(Math.max(0, Math.min((video.duration || 0) - 1, late))), 100);
   };
   const castOff = async () => {
     const c = cast;
