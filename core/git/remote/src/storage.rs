@@ -7,6 +7,8 @@ use std::{io::Read, path::Path, sync::Arc};
 pub trait Storage {
     fn owner(&self) -> Key;
     fn signers(&self) -> Signers;
+    // every key the account ever had; none where it is not known
+    fn signers_ever(&self) -> Option<Signers> { None }
     fn device_key(&self) -> Arc<dyn DeviceKey>;
     fn dir(&self) -> &Path;
     fn boxes(&self) -> &[BoxRec];
@@ -15,6 +17,10 @@ pub trait Storage {
     fn removed(&self, _place: u64) -> bool { false }
     fn list(&self) -> Vec<Listed>;
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    // several files' bytes, in their order: side by side where it can
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { names.iter().map(|n| self.get(n)).collect() }
+    // a file's bytes from its start, a piece at a time as they come
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { self.get(name).map(each) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
     fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> { None }
@@ -35,6 +41,7 @@ pub trait Storage {
 impl Storage for Client {
     fn owner(&self) -> Key { Client::owner(self) }
     fn signers(&self) -> Signers { Client::signers(self) }
+    fn signers_ever(&self) -> Option<Signers> { Some(self.account().signers_ever()) }
     fn device_key(&self) -> Arc<dyn DeviceKey> { Client::device_key(self) }
     fn dir(&self) -> &Path { Client::dir(self) }
     fn boxes(&self) -> &[BoxRec] { &self.cat.boxes }
@@ -42,6 +49,10 @@ impl Storage for Client {
     fn removed(&self, place: u64) -> bool { self.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { Client::list(self) }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Client::get(self, name).map_err(|e| e.to_string()) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { crate::area::side_by_side(names, 16, |n| Storage::get(self, n)) }
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> {
+        Client::get_in_order(self, name, &mut |b| { each(b); Ok(()) }).map_err(|e| e.to_string())
+    }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&mut self, name: &str) -> Result<(), String> { Client::delete(self, name).map_err(|e| e.to_string()) }
     fn sync(&mut self) -> Result<(), String> { Client::sync(self).map(|_| ()).map_err(|e| e.to_string()) }

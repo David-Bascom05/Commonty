@@ -9,6 +9,12 @@
 //! window. A page that keeps dying (a build or a film that kills it every
 //! time) is loaded again only so often, then left, and said.
 //!
+//! A page can also stop answering with its process alive (a film's player
+//! waiting for good), of which WebKit says nothing. So it is asked for a word
+//! every few seconds while the window is shown; one that gave none for
+//! `SILENT` is ended and loaded again the same way. Not while the page holds
+//! something it could not save, and not in the walk, which has to see a hang.
+//!
 //! Linux only (WebKitGTK): the other engines name their own events
 //! (WKWebView's content process, WebView2's process failure), not built here.
 
@@ -37,6 +43,73 @@ fn may_reload(ends: &mut Vec<Instant>, now: Instant) -> bool {
     true
 }
 
+/// Asked for a word this often, and taken for hung after this long without one
+#[cfg(target_os = "linux")]
+const ASK: Duration = Duration::from_secs(5);
+#[cfg(target_os = "linux")]
+const SILENT: Duration = Duration::from_secs(20);
+
+/// The page's answers: how long it has owed one, and whether it asks the
+/// person something itself (`confirm`), which holds it until they answer
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Answers {
+    owed: Option<Instant>,
+    asks: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl Answers {
+    /// Time to ask: whether the page is to be asked now (never again before
+    /// it answered), and whether it has been silent too long
+    fn ask(&mut self, now: Instant) -> (bool, bool) {
+        match self.owed {
+            None => {
+                self.owed = Some(now);
+                (true, false)
+            }
+            Some(since) => (false, !self.asks && now.duration_since(since) >= SILENT),
+        }
+    }
+    /// It answered, or it is another page now
+    fn answered(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Asks the page of `view` for a word from now on
+#[cfg(target_os = "linux")]
+fn ask(view: &webkit2gtk::WebView) {
+    use std::{cell::RefCell, rc::Rc};
+    use webkit2gtk::{gio, glib, glib::prelude::*, WebViewExt};
+    let answers = Rc::new(RefCell::new(Answers::default()));
+    let asking = answers.clone();
+    view.connect_script_dialog(move |_, _| {
+        asking.borrow_mut().asks = true;
+        // shown as it always is
+        false
+    });
+    let view = view.downgrade();
+    glib::timeout_add_local(ASK, move || {
+        let Some(view) = view.upgrade() else { return glib::ControlFlow::Break };
+        let (now, silent) = answers.borrow_mut().ask(Instant::now());
+        if now {
+            let answers = answers.clone();
+            view.evaluate_javascript("1", None, None, None::<&gio::Cancellable>, move |_| answers.borrow_mut().answered());
+        } else if silent && !crate::leaving::LEAVING.holds() {
+            answers.borrow_mut().answered();
+            eprintln!("web process: the page has not answered for {} s", SILENT.as_secs());
+            HUNG.store(true, std::sync::atomic::Ordering::SeqCst);
+            view.terminate_web_process();
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The web process is being ended because its page did not answer
+#[cfg(target_os = "linux")]
+static HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Watches the main window's web process from now on
 #[cfg(target_os = "linux")]
 pub(crate) fn watch(app: &tauri::AppHandle) {
@@ -46,8 +119,10 @@ pub(crate) fn watch(app: &tauri::AppHandle) {
     let _ = window.with_webview(|platform| {
         platform.inner().connect_web_process_terminated(|view, why| {
             eprintln!("web process terminated: {why:?}");
-            // asked for by the app itself (WebKit's own call): not an end to mend
-            if matches!(why, webkit2gtk::WebProcessTerminationReason::TerminatedByApi) {
+            // asked for by the app itself (WebKit's own call): not an end to
+            // mend, but for a page that did not answer
+            let hung = HUNG.swap(false, std::sync::atomic::Ordering::SeqCst);
+            if !hung && matches!(why, webkit2gtk::WebProcessTerminationReason::TerminatedByApi) {
                 return;
             }
             let more = may_reload(&mut ENDS.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
@@ -58,6 +133,9 @@ pub(crate) fn watch(app: &tauri::AppHandle) {
                 eprintln!("web process terminated {MOST} times in {} s: the page is left as it is", WINDOW.as_secs());
             }
         });
+        if !crate::walk::on() {
+            ask(&platform.inner());
+        }
     });
 }
 
@@ -89,11 +167,18 @@ fn web_processes() -> Vec<u32> {
 /// For the smoke check: ends the web process of this app with a kill it
 /// cannot catch (as when the system's memory ends it), and says which
 #[cfg(target_os = "linux")]
-pub(crate) fn end_it() -> String {
+pub(crate) fn end_it() -> String { signal("-KILL") }
+
+/// For the smoke check: stops it where it is, alive and answering nothing
+#[cfg(target_os = "linux")]
+pub(crate) fn hang_it() -> String { signal("-STOP") }
+
+#[cfg(target_os = "linux")]
+fn signal(what: &str) -> String {
     let mut said = String::from("none found");
     for pid in web_processes() {
-        let ok = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status().is_ok_and(|s| s.success());
-        said = format!("{pid} killed: {ok}");
+        let ok = std::process::Command::new("kill").args([what, &pid.to_string()]).status().is_ok_and(|s| s.success());
+        said = format!("{pid} kill {what}: {ok}");
     }
     said
 }
@@ -110,6 +195,24 @@ mod tests {
         assert_eq!(name_and_parent("123 (WebKitWebProces) S 45 123 123 0 -1"), Some(("WebKitWebProces", 45)));
         assert_eq!(name_and_parent("9 (a b) c) R 7 9 9"), Some(("a b) c", 7)));
         assert_eq!(name_and_parent("garbage"), None);
+    }
+
+    #[test]
+    fn a_page_is_hung_only_after_it_owed_a_word_for_long() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut a = Answers::default();
+        assert_eq!(a.ask(at(0)), (true, false));
+        assert_eq!(a.ask(at(5)), (false, false), "not asked twice");
+        a.answered();
+        assert_eq!(a.ask(at(300)), (true, false), "long since the last word, but it owes none");
+        assert_eq!(a.ask(at(319)), (false, false));
+        assert_eq!(a.ask(at(320)), (false, true));
+        a.asks = true;
+        assert_eq!(a.ask(at(900)), (false, false), "a question of its own is open");
+        a.answered();
+        assert_eq!(a.ask(at(905)), (true, false));
+        assert_eq!(a.ask(at(925)), (false, true));
     }
 
     #[test]

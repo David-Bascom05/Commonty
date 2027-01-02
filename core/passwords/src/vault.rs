@@ -20,11 +20,26 @@ pub struct Stored {
     /// which version of the file this is, in the store's own words: what an
     /// edit is made on and a delete is of. None from a store that has none
     pub version: Option<String>,
+    /// its bytes are not on this device yet (`bytes` is empty): what an
+    /// earlier version here names it, if one does, and when it was written
+    pub away: Option<Away>,
+}
+
+/// A record written on another device whose bytes have not reached this one
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Away {
+    pub name: Option<String>,
+    /// in milliseconds since 1970
+    pub at: i64,
 }
 
 /// Where the records live: the app's storage client, or memory in tests
 pub trait Store: Send + Sync {
+    /// Every record, from what is on this device: it never waits for a box
     fn load(&self) -> Result<Vec<Stored>, String>;
+    /// What `load` would find away brought here, as far as it can be now:
+    /// called with nothing held, as it may wait for a box
+    fn fetch(&self) {}
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&self, name: &str) -> Result<(), String>;
     /// Written on top of the version it was made from (None: a new file), or
@@ -36,6 +51,24 @@ pub trait Store: Send + Sync {
     /// its place or it is gone already
     fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String> {
         self.delete(name).map(|()| true)
+    }
+    /// Written in the place of two versions there are now, the one that holds
+    /// the name and another beside it. Refused, and nothing done, if either is
+    /// not there any more
+    fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+        let new = self.put_on(name, bytes, made_from)?;
+        self.delete_version(name, with)?;
+        Ok(new)
+    }
+    /// The versions this file had before, newest first, as far as they are
+    /// kept (storage's history), at most `most`: which, when written in
+    /// milliseconds since 1970, and the bytes
+    fn earlier(&self, _name: &str, _most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+        Ok(Vec::new())
+    }
+    /// Whether there is such a file now
+    fn has(&self, name: &str) -> bool {
+        self.get(name).is_ok()
     }
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
@@ -122,6 +155,9 @@ pub const MOST_ATTACHMENT: u64 = 500 * 1024 * 1024;
 /// exports, what an import reads, a file Send
 pub const MOST_HELD: u64 = 50 * 1024 * 1024;
 
+// how long an entry stays in Trash
+const TRASH_MS: i64 = 30 * 86_400_000;
+
 /// Milliseconds since 1970
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -178,7 +214,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
 /// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
 /// that brings a passkey's counter below what the record has (an app that
 /// was behind) keeps the record's
-fn keep_highest_counters(old: &Value, new: &mut Value) {
+pub(crate) fn keep_highest_counters(old: &Value, new: &mut Value) {
     let seen: std::collections::HashMap<String, u64> = old
         .pointer("/login/fido2Credentials")
         .and_then(Value::as_array)
@@ -200,8 +236,26 @@ pub fn attachments(r: &Value) -> Vec<Value> {
     r.get(crate::cipher::ATTACHMENTS).and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-fn file_name(item: &str, att: &str) -> String {
+pub(crate) fn file_name(item: &str, att: &str) -> String {
     format!("files/{item}/{att}")
+}
+
+/// The entry and the attachment a file of `files/` belongs to; None for a
+/// Send's, and for what is no attachment
+pub fn attachment_of(name: &str) -> Option<(&str, &str)> {
+    let (item, att) = name.strip_prefix("files/")?.split_once('/')?;
+    (valid_id(item) && valid_attachment_id(att)).then_some((item, att))
+}
+
+/// Whether an entry's file, read from storage, names the attachment; None
+/// when it cannot be read as an entry, which then has to count as naming it
+pub fn names(entry: &[u8], att: &str) -> Option<bool> {
+    let r: Value = serde_json::from_slice(entry).ok()?;
+    match r.as_object()?.get(crate::cipher::ATTACHMENTS) {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::Array(all)) => Some(all.iter().any(|a| a["id"] == att)),
+        Some(_) => None,
+    }
 }
 
 /// 32 lowercase hex characters, as this server makes them
@@ -228,6 +282,8 @@ fn conflict_id(name: &str, which: &str) -> String {
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultError {
     NotFound,
+    /// it is there, but not on this device yet
+    Away,
     /// the app's copy is older than the record (Bitwarden's own refusal)
     Stale,
     /// what was to be deleted is not what storage has by now
@@ -242,6 +298,7 @@ impl std::fmt::Display for VaultError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VaultError::NotFound => f.write_str("Resource not found."),
+            VaultError::Away => f.write_str("This entry is not on this device yet. It comes when Commonty's boxes answer."),
             VaultError::Stale => f.write_str("The client copy of this cipher is out of date. Resync the client and try again."),
             VaultError::Changed => f.write_str("It was changed on another device. Nothing was deleted: look at it again first."),
             VaultError::Conflict => f.write_str("This is a conflict copy: choose between the versions in the Commonty app."),
@@ -258,25 +315,33 @@ pub struct Copy {
     /// the file it is a copy of, and the device that wrote it
     pub of: String,
     pub device: String,
-    version: Option<String>,
+    pub(crate) version: Option<String>,
+    // the name it was saved with: `record`'s says that it is a copy
+    pub(crate) name: String,
 }
 
 /// The index of the member's records while Passwords is open
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Vault {
     pub items: BTreeMap<String, Value>,
     pub folders: BTreeMap<String, Value>,
     pub copies: BTreeMap<String, Copy>,
     // the version of each item as read or last saved, by its id
-    versions: BTreeMap<String, String>,
+    pub(crate) versions: BTreeMap<String, String>,
     /// Sends made here or in an app (`sends/<id>.json`, plain)
     pub sends: BTreeMap<String, Value>,
     /// Emergency access grants made by this member (`emergency/<id>.json`)
     pub grants: BTreeMap<String, Value>,
     /// the account's revision date: moved on every change, local or synced
     pub revision: i64,
+    // when a version that empties Trash first saw an entry there
+    // (`trash/<id>.json`, one file for what one look found), by the file's id
+    seen: BTreeMap<String, Vec<Value>>,
     /// files that were not records (reported, never shown)
     pub skipped: Vec<String>,
+    /// records whose newest version is not on this device yet, by their file.
+    /// One read here before stays in the index as it was, by its version
+    pub away: BTreeMap<String, Away>,
 }
 
 fn parse_record(s: &Stored, kind: &str) -> Option<Value> {
@@ -296,6 +361,12 @@ impl Vault {
         let mut v = Vault { revision: now_ms(), ..Default::default() };
         for s in store.load()? {
             let kind = s.name.split('/').next().unwrap_or("");
+            if let Some(away) = s.away {
+                if kind != "files" {
+                    v.away.insert(s.name, away);
+                }
+                continue;
+            }
             match (kind, &s.conflict) {
                 ("items", None) => match parse_record(&s, "items") {
                     Some(r) => {
@@ -312,7 +383,7 @@ impl Vault {
                         let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                         r["id"] = id.clone().into();
                         r["name"] = format!("{name} (conflict, {device}, {date})").into();
-                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone(), version: s.version.clone() });
+                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone(), version: s.version.clone(), name });
                     }
                     None => v.skipped.push(s.name.clone()),
                 },
@@ -338,6 +409,14 @@ impl Vault {
                     None => v.skipped.push(s.name.clone()),
                 },
                 ("emergency", Some(_)) => {}
+                ("trash", None) => match parse_record(&s, "trash") {
+                    Some(r) => {
+                        v.seen.insert(r["id"].as_str().unwrap_or_default().to_string(), r["seen"].as_array().cloned().unwrap_or_default());
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                // each is written once under an id of its own: there is no second version
+                ("trash", Some(_)) => {}
                 // attachments are read when asked for, never indexed
                 ("files", _) => {}
                 _ => v.skipped.push(s.name.clone()),
@@ -348,24 +427,63 @@ impl Vault {
 
     /// Whether `other` was read from the very same versions
     pub fn same_versions(&self, other: &Vault) -> bool {
-        self.versions == other.versions && self.copies.keys().eq(other.copies.keys())
+        self.versions == other.versions && self.seen == other.seen && self.copies.keys().eq(other.copies.keys()) && self.away == other.away
+    }
+
+    /// Read again: what is away now and was in `self` stays as it was, so that
+    /// nobody takes it for deleted. An entry stays with its version, so an edit
+    /// of it lands beside the newer one, never over it
+    pub fn again(&self, store: &dyn Store) -> Result<Vault, String> {
+        let mut fresh = Vault::load(store)?;
+        for file in fresh.away.keys().cloned().collect::<Vec<_>>() {
+            let Some((kind, id)) = file.strip_suffix(".json").and_then(|f| f.split_once('/')) else { continue };
+            let id = id.to_string();
+            fn keep<T: Clone>(old: &BTreeMap<String, T>, new: &mut BTreeMap<String, T>, id: &str) {
+                if let Some(r) = old.get(id) {
+                    new.entry(id.to_string()).or_insert_with(|| r.clone());
+                }
+            }
+            match kind {
+                "items" if !fresh.items.contains_key(&id) => {
+                    keep(&self.items, &mut fresh.items, &id);
+                    keep(&self.versions, &mut fresh.versions, &id);
+                }
+                "folders" => keep(&self.folders, &mut fresh.folders, &id),
+                "sends" => keep(&self.sends, &mut fresh.sends, &id),
+                "emergency" => keep(&self.grants, &mut fresh.grants, &id),
+                "trash" => keep(&self.seen, &mut fresh.seen, &id),
+                _ => {}
+            }
+        }
+        Ok(fresh)
+    }
+
+    /// Whether an entry was deleted, as far as this device knows
+    pub fn is_gone(&self, id: &str) -> bool {
+        !self.items.contains_key(id) && self.no_item(id) == VaultError::NotFound
+    }
+
+    /// The entries and folders whose newest version is not here yet, for a
+    /// person: the name where one is known, and when it was written
+    pub fn told_away(&self) -> Vec<Value> {
+        let shown = self.away.iter().filter(|(f, _)| f.starts_with("items/") || f.starts_with("folders/"));
+        shown.map(|(f, a)| json!({ "folder": f.starts_with("folders/"), "name": a.name, "at": a.at })).collect()
+    }
+
+    // an entry this index does not have: gone, or only not here yet
+    fn no_item(&self, id: &str) -> VaultError {
+        if self.away.contains_key(&format!("items/{id}.json")) { VaultError::Away } else { VaultError::NotFound }
     }
 
     /// Read again from storage; whether it could be. The revision only goes on
     pub fn reread(&mut self, store: &dyn Store) -> bool {
-        let Ok(mut fresh) = Vault::load(store) else { return false };
+        let Ok(mut fresh) = self.again(store) else { return false };
         fresh.revision = now_ms().max(self.revision + 1);
         *self = fresh;
         true
     }
 
-    // whether another version of `item` still names its file `att`
-    fn named_by_a_copy(&self, item: &str, att: &str) -> bool {
-        let of = format!("items/{item}.json");
-        self.copies.values().any(|c| c.of == of && attachments(&c.record).iter().any(|a| a["id"] == att))
-    }
-
-    fn touch(&mut self) -> i64 {
+    pub(crate) fn touch(&mut self) -> i64 {
         // strictly later than before, so an app that missed a change sees it
         self.revision = now_ms().max(self.revision + 1);
         self.revision
@@ -396,10 +514,16 @@ impl Vault {
         Ok(())
     }
 
-    fn folder_ok(&self, r: &Value) -> Result<(), VaultError> {
+    // a folder there is; one that is gone, as another device deleted it, is no
+    // folder: the entry is saved all the same, and in none
+    pub(crate) fn settle_folder(&self, r: &mut Value) -> Result<(), VaultError> {
         match r.get("folderId") {
             None | Some(Value::Null) => Ok(()),
-            Some(Value::String(f)) if self.folders.contains_key(f) => Ok(()),
+            Some(Value::String(f)) if self.folders.contains_key(f) || self.away.contains_key(&format!("folders/{f}.json")) => Ok(()),
+            Some(Value::String(f)) if valid_id(f) => {
+                r["folderId"] = Value::Null;
+                Ok(())
+            }
             _ => Err(VaultError::Bad("no such folder".into())),
         }
     }
@@ -407,7 +531,7 @@ impl Vault {
     /// A new item from an opened record; `id` given by an import keeps it
     pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
         Self::check_record(&record)?;
-        self.folder_ok(&record)?;
+        self.settle_folder(&mut record)?;
         let id = crate::keys::uuid();
         record["id"] = id.into();
         let now = iso(now_ms());
@@ -422,16 +546,10 @@ impl Vault {
         if self.copies.contains_key(id) {
             return Err(VaultError::Conflict);
         }
-        let old = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        let old = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         Self::check_record(&record)?;
-        self.folder_ok(&record)?;
-        if let Some(known) = last_known {
-            let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
-            let current = old.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
-            if known.div_euclid(1000) < current.div_euclid(1000) {
-                return Err(VaultError::Stale);
-            }
-        }
+        self.settle_folder(&mut record)?;
+        Self::seen_newest(&old, last_known)?;
         record["id"] = id.into();
         keep_highest_counters(&old, &mut record);
         for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
@@ -440,25 +558,69 @@ impl Vault {
         self.save_item(store, record)
     }
 
+    /// Whether the app that changes an item had seen the version that is there
+    pub fn seen_newest(there: &Value, last_known: Option<&str>) -> Result<(), VaultError> {
+        let Some(known) = last_known else { return Ok(()) };
+        let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
+        let current = there.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
+        if known.div_euclid(1000) < current.div_euclid(1000) {
+            return Err(VaultError::Stale);
+        }
+        Ok(())
+    }
+
+    /// The version of the entry `id` there is now, where the store has versions
+    pub fn version(&self, id: &str) -> Option<&str> {
+        self.versions.get(id).map(String::as_str)
+    }
+
+    /// The entry `id` as it was in `version`: what a form opened from it began with
+    pub fn as_opened(&self, store: &dyn Store, id: &str, version: &str) -> Option<Value> {
+        if self.version(id) == Some(version) {
+            return self.items.get(id).cloned();
+        }
+        let all = store.earlier(&format!("items/{id}.json"), 100).ok()?;
+        serde_json::from_slice(&all.into_iter().find(|(v, ..)| v == version)?.2).ok()
+    }
+
+    /// A change made to `before`, the entry as it was in `version`, while
+    /// another version took its place, by whatever clock: it is saved beside
+    /// that one, both are kept, and a person chooses (versions.rs)
+    pub fn save_beside(&mut self, store: &dyn Store, id: &str, before: &Value, mut record: Value, version: &str) -> Result<Value, VaultError> {
+        Self::check_record(&record)?;
+        self.settle_folder(&mut record)?;
+        record["id"] = id.into();
+        keep_highest_counters(before, &mut record);
+        for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
+            record[keep] = before.get(keep).cloned().unwrap_or(Value::Null);
+        }
+        record["revisionDate"] = iso(self.touch()).into();
+        let bytes = serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?;
+        store.put_on(&format!("items/{id}.json"), &bytes, Some(version)).map_err(VaultError::Storage)?;
+        self.reread(store);
+        Ok(record)
+    }
+
     /// Only the folder and favourite (`/partial`)
     pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError> {
-        let mut r = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        let mut r = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         r["folderId"] = folder.map(Value::from).unwrap_or(Value::Null);
         r["favorite"] = favorite.into();
-        self.folder_ok(&r)?;
+        self.settle_folder(&mut r)?;
         self.save_item(store, r)
     }
 
     /// Into the trash, or back out of it
     pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError> {
-        let mut r = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        let mut r = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         r["deletedDate"] = if trashed { iso(now_ms()).into() } else { Value::Null };
         self.save_item(store, r)
     }
 
     /// Gone: the file is deleted (storage keeps its history under its
     /// retention). Only the version that was read: one changed since on another
-    /// device stays, and is read again
+    /// device stays, and is read again. Its attachments' files stay for now:
+    /// another device may still name them (`unnamed`)
     pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
         if let Some(c) = self.copies.get(id) {
             // a conflict copy deleted from an app: the copy goes, the item stays
@@ -471,7 +633,9 @@ impl Vault {
             self.touch();
             return Ok(());
         }
-        let Some(gone) = self.items.get(id).cloned() else { return Err(VaultError::NotFound) };
+        if !self.items.contains_key(id) {
+            return Err(self.no_item(id));
+        }
         let name = format!("items/{id}.json");
         let gone_now = match self.versions.get(id) {
             Some(v) => store.delete_version(&name, v),
@@ -483,13 +647,6 @@ impl Vault {
         }
         self.items.remove(id);
         self.versions.remove(id);
-        // its files with it (storage keeps its history under its retention)
-        for a in attachments(&gone) {
-            // but those a copy that stays still names
-            if let Some(att) = a["id"].as_str().filter(|att| !self.named_by_a_copy(id, att)) {
-                let _ = store.delete(&file_name(id, att));
-            }
-        }
         self.touch();
         Ok(())
     }
@@ -510,7 +667,7 @@ impl Vault {
         if self.copies.contains_key(item) {
             return Err(VaultError::Conflict);
         }
-        let r = self.items.get(item).ok_or(VaultError::NotFound)?;
+        let r = self.items.get(item).ok_or_else(|| self.no_item(item))?;
         if !valid_attachment_id(att) {
             return Err(VaultError::Bad("a bad attachment id".into()));
         }
@@ -533,7 +690,7 @@ impl Vault {
             if size > MOST_ATTACHMENT {
                 return Err(VaultError::Bad(format!("an attachment is at most {} MB", MOST_ATTACHMENT / 1_048_576)));
             }
-            let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+            let mut r = self.items.get(item).ok_or_else(|| self.no_item(item))?.clone();
             let mut list = attachments(&r);
             list.push(json!({ "id": att, "fileName": name, "size": size }));
             r[crate::cipher::ATTACHMENTS] = Value::Array(list);
@@ -557,23 +714,19 @@ impl Vault {
         Some((a["fileName"].as_str().unwrap_or_default().to_string(), a["size"].as_u64().unwrap_or(0)))
     }
 
-    /// An attachment taken off: the record first, then the file
+    /// An attachment taken off its record. The file stays for now, as in `purge`
     pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError> {
         if self.copies.contains_key(item) {
             return Err(VaultError::Conflict);
         }
-        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        let mut r = self.items.get(item).ok_or_else(|| self.no_item(item))?.clone();
         let list = attachments(&r);
         if !list.iter().any(|a| a["id"] == att) {
             return Err(VaultError::NotFound);
         }
         let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
         r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
-        let saved = self.save_item(store, r)?;
-        if !self.named_by_a_copy(item, att) {
-            let _ = store.delete(&file_name(item, att));
-        }
-        Ok(saved)
+        self.save_item(store, r)
     }
 
     /// An attachment's name and its plain bytes
@@ -583,20 +736,82 @@ impl Vault {
         if a["size"].as_u64().unwrap_or(0) > MOST_HELD {
             return Err(VaultError::Bad(format!("a file over {} MB is for a Bitwarden app: this window does not hold it", MOST_HELD / 1_048_576)));
         }
-        let bytes = store.get(&file_name(item, att)).map_err(VaultError::Storage)?;
+        // a second version's files are those of the entry it is of
+        let of = self.copies.get(item).and_then(|c| c.of.strip_prefix("items/")?.strip_suffix(".json")).unwrap_or(item);
+        let bytes = store.get(&file_name(of, att)).map_err(VaultError::Storage)?;
         Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
 
-    /// Items in the trash for longer than 30 days are purged
-    pub fn purge_old(&mut self, store: &dyn Store) -> usize {
-        let cutoff = now_ms() - 30 * 86_400_000;
-        let old: Vec<String> = self
-            .items
-            .iter()
-            .filter(|(_, r)| r.get("deletedDate").and_then(Value::as_str).and_then(parse_iso).is_some_and(|t| t < cutoff))
-            .map(|(id, _)| id.clone())
+    // when `id` was moved to Trash, if it goes from there by itself: not while
+    // another device's version of it waits for the person, nor with a date
+    // that cannot be read
+    fn trashed_at(&self, id: &str) -> Option<i64> {
+        let at = self.items.get(id)?.get("deletedDate")?.as_str().and_then(parse_iso)?;
+        let of = format!("items/{id}.json");
+        (!self.copies.values().any(|c| c.of == of)).then_some(at)
+    }
+
+    // whether a note is of `id` as it is now: any change of the entry since, by
+    // any version of Commonty, starts its days again
+    fn is_of(&self, note: &Value, id: &str) -> bool {
+        note["item"] == id && self.items.get(id).is_some_and(|r| r["revisionDate"].is_string() && r["revisionDate"] == note["revisionDate"])
+    }
+
+    // a note from a time that cannot be true, before the entry was made or
+    // later than `now`, is none (five minutes: two clocks are never quite one)
+    fn first_seen(&self, id: &str, now: i64) -> Option<i64> {
+        let made = self.items.get(id)?["creationDate"].as_str().and_then(parse_iso).filter(|t| *t <= now);
+        let near = 5 * 60 * 1000;
+        (self.seen.values().flatten().filter(|n| self.is_of(n, id)).filter_map(|n| n["at"].as_i64()))
+            .filter(|at| *at <= now.saturating_add(near) && made.is_none_or(|t| *at >= t.saturating_sub(near)))
+            .min()
+    }
+
+    /// When an entry in Trash goes for good, in milliseconds since 1970: 30
+    /// days after it was moved there or was first seen there by a version that
+    /// empties Trash, whichever is later. None: it does not go by itself
+    pub fn goes_at(&self, id: &str) -> Option<i64> {
+        self.goes_by(id, now_ms())
+    }
+
+    fn goes_by(&self, id: &str, now: i64) -> Option<i64> {
+        let trashed = self.trashed_at(id)?;
+        Some(trashed.max(self.first_seen(id, now).unwrap_or(now)).saturating_add(TRASH_MS))
+    }
+
+    /// The entries whose time in Trash is over: they go (`Api::empty_trash`).
+    /// Never one that is seen there for the first time. `now`: a confirmed
+    /// time, never only this device's clock
+    pub fn long_in_trash(&self, now: i64) -> Vec<String> {
+        self.items.keys().filter(|id| self.first_seen(id, now).is_some() && self.goes_by(id, now).is_some_and(|t| t < now)).cloned().collect()
+    }
+
+    /// Notes what is seen in Trash for the first time, and drops notes of what
+    /// is there no more. A new file each time, never one changed: two devices
+    /// that look at once leave no conflict. `now`: a confirmed time
+    pub fn note_trash(&mut self, store: &dyn Store, now: i64) -> Result<(), VaultError> {
+        let new: Vec<Value> = (self.items.iter())
+            .filter(|(id, _)| self.trashed_at(id).is_some() && self.first_seen(id, now).is_none())
+            .map(|(id, r)| json!({ "item": id, "revisionDate": r["revisionDate"], "at": now }))
             .collect();
-        old.iter().filter(|id| self.purge(store, id).is_ok()).count()
+        let over: Vec<String> = (self.seen.iter())
+            .filter(|(_, notes)| !notes.iter().any(|n| n["item"].as_str().is_some_and(|id| self.trashed_at(id).is_some() && self.is_of(n, id))))
+            .map(|(file, _)| file.clone())
+            .collect();
+        let mut changes: Vec<(String, Option<Vec<u8>>)> = over.iter().map(|file| (format!("trash/{file}.json"), None)).collect();
+        let file = crate::keys::uuid();
+        if !new.is_empty() {
+            changes.push((format!("trash/{file}.json"), Some(json!({ "id": file, "seen": new }).to_string().into_bytes())));
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        store.apply(&changes).map_err(VaultError::Storage)?;
+        self.seen.retain(|file, _| !over.contains(file));
+        if !new.is_empty() {
+            self.seen.insert(file, new);
+        }
+        Ok(())
     }
 
     pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError> {
@@ -730,17 +945,22 @@ impl std::io::Read for StoredFile {
     }
 }
 
-/// Memory as a store, for tests and for the window's previews
+/// Memory as a store, for tests and for the window's previews: the files, the
+/// second versions beside them, and whether it takes nothing more (a full disk)
 #[derive(Default)]
-pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>);
+pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>, pub std::sync::atomic::AtomicBool);
 
 impl Store for MemoryStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None, version: None }).collect();
+        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None, version: None, away: None }).collect();
         v.extend(self.1.lock().unwrap().iter().cloned());
         Ok(v)
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        // told to be a full disk
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the disk is full".into());
+        }
         self.0.lock().unwrap().insert(name.to_string(), bytes.to_vec());
         Ok(())
     }
@@ -930,7 +1150,7 @@ mod tests {
         let id = made["id"].as_str().unwrap().to_string();
         let mut theirs = made.clone();
         theirs["login"]["password"] = "from the phone".into();
-        store.1.lock().unwrap().push(Stored { name: format!("items/{id}.json"), bytes: theirs.to_string().into_bytes(), conflict: Some("phone".into()), version: Some("p:1".into()) });
+        store.1.lock().unwrap().push(Stored { name: format!("items/{id}.json"), bytes: theirs.to_string().into_bytes(), conflict: Some("phone".into()), version: Some("p:1".into()), away: None });
         let v = Vault::load(&store).unwrap();
         let all = v.all_items();
         assert_eq!(all.len(), 2);
@@ -943,6 +1163,57 @@ mod tests {
         assert_eq!(v.update(&store, &cid, login("x"), None), Err(VaultError::Conflict));
         v.purge(&store, &cid).unwrap();
         assert_eq!(Vault::load(&store).unwrap().all_items().len(), 1, "the copy deleted, the item kept");
+    }
+
+    // a store some of whose records have not reached this device
+    struct Partly(MemoryStore, std::sync::Mutex<Vec<String>>);
+    impl Store for Partly {
+        fn load(&self) -> Result<Vec<Stored>, String> {
+            let away = self.1.lock().unwrap();
+            Ok(self.0.load()?.into_iter().map(|mut s| {
+                if away.contains(&s.name) {
+                    s.bytes.clear();
+                    s.away = Some(Away { name: Some("Bank".into()), at: 1 });
+                }
+                s
+            }).collect())
+        }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.put(name, bytes)
+        }
+        fn delete(&self, name: &str) -> Result<(), String> {
+            self.0.delete(name)
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.0.get(name)
+        }
+    }
+
+    #[test]
+    fn a_record_that_is_away_is_named_and_the_rest_opens() {
+        let store = Partly(MemoryStore::default(), Default::default());
+        let mut v = Vault::load(&store).unwrap();
+        let folder = v.save_folder(&store, None, "Work").unwrap()["id"].as_str().unwrap().to_string();
+        let mut login = |name: &str| v.create(&store, json!({ "type": 1, "name": name, "folderId": folder })).unwrap()["id"].as_str().unwrap().to_string();
+        let (bank, shop) = (login("Bank"), login("Shop"));
+        *store.1.lock().unwrap() = vec![format!("items/{bank}.json"), format!("folders/{folder}.json")];
+        // opened with it away: the rest is there, it is named, never taken for deleted
+        let mut fresh = Vault::load(&store).unwrap();
+        assert_eq!(fresh.items.keys().collect::<Vec<_>>(), [&shop]);
+        assert!(fresh.told_away().contains(&json!({ "folder": false, "name": "Bank", "at": 1 })));
+        assert!(!fresh.is_gone(&bank));
+        let bank_now = json!({ "type": 1, "name": "Bank", "folderId": folder });
+        assert_eq!(fresh.update(&store, &bank, bank_now, None), Err(VaultError::Away));
+        assert_eq!(fresh.trash(&store, &bank, true), Err(VaultError::Away));
+        assert_eq!(fresh.purge(&store, &bank), Err(VaultError::Away));
+        // one in a folder that is away is saved, and stays in it
+        assert_eq!(fresh.update(&store, &shop, json!({ "type": 1, "name": "Shop 2", "folderId": folder }), None).unwrap()["folderId"], folder.as_str());
+        // open already when it goes away: it stays as it was, and is still named
+        assert!(v.reread(&store));
+        assert_eq!((v.items.len(), v.folders.len(), v.away.len()), (2, 1, 2));
+        store.1.lock().unwrap().clear();
+        assert!(fresh.reread(&store));
+        assert_eq!((fresh.items.len(), fresh.folders.len(), fresh.away.len()), (2, 1, 0));
     }
 
     // a file that is not a record, or names another id, is skipped and reported

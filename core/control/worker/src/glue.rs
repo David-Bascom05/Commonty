@@ -861,7 +861,12 @@ impl Controller {
         // the grant holds (signature, expiry, the repository the account's)
         // and the requester speaks for that same account
         if let Err(e) = crate::oidc::verify(&grant, &accounts, now).and_then(|_| {
-            crate::authority::member(&accounts, &grant.account, &request.subject, commonty_accounts_core::policy::Purpose::JobSubmit, now)
+            // the grant's own device too, while the grant begins; ending one
+            // asks only for the requester
+            let open = crate::authority::stays_open(&request.operation, &request.payload);
+            let member = |device: &str| crate::authority::member_asks(&accounts, &grant.account, device, commonty_accounts_core::policy::Purpose::JobSubmit, open, now);
+            member(&request.subject)?;
+            if request.operation == "oidc-begin" { member(&grant.device) } else { Ok(()) }
         }) {
             return Response::error(e, 403);
         }
@@ -1528,15 +1533,18 @@ impl DurableObject for Controller {
             // members' and admins' requests are checked against the names log
             let accounts = if matches!(
                 request.operation.as_str(),
-                "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
+                "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "entitlement" | "entitlement-revoke" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
                     | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
                     | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement"
                     | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games"
+                    | "job-placed" | "inspect-effect" | "target" | "inspect" | "cancel"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
+                    Err(_) if matches!(request.operation.as_str(), "entitlement" | "entitlement-revoke") => None,
                     // an admin order is refused for it in words (503), not as a fault
-                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games") => None,
+                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games"
+                        | "job-placed" | "inspect-effect" | "target" | "inspect" | "cancel") => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -1554,7 +1562,14 @@ impl DurableObject for Controller {
                 // a refusal is the asker's to read (4xx, or 503 to try
                 // again), with its reason code; anything else is a fault
                 Err(e) => match crate::admin::refusal(&e) {
-                    Some((status, reason)) => return Response::error(reason, status),
+                    Some((status, reason)) => {
+                        // nothing is saved, but the challenge it used stays
+                        // used: refusals never fill a network's share
+                        if let Some(kept) = self.kept.borrow_mut().as_mut() {
+                            kept.challenges = engine.challenges;
+                        }
+                        return Response::error(reason, status);
+                    }
                     None => return Err(fault(e)),
                 },
             };

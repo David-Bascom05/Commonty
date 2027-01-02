@@ -9,6 +9,8 @@ import { browser, page, serve } from "./corner.mjs";
 
 const LONG = "A page with a name far too long for the side of the window it stands in";
 const APP = `(() => {
+  // the list of what was loaded ends at 250 files, and the app has more: tip.js would be missing in it
+  performance.setResourceTimingBufferSize(10_000);
   const tree = ["Welcome", "Costs", ${JSON.stringify(LONG)}, "Family trip"].map((title, i) => ({ id: "p" + i, title, icon: "", kind: "page", parent: null, section: "private" }));
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["pages"], settings: {} });
@@ -32,7 +34,7 @@ await p.until("performance.getEntriesByType('resource').some((r) => r.name.endsW
 await p.rest();
 
 const row = (i) => p.run(`(() => { const r = document.querySelectorAll('.pages-side .label')[${i}].getBoundingClientRect(); return [r.x + 12, r.y + r.height / 2]; })()`);
-const on = () => p.run("document.querySelector('.pt.on .label').textContent");
+const on = () => p.run("document.querySelector('.pages-side .leaf.on .label').textContent");
 const tip = () => p.run("document.querySelector('.c-tip')?.textContent ?? null");
 // what the system would draw a tooltip of: a title at the mouse or around it
 const system = (x, y) => p.run(`(() => { for (let e = document.elementFromPoint(${x}, ${y}); e; e = e.parentElement) if (e.getAttribute("title")) return e.getAttribute("title"); return null; })()`);

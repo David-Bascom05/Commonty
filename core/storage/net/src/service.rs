@@ -105,6 +105,12 @@ pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String {
     )
 }
 
+// what the Cloudflare relay must not see: who places what, whose inbox is
+// written to
+fn never_relayed(op: crate::wire::Op) -> bool {
+    matches!(op, crate::wire::Op::Place | crate::wire::Op::People)
+}
+
 async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, base: &str) -> Result<(), String> {
     let url = connect_url(key, base, now());
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
@@ -155,9 +161,10 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                         let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
                         drop(data);
-                        // a placement never comes through the Cloudflare relay
+                        // a placement and what is left in an inbox never come
+                        // through the Cloudflare relay
                         if let Ok((req, rid)) = crate::wire::Request::open(&frame) {
-                            if req.op == crate::wire::Op::Place {
+                            if never_relayed(req.op) {
                                 let mut msg = id.to_vec();
                                 msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
                                 let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
@@ -1241,6 +1248,7 @@ impl Repairer {
                 break;
             }
             part.stripes = 0;
+            self.back(&frames.said.take(), t);
             refused += part.lease_refused;
             r.add(&part);
             behind.pieces = behind.pieces.saturating_sub(part.rebuilt);
@@ -1252,6 +1260,20 @@ impl Repairer {
             // time in this round
             if part.throttled > 0 || refused >= 8 || now() >= frames.until {
                 break;
+            }
+        }
+    }
+
+    // A box thought gone that has just shown a piece it holds is back: nothing
+    // more is begun on its silence, each piece asking it the same again, and
+    // the next round asks it for its room and disks whether or not their time
+    // has come
+    fn back(&self, said: &[(u64, bool)], t: u64) {
+        for (place, _) in said.iter().filter(|(p, holds)| *holds && self.silence(*p, t) > 0) {
+            self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).note(*place, Asked::Answered, t);
+            let boxes = self.listed.as_ref().map(|l| l.boxes()).unwrap_or_default();
+            if let Some(b) = boxes.iter().find(|b| disk_of(place_id(&b.key), *place).is_some()) {
+                self.peers.again(&b.key);
             }
         }
     }
@@ -1412,7 +1434,7 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
-    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![] })
+    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![], left: Default::default() })
 }
 
 // the same, or an error when the store could not be read
@@ -1424,7 +1446,7 @@ pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Sign
     };
     Ok(match held {
         Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![] },
+        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![], left: Default::default() },
         None => Signers::root(*owner),
     })
 }
@@ -1517,6 +1539,12 @@ mod lan_tests {
         for bad in ["2001:db8:1::1", "192.0.2.7", "127.0.0.1", "169.254.1.1", "::1", "fe80::1", "0.0.0.0"] {
             assert!(!takes(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_placement_and_an_inbox_are_refused_through_the_relay() {
+        use crate::wire::Op;
+        assert!(super::never_relayed(Op::Place) && super::never_relayed(Op::People) && !super::never_relayed(Op::Get));
     }
 
     #[test]

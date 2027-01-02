@@ -31,6 +31,17 @@ test("a control is found only by its exact marked id", () => {
   assert.deepEqual(markedIds(root), ["files.share-button", "files.share-button-2"]);
 });
 
+test("of two with the same mark, the one that is shown is found", () => {
+  const root = fake(["files.search", "files.search"]);
+  const [box, button] = root.els;
+  box.getClientRects = button.getClientRects = () => [];
+  assert.equal(findControl(root, "files.search"), box);
+  button.getClientRects = () => [{}];
+  assert.equal(findControl(root, "files.search"), button);
+  box.getClientRects = () => [{}];
+  assert.equal(findControl(root, "files.search"), box);
+});
+
 test("the state is asked for, never pushed, and a broken screen answers nothing", () => {
   assert.equal(monty.ask(), null, "no screen registered: nothing to share");
   const before = monty.asked;

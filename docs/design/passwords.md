@@ -108,6 +108,22 @@ By David, later on 2026-12-20, answering the open questions:
   this device's Bitwarden apps; app.md is changed to say so in the first
   milestone's pull request.
 
+## Records written on another device
+
+Every record read once stays on this device, sealed as the boxes hold it
+(storage.md, Reading on the device), so Passwords opens with no box in
+reach. A record whose newest version has not come yet does not keep the rest
+shut:
+
+- It is asked for as Passwords opens, for two seconds at most; what comes
+  later goes into the open list by itself, and every sync asks again.
+- Until then the list names it, by the name an earlier version here gives it
+  or by the day it was written, and never shows it as deleted. One that was
+  already in the open list stays there as it was; a change made to it lands
+  beside the newer version, never over it.
+- An import waits, as it could add twice what is not here. An export says
+  what it does not hold.
+
 ## The in-app server
 
 - Listens on `127.0.0.1` only (and `::1` where the system has it), on a
@@ -264,6 +280,7 @@ passwords/vault/                     (and the same in each shared folder)
   folders/<uuid>.json     a personal folder (name); vault only
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
+  trash/<uuid>.json       entries first seen in Trash, and when
   emergency/<grant>.json  a grant the member made (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
@@ -277,13 +294,39 @@ passwords/vault/                     (and the same in each shared folder)
 - Bitwarden's trash is the `deletedDate` field; purging (or 30 days in the
   trash) deletes the file, and storage keeps its history under its retention
   as for any deleted file.
+- The 30 days begin when a version that empties Trash first sees the entry
+  there, or when it was moved there, whichever is later, so an update never
+  deletes anything by itself. What is seen for the first time is noted with
+  its `revisionDate` in `trash/<uuid>.json`, a new file each time, so two
+  devices leave no conflict and all of them name the same day. Any change of
+  the entry, by an older version too, starts its days again. An entry that has
+  a conflict copy, and the copy itself, go only when a person deletes them.
+  Older versions ignore these files.
+- By itself nothing is noted and nothing goes unless the time is confirmed: the
+  users service has just told it, and this device's clock says the same within
+  the two minutes a box allows. Offline, or with a clock that is off, Trash
+  waits for a later look. A note from before the entry was made, or from the
+  future, counts for nothing and is made anew. A person's Delete forever asks
+  for no time.
 - Conflicts: two devices changing one record both keep their version, as
   storage keeps both versions of a file (storage.md, Devices; in a shared
   folder, the change that lost the head's compare-and-swap rebases and
   keeps both). The server shows the second version as its own item, named
   "<name> (conflict, <device>, <date>)", in the same folder, so autofill
-  still offers both; the Passwords screen offers keep this, keep that or
-  keep both. Nothing is merged field by field and nothing is dropped.
+  still offers both. The Passwords screen puts the two beside each other: a
+  person chooses for each part that differs, passkeys and attachments of both
+  stay unless unticked, and the one entry made of it takes the place of both
+  in one step. Nothing is chosen for them and nothing is dropped: a password
+  not chosen goes among the entry's older ones, and the whole version stays in
+  storage's history (storage.md), as long as that keeps versions. "Earlier
+  versions" on an entry lists the last 20 that can be read and puts parts of
+  one back the same way.
+- A form is saved on the version of the entry it was opened from, which the
+  screen sends back with it; clocks are not asked. If a sync brought another
+  version since, the save lands beside that one, never over it, and the two
+  are shown to choose from.
+- An entry whose folder was deleted meanwhile is in no folder: every save of
+  it goes through, from the screen, a browser or a Bitwarden app.
 - Unknown fields from a newer app version ride along untouched, so an older
   device does not strip them.
 - The device keeps every Passwords record offline (as files it has used;
@@ -291,6 +334,18 @@ passwords/vault/                     (and the same in each shared folder)
   the server answers from the device, never waiting on a box. An index of
   the records is built in memory when Passwords opens and dropped when it
   closes.
+- Kept on this device: what is used stays only within 32 MB shared with other
+  apps' small files, and an attachment is fetched when it is opened. "All
+  entries and their files" in Passwords' settings keeps all of it here, for
+  good, and what comes later follows (storage.md, Kept on this device;
+  `app/passwords/src/passwords_here.rs`). It does not open Passwords: what is on
+  the disk is the sealed chunks the boxes hold.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Kept entries read with the app locked | the keys go with the lock, as for every kept thing | `kept_passwords_have_their_files_with_no_box_and_off_lets_go` |
+  | They stay after Passwords is turned off on the device | while it is off nothing of it is kept, and what was is let go of | the same |
+  | The list of what is kept tells which entries there are | one line for all of it, "Passwords" | `only_all_of_it_is_kept` |
 - Item writes are checked as every shared write is: a device takes a record
   only when its signer had Write there in the access record it holds
   (accounts.md, The access record). A record from a writer without Write is
@@ -369,6 +424,20 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
+- Where the device's PIN is right and does not open them, and unfinished
+  entries or passwords made lately are sealed with them, the card asks for the
+  PIN before: with it the same keys are kept under the PIN of now, and nothing
+  is lost. Or the person opens Passwords without them. Until one is chosen
+  nothing opens and nothing goes; Cancel leaves it so. What nothing opens any
+  more is said the same way before it goes, and a folder that cannot be read
+  counts as one with something in it.
+- Then, or where nothing is sealed with them, they are made anew and kept
+  under the device's PIN, and the window says so: the entries are in the
+  member's storage and need none of them, and the Bitwarden apps here sign in
+  again. The key store is asked once for keys the PIN does not open
+  (`one-pin`, devkey.rs), as it counts each time as a wrong
+  PIN. While Passwords is open, the keys it is open with are kept again
+  instead, and nothing is lost.
 - The Passwords screen asks the same way when first opened: Commonty's own
   lock card (the person, a lock marked "Passwords", the device PIN, Unlock,
   Cancel) as a popup over the page, never a lock page of its own (David's
@@ -416,6 +485,32 @@ Commonty decides; Bitwarden displays.
   the same dialog as Files: to people, a team, a family or an
   organisation, at Read (view) or Write (edit). Guests cannot be chosen.
   Sharing with someone new asks the PIN again (accounts.md, Signing in).
+- As built (`app/passwords`, `folders.rs`): a folder is a shared space of the
+  record's kind `kind-4`, made in an organisation or a family. In it `name` is
+  the folder's name and `items/<id>.json` an entry. "New shared folder" is
+  offered by itself where the users service, everybody's app and the boxes say
+  they know the kind (accounts.md, The access record). What was last read is
+  kept on the device sealed to its key, and goes with the grant or when
+  Passwords is turned off. A folder or an entry that cannot be read just now
+  stays as it was read last, and so do the folders of an organisation whose
+  record does not read; only what is really gone goes.
+- A change says which version it was made on (`revisionDate`, as with one's own
+  entries). Where somebody else changed the entry since, theirs stays and this
+  one goes beside it, named "(changed at the same time)"; into Trash, out of it
+  and deleted for good are refused then, to be looked at again.
+- An entry in a folder is written by other people's devices, so its shape is
+  checked when it is read as when it is written (`sharing::check`). One that does
+  not pass is left out alone, the folder says how many are, and a save never
+  writes over it. An app names an entry by its id only: the member's own comes
+  before a folder's, and an id in two folders is changed in neither.
+- Deleted, an entry goes into the folder's Trash for everybody (its
+  `deletedDate`, as in a Bitwarden app) and stays there until somebody who may
+  change the folder brings it back or deletes it for good.
+- Somebody taken off a folder may have kept what they saw: the screen lists those
+  entries, to be changed where they are used. Moving an entry in names what goes
+  along: password, one-time code, passkey, older passwords.
+- Not yet: a team chosen in the screen, files attached to an entry in a folder,
+  and a leaving member's own copies.
 - The folder's items live in its namespace, whose keys go only to those
   the grant reaches, through MLS (accounts.md, Keys follow grants). That
   is where other people's keys come in, and only from their signed account
@@ -441,7 +536,10 @@ Commonty decides; Bitwarden displays.
   apps sealed to the device's RSA key.
 - Moving an item into a shared folder in a Bitwarden app (`/share`) or in
   the Passwords screen writes the record into the folder's namespace and
-  deletes it from the vault, in that order.
+  deletes it from the vault, in that order. An app sends its own copy of the
+  entry: one that has not seen the newest version is refused, and so is one
+  that does not say which it saw and leaves out anything the entry has. An
+  entry with attached files is not moved.
 - Removing someone, or narrowing their grant below Read, moves the
   namespace to a new epoch they never get, at once; their devices drop the
   collection at the next sync. What they synced before, they keep. The
@@ -527,6 +625,8 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   discoverable, dates.
 - Signature counters: the record keeps the highest counter seen. A conflict
   keeps both item versions as for any item, and both passkeys still work.
+- Commonty's own browser extension signs in with them (extension.md,
+  Passkeys).
 - The Passwords screen shows passkeys and deletes them; it does not use
   them itself. Moving passkeys in and out by the FIDO Credential Exchange
   format is later.
@@ -550,6 +650,15 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - Files are fetched to a device when first opened (phones do not keep every
   attachment), the same as other storage files; the record lists the id,
   name and size under `commontyAttachments`, which an app cannot set.
+- An attachment taken off, or its entry deleted for good, is gone for the
+  person at once; its file goes later, as another device may have put the entry
+  back or changed it meanwhile. It goes after a sync of this sitting that began
+  when no version of the entry named it any more, in which every box answered
+  and every other device's catalog was read, and if then no version of any
+  entry names it, conflict copies and Trash included. An entry that cannot be
+  read counts as naming it. Otherwise it stays until the next sync, and nobody
+  is told. A device that was away the whole time and put the entry back without
+  having told any box cannot be known of.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
@@ -600,7 +709,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - The lookup is made by the app itself and every address it gives is
   checked; a name with even one private address among its answers is refused
   whole, and the connection goes to the addresses that passed (no second
-  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  lookup, so no rebinding; `core/web`, shared with Pages). No proxy, no cookies; redirects are followed by
   the server's own logic, each target checked as a name again. Only `https`
   on port 443.
 - Cached in the app's data folder on this device for 30 days, never in
@@ -621,6 +730,9 @@ Two ways in, both writing ordinary records:
   KeePassXC CSV, KeePass `.kdbx` (KDBX 3.1 and 4: AES-KDF and Argon2d/id,
   AES-256 and ChaCha20, the inner stream, attachments, and passkeys in
   KeePassXC's `KPEX_PASSKEY_*` fields), generic CSV with column mapping.
+  A `.1pux` item of a kind we have none for (a server, a passport, a licence)
+  becomes a note with every field of it; its files, tags and older passwords
+  come along, and what cannot is said in the preview.
   The `.kdbx` crypto uses the crates already in the tree (argon2, aes,
   chacha20, hmac, sha2, flate2); its XML is read with quick-xml (approved
   for Pages; no entity beyond the five built in is ever resolved, and a
@@ -632,6 +744,9 @@ Two ways in, both writing ordinary records:
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.
+- An import is stored in one step and is in the list only then. One that could
+  not be stored leaves nothing there, says so until it is run again, and the
+  file that was read waits for that.
 - Bitwarden's own importers, through `/api/ciphers/import`: the desktop app
   and extension parse dozens of formats themselves and send the result.
 - Both show what will be added before writing it, skip exact duplicates of
@@ -667,6 +782,115 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   nothing is read. Turning it off on this device keeps the tile and the
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
+
+### Weak and reused passwords
+
+Worked out on the device each time the entries are read (`app/passwords`,
+`checks.rs`): nobody is asked, nothing is kept, and the window is told which
+entries, never a password. Weak: on the list of common passwords the app has,
+or fewer than 10^8 guesses with the entry's name and user name known. Reused:
+the same password on another login, shared folders included, Trash not. Such an
+entry says so, with the names of the others that have the same one, and "Weak or
+reused" lists them, in the sidebar only while there are any.
+
+### Leaked passwords
+
+Only where a person turns on "Look for leaked passwords" in Passwords' settings,
+as it asks an outside service, haveibeenpwned.com (`core/passwords`, `leaks.rs`).
+It is given the first five characters of a password's SHA-1 and answers with
+every hash it knows that begins so, some hundreds; the device looks for its own
+among them. Neither a password nor a whole hash leaves the device, nor a name, a
+website or who asks beyond the address the question comes from. The answer is
+padded, so that its length says nothing on the line. What was found is kept in
+memory until Passwords closes. A lookup that fails says so: it is never taken
+for a password that did not leak. The logins in folders that others share with
+the person are looked up the same way.
+
+### An unfinished entry
+
+What is typed in the Passwords screen and not saved, a new entry or one being
+changed, is kept for the person, so that a lock that comes by itself (time,
+screen lock, sleep) does not take it. After the unlock the form opens again
+where it was, marked "Not saved yet".
+
+Mail's and Pages' drafts go through `saves` (layers.md): sealed to the
+account's inbox key and sent to the account's storage. That does not fit
+here: it opens with the account's unlock alone, without Passwords' PIN, and it
+would reach the account's other devices and the boxes, with the password in
+it. A draft here is sealed the way the entries are.
+
+The screen sends the entry as it stands at most once a second while it is
+typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+for each new entry). The draft is sealed as a whole: its JSON (the entry as
+typed, with its id, type, folder, dates and any field the code does not know,
+the draft's name and its time) is one value encrypted under a key made for
+drafts from the entries' own user key, padded to a multiple of 1 KiB, in a file
+whose name is a keyed hash of the draft's name (never the entry's id), mode
+0600, made whole on disk before it is put in place. On disk nothing shows but
+that a draft exists and its size to the next KiB. Sealing needs the key, so it
+happens on every change while Passwords is open, never at the lock. It is not
+a record in the member's storage: it never syncs, and the Bitwarden apps and
+`SyncVault` do not see it. Nothing readable is on disk, in a log or in the
+page's storage (a test reads the app's whole folder and every file name for a
+made-up entry, an unknown field included). A file cut short or left half
+written is removed when read; one sealed under another key is left alone.
+
+A draft is lost only by Save or Discard of that draft: a form drops only the
+draft it wrote or opened, so a blank New item and Cancel leave an older draft
+alone, and after Passwords closes by itself the form opens again by itself.
+
+Turning Passwords off on this device saves every draft first, as if Save were
+pressed on each. One that cannot be saved now (Passwords is closed, the entry was
+changed on another device since, its folder is gone) keeps Passwords on: the
+person is told how many would be lost, and only their own second answer loses
+them.
+
+It goes when the entry is saved, discarded or trashed, when Passwords has been
+turned off on this device, when its key no longer opens it, and after thirty days. A
+draft of an entry another device deleted is not lost: it comes back as a new
+entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+log or an error text. A version without this ignores the folder.
+
+### Copying
+
+A password, code or other secret copied in the app, or from the browser
+extension's popup, stays on the clipboard for 90 seconds and is then taken
+away, if it is still the one put there; it goes when the app is closed too. A
+user name or a link stays. What others copied is never read: the system says
+whether the clipboard is still ours (`clipboard.rs`).
+
+```
+Linux, X11          by who owns the clipboard
+GNOME on Wayland    the same, through its X11 side: by its own way GNOME keeps
+                    a copy, and takes none from a window behind
+KDE and others on   the same, while Commonty is in front; from the browser's
+Wayland             popup it is not possible, and that is said
+Windows, macOS      by the clipboard's count of changes; kept out of its
+                    history, and on Windows off the person's other computers
+Android             copied by the page, and not taken away
+```
+
+Tried on X11, and on GNOME 46 and KDE 5.27 under Wayland. A clipboard history that
+ignores the mark password managers use may keep it.
+
+### Passwords made
+
+A password made by the generator and used in a form is kept for a while, for
+the form may never be saved while the site has the password already. So is one
+the browser extension made and filled (extension.md). The last
+twenty, each for thirty days, newest first, are one value sealed under a
+key made for them from the entries' own user key, padded to a multiple of
+1 KiB, in one file of mode 0600 in this device's own data folder. It is not in
+the member's storage: it never syncs and is in no backup, and no Bitwarden app
+sees it. No log and no error text says one (a test reads the app's whole folder).
+
+They are read only while Passwords is open, in the generator under "Made
+before", each covered until Show; Clear takes them all away. They go too when
+the device leaves the account, whoever says so first (the users service at an
+unlock or later, the boxes at a sync), when it is set up again, and when
+Passwords is turned off on it; never because nobody answered. The thirty days
+go by a confirmed time, as those of Trash do, from the first one after it was
+kept.
 
 ## Local HTTPS and the per-device secret
 

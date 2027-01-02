@@ -20,6 +20,18 @@ use std::time::Duration;
 /// Mail's index and filter (commonty-app-mail names them by these)
 pub const MAIL_INDEX: &str = "mail/index.json";
 pub const MAIL_FILTER: &str = "mail/filter.json";
+/// and the first words of each message
+pub const MAIL_WORDS: &str = "mail/words.json";
+/// and the person's folders
+pub const MAIL_FOLDERS: &str = "mail/folders.json";
+/// and what is done with mail as it comes in
+pub const MAIL_RULES: &str = "mail/rules.json";
+/// and the colour and place of each label
+pub const MAIL_LABELS: &str = "mail/labels.json";
+/// and what is put off until a time
+pub const MAIL_LATER: &str = "mail/later.json";
+/// and the signature
+pub const MAIL_SIGNATURE: &str = "mail/signature.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -27,8 +39,16 @@ pub const KEPT: &[&str] = &[
     commonty_app_core::apps::FOLDER,
     MAIL_INDEX,
     MAIL_FILTER,
+    MAIL_WORDS,
+    MAIL_FOLDERS,
+    MAIL_RULES,
+    MAIL_LABELS,
+    MAIL_SIGNATURE,
+    MAIL_LATER,
     "photos/state",
     "photos/settings",
+    "photos/colours",
+    "photos/marks/",
     "movies/state",
     "movies/trash",
     "movies/prefs",
@@ -37,47 +57,61 @@ pub const KEPT: &[&str] = &[
     "projects/you",
 ];
 
+/// Those of them that no other app's files push out: every record of an app
+/// that opens whole or not at all. What an attachment is stays out of it
+pub const ALWAYS: &[&str] = &[
+    ".commonty/passwords/items/",
+    ".commonty/passwords/folders/",
+    ".commonty/passwords/sends/",
+    ".commonty/passwords/emergency/",
+    ".commonty/passwords/trash/",
+];
+
 /// The files a save may leave in the inbox while a sync has the client:
 /// plain state a screen keeps (what is shown, preferences), whose loss in a
 /// crash costs nothing but the change itself. Never keys, counters, grants
 /// or records of who may do what: those go into the catalog before they
-/// count (`Device::save_file`)
+/// count (`Device::save_file`). A saved talk of the translator's
+/// (`TRANSLATIONS`) is one too: a new file of the person's own, whole
 pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
 
+/// Where the translator's saved talks go (app/translate)
+pub const TRANSLATIONS: &str = "Translations/";
+
 pub fn deferrable(name: &str) -> bool {
-    DEFERRABLE.contains(&name)
+    DEFERRABLE.contains(&name) || name.strip_prefix(TRANSLATIONS).is_some_and(|n| !n.is_empty() && !n.contains('/'))
 }
 
 /// The window's names for the services a changed file belongs to (app.js,
 /// `commonty-changed`)
 pub fn services_of(name: &str) -> Vec<&'static str> {
-    if name.starts_with("photos/") {
-        vec!["photos", "home"]
-    } else if name.starts_with("movies/") {
-        vec!["movies", "home"]
-    } else if name.starts_with("mail/") {
-        vec!["mail"]
-    } else if name.starts_with("git/") {
-        vec!["git"]
-    } else if name.starts_with(".commonty/pages") {
-        vec!["pages"]
-    } else if name.starts_with(".commonty/passwords/") {
-        vec!["passwords"]
-    } else if commonty_app_core::apps::own_file(name) {
-        // a person's own file under projects/ or music/ is Files'
-        vec![if name.starts_with("music/") { "music" } else { "projects" }]
-    } else if name.starts_with(commonty_app_core::apps::FOLDER) {
-        vec!["home", "settings"]
-    } else {
-        vec!["files", "home"]
+    match commonty_app_core::names::keeper(name) {
+        Some("photos") => vec!["photos", "home"],
+        Some("movies") => vec!["movies", "home"],
+        Some("mail") => vec!["mail"],
+        Some("git") => vec!["git"],
+        Some("music") => vec!["music"],
+        Some("projects") => vec!["projects"],
+        Some("ai") => vec!["ai"],
+        Some("monty") => vec!["monty"],
+        Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
+        Some(_) if name.starts_with(".commonty/people/") || name.starts_with(".commonty/people-faces/") || name.starts_with(crate::invites::FOLDER) => vec!["people"],
+        Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        Some(_) if name.starts_with(".commonty/dictation/") => vec!["dictation"],
+        // every screen that draws them: the window's own list (shared/emoji)
+        Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
+        Some(_) => vec!["home", "settings"],
+        // a person's own, whatever its folder is called
+        None => vec!["files", "home"],
     }
 }
 
-// the app registered under the first folder of `name`. A folder named projects
-// or music may be the person's own: only the app's own files there are its
+// the app registered under the first folder of `name`. A folder named projects,
+// music or ai may be the person's own: only the app's own files there are its. One
+// named dictation always is: Dictation keeps nothing outside `.commonty/`
 fn own(name: &str) -> Option<&'static str> {
     let (folder, _) = name.split_once('/')?;
-    if ["projects", "music"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
+    if folder == "dictation" || ["projects", "music", "ai"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
         return None;
     }
     crate::hooks::registered(folder)
@@ -211,6 +245,9 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (".commonty/dictation/history/2026-12/a.json", &["dictation"]),
+            ("dictation/letter.txt", &["files", "home"]),
+            (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),
@@ -219,6 +256,12 @@ mod tests {
             ("music/settings", &["music"]),
             ("music/song.mp3", &["files", "home"]),
             ("notes.txt", &["files", "home"]),
+            ("~photos/cat.jpg", &["files", "home"]),
+            ("photos/2026/cat.jpg", &["files", "home"]),
+            ("projects/house/plan.pdf", &["files", "home"]),
+            ("projects/you", &["projects"]),
+            ("music/settings", &["music"]),
+            ("monty/memory.json", &["monty"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");
         }

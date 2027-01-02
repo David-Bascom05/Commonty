@@ -101,8 +101,7 @@ impl Engine {
         let scope_ok = c.fleet == key(fleet)? && c.scope == scope && c.names_count <= count;
         let fresh = commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_worker::fleet::FRESH_SECONDS);
         let current = accounts.current_admin(&c.account);
-        let speaks = commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &c.account, &c.by)
-            && commonty_accounts_core::signin::may_in(&accounts.signin, &c.account, &[], &c.by, commonty_accounts_core::signin::Power::Grant).is_ok();
+        let speaks = crate::authority::current(accounts, &c.account, &c.by).is_ok();
         if !commonty_control_core::admin_admits(true, current, speaks, fresh, scope_ok, floor, c.sequence) {
             return Err(if c.fleet != key(fleet)? || c.scope != scope {
                 refuse(400, "wrong-action", "the order was signed for another fleet or action")

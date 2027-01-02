@@ -21,5 +21,7 @@ pub mod proof;
 pub mod rules;
 pub mod services;
 pub mod space;
+pub mod store;
 pub mod testing;
 pub mod token;
+pub mod tv;

@@ -392,7 +392,8 @@ says plainly what each protects.
     accept by key, datagrams).
   - Three kinds of network (decided 2026-12-09): a member's own (their
     devices and everything they run), an organisation's (everything it
-    runs, and the devices of everyone whose rung is Write or above), and a
+    runs, and the devices of everyone whose rung is Write or above who accepted
+    it, accounts.md, Organisations), and a
     game server's (the server, and the devices of everyone who may join it:
     owner, managers, invited members, invited guests). On a game server's
     network each player reaches the server and nobody else; guests have no
@@ -611,8 +612,10 @@ Built:
   purge (64 users by default, so at most 64 computers a box); its disk key
   is root's, copied to its tmpfs only while it runs. An order cut short (a
   power cut between the disks and the record) ends when it is asked again:
-  a step already done counts as done, and a rebuild starts from the system
-  disk it had set aside, whatever lies beside it, and so does a start.
+  a step already done counts as done. A rebuild writes the record with the
+  new system disk before the old one goes and before the start: before that,
+  a start or a rebuild begins from the disk set aside, whatever lies beside
+  it, and after it from the new one.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk
@@ -670,7 +673,8 @@ Built:
   whole; a refresh of the records closes every connection the new ones do
   not allow), the OS interface (`tun`), a VM's link with its attach socket
   (`vm`), and the app's own stack with port forwarding (`userspace`,
-  smoltcp). Placements are the controller's signed word
+  smoltcp, with the congestion control Linux has: a window sent whole is
+  dropped at the peer's queue of 64 packets). Placements are the controller's signed word
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
@@ -727,6 +731,9 @@ Built:
   while a quarter of the disk stays free, never failing the unit. The ready
   image is `/var/lib/commonty-compute-images/<os>.qcow2`; the one before
   goes once the next is in, since each computer's disk has its own copy.
+  A games image not of the pinned revision is taken away at boot
+  (`pinned.nix` there): new game servers wait for the pin's, those made
+  before start from their copy.
   Move the pin when the image recipe or what the guest expects of the seed
   changes.
 - Who gives way (David, 2026-12-23). Computers and CI jobs share that room:
@@ -745,8 +752,8 @@ Built:
   and may run it by the member's choice. That means the member's own boxes
   always. Other people's boxes count only for Any box, and only the fleet's
   own (the admin's pinned inventory) for now, until boxes attest. The box
-  needs room for what runs there (QEMU's own memory included), pinned work
-  under the fleet's pin share, and on others' boxes the always-on allowance
+  needs room for what runs there (QEMU's own memory included), My hardware only
+  within the half rule, and on others' boxes the always-on allowance
   (the deployment's `compute`, fleet.json's numbers). The member's own box
   comes first, then the most memory free. It places the computer on the
   member's network as `<name>.<member>` (network.rs) and keeps a create
@@ -796,8 +803,9 @@ Built:
 - The `compute-storage` VM test: the real storage service (its router and
   attach socket, handed to the compute service's group) beside the real
   compute service; two computers on their owner's network, one reaching
-  the other's SSH by its `.internal` name through the guest agent, and a
-  purge that frees the disks and the user.
+  the other's SSH by its `.internal` name through the guest agent, a
+  purge that frees the disks and the user, and a new game server that comes
+  up on the games image, its runner answering.
 - The app's Computers pages (`app/web/screens/computers`,
   `app/tauri/src/computers.rs`, the window's `computers` command; the
   design David approved on 2026-12-15): a full-width grid of cards, each
@@ -817,11 +825,28 @@ Built:
   and a menu with Reset system, keep my files (a rebuild keeping /home)
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
-  system's default, then the usual ones; Terminal on a Mac), Open in
-  VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
-  seconds; and Activity. Each call to the controller is signed by the
+  system's default, then the usual ones; Terminal on a Mac; the app's own
+  where there is none, or where Computers settings says so) and its
+  `.internal` name; Now, its CPU, memory, system and home disk every four
+  seconds; and Activity. The last numbers are drawn at once with their age
+  (kept on the device, sealed to its key, written at most once a minute),
+  then each box's as it answers, waiting for neither the controller nor
+  another box. A share under 1 % is said as such, never 0, and a number
+  the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
+- Computers settings and a computer's own (`screens/computers/settings.js`),
+  in Settings' layout: sections on the left, the picked one's rows on the
+  right over the window's width. New computers: the size, system and place
+  the form starts with, kept as the device setting `newComputer`. Access:
+  where a terminal opens, this device's SSH key, and when each computer was
+  last opened from here (the controller does not say whose key one lets
+  in). Allowance: what is free on other people's boxes, from the
+  controller's `games` answer, and each thing that takes of it: computers,
+  running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
+  box, whose hardware, its size with what is in use, its addresses, reset,
+  and Delete or, from Trash, Restore and Purge. The controller takes no
+  change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
@@ -842,9 +867,12 @@ Built:
   already holds, for a computer this box carries; it asks the compute
   service's `now.sock` (group `commonty-compute-now`, the storage
   service's only), which answers by that node: running, since when (its
-  unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
-  memory (its cgroup's `memory.current`, never past its size), / and
-  /home from the guest agent's `guest-get-fsinfo` (never beside an
+  unit's start), CPU as a share of its cores over the last seconds (its
+  cgroup's `cpu.stat`, read every five seconds all along, so that a first
+  ask is answered at once and a computer that works in bursts is not told
+  by chance), memory as the computer itself says (`/proc/meminfo` through
+  its guest agent: from its box a guest's file cache looks like memory in
+  use), / and /home from the agent's `guest-get-fsinfo` (never beside an
   order's own talk with the guest), and its last 20 events. Events are
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the

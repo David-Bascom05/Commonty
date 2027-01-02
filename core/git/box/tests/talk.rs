@@ -491,6 +491,17 @@ fn the_owner_merges_a_pull_request() {
         let out = sh(&w, "git", &["ls-remote", "commonty://ann/demo", "refs/heads/main"]);
         let tip = out.split_whitespace().next().unwrap().to_string();
         assert_eq!(tip, v["merged"]["commit"].as_str().unwrap(), "{method}");
+        // which revision went in: a push to the branch after it is a new one,
+        // merged nowhere
+        let head = |v: &serde_json::Value| v["revisions"].as_array().unwrap().iter().find(|r| r["n"] == v["merged"]["rev"]).unwrap()["head"].clone();
+        let went = head(&v);
+        sh(&w, "git", &["commit", "-q", "--allow-empty", "-m", "Later"]);
+        sh(&w, "git", &["push", "-q", "commonty://ann/demo", &branch]);
+        let mut c = Client::open(&storage).unwrap();
+        let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        drop(c);
+        assert_eq!(v["revisions"].as_array().unwrap().len(), 2, "{v}");
+        assert_eq!(head(&v), went, "{method}");
         sh(&w, "git", &["fetch", "-q", "commonty://ann/demo", "main"]);
         assert!(sh(&w, "git", &["show", "FETCH_HEAD:", "--name-only"]).contains(&format!("{branch}.txt")), "{method}");
     }

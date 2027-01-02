@@ -17,7 +17,7 @@ pub mod source;
 pub use encode::{encode_small, Small};
 pub use gain::Gain;
 pub use output::{CpalOutput, NullClock, NullOutput, OutFormat, Output};
-pub use player::{Alive, Clock, Feed, Player, Refused, Status, CLOCK_BACK_MS, LOCKED_MOST_MS};
+pub use player::{Alive, Clock, Feed, Heard, Player, Refused, Status, CLOCK_BACK_MS, LOCKED_MOST_MS};
 pub use quality::{Network, Version};
 pub use queue::{FileHandle, Item, Library, LockedQueue, Repeat, State};
 pub use source::RangeSource;

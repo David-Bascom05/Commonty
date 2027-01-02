@@ -1,25 +1,67 @@
 # commonty-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn mark()
+crate: pub mod browser
 crate: pub mod client
+crate: pub mod commands
 crate: pub mod frame
 crate: pub mod gate
 crate: pub mod install
 crate: pub mod ipc
+crate: pub mod keyed
 crate: pub mod peer
 crate: pub mod proto
 crate: pub mod server
 crate: pub mod sshagent
 crate: pub static MARK_BYTES: [u8; install::MARK.len()]
+crate::browser: #[cfg(not(windows))] pub fn tell(home: &Path, command: &Path) -> io::Result<usize>
+crate::browser: #[cfg(windows)] pub fn tell(_home: &Path, command: &Path) -> io::Result<usize>
+crate::browser: pub const CHROMIUM_ID: &str
+crate::browser: pub const FIREFOX_ID: &str
+crate::browser: pub const HOST: &str
+crate::browser: pub fn asked(args: &[String]) -> Option<bool>
+crate::browser: pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, String>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Value, String>
+crate::browser: pub fn host(r: &mut dyn Read, w: &mut dyn Write, address: &Path) -> io::Result<()>
+crate::browser: pub fn untell(home: &Path)
+crate::browser::registry: pub fn tell(file: &dyn Fn(bool) -> std::path::PathBuf) -> io::Result<usize>
+crate::browser::registry: pub fn untell()
 crate::client: impl Client
 crate::client: impl Client :: pub fn call(&mut self, req: &Request) -> Result<Value, String>
 crate::client: impl Client :: pub fn call_with(&mut self, req: &Request, input: &mut dyn Read) -> Result<Value, String>
 crate::client: impl Client :: pub fn connect(service: Service) -> Result<Client, String>
 crate::client: impl Client :: pub fn connect_at(address: &std::path::Path, service: Service, interactive: bool) -> Result<(Client, Value), String>
 crate::client: impl Client :: pub fn connect_with(service: Service) -> Result<(Client, Value), String>
+crate::client: impl Client :: pub fn ended(&self) -> bool
 crate::client: impl Client :: pub fn into_halves(self) -> Result<crate::ipc::Halves, String>
+crate::client: impl Client :: pub fn keyed(address: String, key: String) -> Client
 crate::client: impl Client :: pub fn take(&mut self, to: &mut dyn Write, most: u64) -> Result<u64, String>
+crate::client: impl Read for Way
 crate::client: pub const NOT_RUNNING: &str
 crate::client: pub struct Client
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub about: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub does: Does
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub group: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub note: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub opts: &'static[Opt]
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub prints: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub usage: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub verb: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub about: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub name: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub value: &'static str
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Asks
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Changes
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Reads
+crate::commands: impl Command
+crate::commands: impl Command :: pub fn help(&self) -> String
+crate::commands: impl Command :: pub fn line(&self) -> String
+crate::commands: impl Command :: pub fn opt(&self, name: &str) -> Option<&'static Opt>
+crate::commands: pub const COMMANDS: &[Command]
+crate::commands: pub fn find(group: &str, verb: &str) -> Option<&'static Command>
+crate::commands: pub fn help(groups: &[&str]) -> String
+crate::commands: pub fn usage() -> String
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: Data(Vec<u8>)
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: End
@@ -131,6 +173,14 @@ crate::ipc::win: pub fn default_address() -> io::Result<PathBuf>
 crate::ipc::win: pub struct Closer(isize, bool)
 crate::ipc::win: pub struct Listener
 crate::ipc::win: pub struct Watcher(isize)
+crate::keyed: impl Answered
+crate::keyed: impl Answered :: pub const KIND: &'static str
+crate::keyed: impl Write for Chunked<'_>
+crate::keyed: pub const ADDRESS: &str
+crate::keyed: pub const KEY: &str
+crate::keyed: pub const PATH: &str
+crate::keyed: pub fn send(address: &str, key: &str, frames: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Box<dyn Read + Send>, String>
+crate::keyed: pub struct Answered
 crate::peer: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn plain(pid: u32) -> bool
 crate::peer: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn read(pid: u32) -> Option<Proc>
 crate::peer: #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))] pub fn plain(_pid: u32) -> bool
@@ -165,6 +215,7 @@ crate::peer: impl Program :: pub fn label(&self) -> String
 crate::peer: impl Program :: pub fn name(&self) -> String
 crate::peer: impl Program :: pub fn shown_path(&self) -> String
 crate::peer: pub fn alive(p: &Program) -> bool
+crate::peer: pub fn browser(pid: u32) -> Option<Program>
 crate::peer: pub fn chain(pid: u32) -> Vec<Proc>
 crate::peer: pub fn choose(chain: &[Proc], plumbing: &dyn Fn(&Proc) -> bool) -> Option<usize>
 crate::peer: pub fn digest(p: &Proc) -> Option<String>
@@ -179,7 +230,14 @@ crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Files
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Git
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Mail
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Passwords
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Photos
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Details
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Details :: Address
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Details :: Card
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Code
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Password
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersConnect { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersKey
@@ -220,15 +278,33 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRerun { repo: String, commit: String, all: bool }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunDelete { repo: String, run: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunOutput { repo: String, run: String, name: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunWorkflow { repo: String, workflow: String, at: Option<String>, inputs: std::collections::BTreeMap<String, String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRuns { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecretDelete { repo: String, name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecrets { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitTalk { action: serde_json::Value }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitWait { since: Option<u64>, seconds: u32 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitWorkflows { repo: String, at: Option<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailList { unread: bool, sent: bool, spam: bool, label: Option<String>, text: Option<String>, limit: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailRead { id: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailSend { to: String, subject: String, body: String, confirm: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCode { origin: String, id: String, near: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCopy { origin: String, id: String, what: Part }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsDetail { origin: String, id: String, parts: Vec<String>, inside: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsDetails { origin: String, kind: Details }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFill { origin: String, id: String, near: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFind { text: String, origin: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFits { origin: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKeep { origin: String, user: String, password: String, name: String, id: Option<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKnown { origin: String, user: String, password: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMake { length: u32, symbols: bool, digits: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMakePasskey { origin: String, rp: String, user: String, display: String, handle: String, have: Vec<String>, challenge: String, id: String, verify: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsNewPasskey { origin: String, rp: String, user: String, have: Vec<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsOpen
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPasskey { origin: String, rp: String, allow: Vec<String>, challenge: String, id: String, passkey: String, verify: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsPasskeys { origin: String, rp: String, allow: Vec<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsUsed { password: String, copy: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbums
@@ -250,8 +326,15 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ExportAllPhotos
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ExportPhotos { count: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ForcePush { repo: String, branch: String, replaces: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String>, inside: Option<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: MakePublic { repo: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManyFound { most: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManyLogins { most: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManySites { most: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: Merge { repo: String, number: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PinLogin { login: String, site: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PinNewPasskey { login: String, site: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PinPasskey { login: String, site: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PrivateLosing { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: SendMail { to: String, subject: String, reaching: Option<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: TrashPhotos { count: u64 }
@@ -280,6 +363,8 @@ crate::proto: impl Grant :: pub fn all() -> Grant
 crate::proto: impl Grant :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Grant :: pub fn read_only() -> Grant
 crate::proto: impl Grant :: pub fn words(&self) -> String
+crate::proto: impl Part
+crate::proto: impl Part :: pub fn word(self) -> (&'static str, &'static str)
 crate::proto: impl Request
 crate::proto: impl Request :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Request :: pub fn in_owner(self, owner: Option<&str>) -> Self
@@ -289,10 +374,14 @@ crate::proto: impl Request :: pub fn risk(&self) -> Option<Risk>
 crate::proto: impl Request :: pub fn service(&self) -> Service
 crate::proto: impl Request :: pub fn writes(&self) -> bool
 crate::proto: impl Risk
+crate::proto: impl Risk :: pub fn always(&self) -> bool
 crate::proto: impl Risk :: pub fn in_owner(mut self, owner: &str) -> Self
+crate::proto: impl Risk :: pub fn proof(&self) -> bool
+crate::proto: impl Risk :: pub fn site(&self) -> Option<(String, String)>
 crate::proto: impl Risk :: pub fn words(&self) -> String
 crate::proto: impl Service
 crate::proto: impl Service :: pub fn name(self) -> &'static str
+crate::proto: pub const COPY_IN_FRONT: &str
 crate::proto: pub const IN_THE_APP: &str
 crate::proto: pub const MOST_BODY: usize
 crate::proto: pub const MOST_DATA_FRAME: usize
@@ -304,10 +393,12 @@ crate::proto: pub const MOST_PACK: u64
 crate::proto: pub const MOST_PHOTO: u64
 crate::proto: pub const MOST_SIGN: usize
 crate::proto: pub const MOST_WAIT: u32
+crate::proto: pub const PASSWORDS_CLOSED: &str
 crate::proto: pub const VERSION: u32
 crate::proto: pub fn file_name(n: &str) -> Result<(), String>
 crate::proto: pub fn hidden(c: char) -> bool
 crate::proto: pub fn parse(json: &[u8]) -> Result<Request, String>
+crate::proto: pub fn site_name(s: &str) -> Option<String>
 crate::proto: pub use commonty_accounts_limited::level::Level
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question
 crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Risk { program: Program, risk: Risk }
@@ -315,6 +406,7 @@ crate::server: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Question :: Use {
 crate::server: impl Drop for Incoming
 crate::server: impl Question
 crate::server: impl Question :: pub fn program(&self) -> &Program
+crate::server: impl Question :: pub fn site(&self) -> Option<(String, String)>
 crate::server: impl Question :: pub fn words(&self) -> String
 crate::server: impl Server
 crate::server: impl Server :: pub fn cut_program(&self, key: &str) -> bool

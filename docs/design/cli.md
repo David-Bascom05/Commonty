@@ -76,6 +76,8 @@ Allow everything                nothing asks, risky steps neither
   a shell on the computer). Risky steps (deleting, a force-push, sending
   mail, making public, Trash) ask every time below Allow everything.
 - Photos still asks what a program may reach (photos.md) with its Allow.
+- A browser with Passwords still asks when it goes through many sites or
+  logins, and for a login's PIN (extension.md, Safety).
 - Developer settings lists each program with its level in each service it
   used, and Stop. A level is kept with the program (agent.md, Remembered);
   a changed level ends the program's connections at once, so it holds from
@@ -235,13 +237,21 @@ import, export, delete asking).
   library key, no PIN, password or recovery key. `computers.key` is the
   device's SSH public key and `computers.sign` signs only one SSH login for
   it (agent.md); no other request signs anything a program supplies.
-- No Passwords service: what it would serve is secrets.
+- No Passwords for programs: what it would serve is secrets. The one
+  exception is a known browser that itself started our command for our
+  extension: one site and one login at a time, after a press
+  ([extension.md](extension.md)). There is no command for it.
 - Account actions stay app-only, as agent.md lists: devices, passkeys,
   members, invites (including game guests), boxes, organisations' members
   and settings, Settings itself (no request turns a switch on).
 - Emptying a Trash, purging a computer, deleting a mail alias.
 
 ## Building
+
+A command is a row of the table in `app/agent/src/commands.rs`: `commonty`
+takes no verb and no option that is not there, and prints its help from it.
+An option a command does not have is refused before the app is asked
+anything (`app/agent/tests/cli.rs`).
 
 Per service, as agent.md says: requests and their edge checks in
 `app/agent/src/proto.rs`, the name in `Service`, answers in the app (a

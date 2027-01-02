@@ -10,3 +10,4 @@ import "./search.js";
 import "./select.js";
 import "./slider.js";
 import "./tip.js";
+import "./year.js";

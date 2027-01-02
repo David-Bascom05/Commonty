@@ -1,16 +1,28 @@
 ---
 title: Files
-description: Your files, on every device you have added, and the ways to put them there.
+description: Your files, on every device you have added, and what you can do with them.
 ---
 
-![The Files screen: folders and files with when they changed and their size](list.png)
+![The Files screen: places on the left, folders and files with when they changed and their size](list.png)
 
-Files shows what you keep in Commonty. You open and search files in the app. You add, fetch and delete them with the `commonty` command, or from programs through a bucket.
+Files shows what you keep in Commonty: folders first, then files. You add, open, search, download and delete them in the app.
 
-The app has no upload, download or delete button for files.
+## The places on the left
 
-## Tasks
+- **My files**: your folders and files.
+- **Recent**: the 200 files changed last, newest first.
+- Your organisations' shared spaces, under **Shared**, if you have any. You can look at their files here, and add, rename, move and delete files where you may; right-click a file there for **Who has it**, or for **Move to** and another space's name. One marked **Not sent yet** was saved on this device and goes out once you are online.
+- **Buckets**: storage for other programs.
+- **Trash**: what you deleted. A shared space has its own, for everyone who may add files there.
 
+## What to do
+
+- [Add files and folders](upload.md)
 - [Find and open a file](find-and-open.md)
+- [Save files on this computer](download.md)
+- [Delete files and put them back](arrange.md)
+- [Mark and change a PDF](pdf.md)
+- [Open your files as a folder on Linux](file-manager.md)
 - [Add, fetch and delete files from a terminal](command-line.md)
 - [Give a program storage with a bucket](buckets.md)
+- [Make a bucket public](public-buckets.md)

@@ -1,0 +1,52 @@
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -572,6 +572,27 @@
+ 
+ static struct ggml_state g_state = {0};
+ 
++// Commonty: about 50 microseconds, longer than a wait on a quiet computer
++#define COMMONTY_SPINS 2000
++#if defined(__linux__)
++#include <linux/futex.h>
++#include <sys/syscall.h>
++static atomic_int commonty_asleep;
++static void commonty_barrier_sleep(atomic_int * at, int while_it_is) {
++    atomic_fetch_add(&commonty_asleep, 1);
++    syscall(SYS_futex, at, FUTEX_WAIT_PRIVATE, while_it_is, NULL, NULL, 0);
++    atomic_fetch_sub(&commonty_asleep, 1);
++}
++static void commonty_barrier_wake(atomic_int * at) {
++    if (atomic_load(&commonty_asleep) > 0) {
++        syscall(SYS_futex, at, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
++    }
++}
++#else
++static void commonty_barrier_sleep(atomic_int * at, int while_it_is) { (void) at; (void) while_it_is; sched_yield(); }
++static void commonty_barrier_wake(atomic_int * at) { (void) at; }
++#endif
++
+ void ggml_barrier(struct ggml_threadpool * tp) {
+     int n_threads = atomic_load_explicit(&tp->n_graph, memory_order_relaxed) & GGML_THREADPOOL_N_THREADS_MASK;
+     if (n_threads == 1) {
+@@ -592,12 +613,19 @@
+ 
+         // exit barrier (full seq-cst fence)
+         atomic_fetch_add_explicit(&tp->n_barrier_passed, 1, memory_order_seq_cst);
++        commonty_barrier_wake(&tp->n_barrier_passed);
+         return;
+     }
+ 
+     // wait for other threads
+-    while (atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed) {
+-        ggml_thread_cpu_relax();
++    // Commonty: a thread that waits long sleeps. Another program on a core kept
++    // the one waited for off it, and the rest spun for its whole turn
++    for (int spun = 0; atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed; spun++) {
++        if (spun < COMMONTY_SPINS) {
++            ggml_thread_cpu_relax();
++        } else {
++            commonty_barrier_sleep(&tp->n_barrier_passed, n_passed);
++        }
+     }
+ 
+     // exit barrier (full seq-cst fence)

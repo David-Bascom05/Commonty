@@ -3,7 +3,7 @@ title: Mail from the command line
 description: List, read and send with the commonty command.
 ---
 
-On macOS and Linux, turn the command on as for [Files](../files/command-line.md), switching on **Mail** under **Services**. Commonty must be open and unlocked.
+On macOS and Linux, turn the command on as for [Files](../files/command-line.md), switching on **Mail** in **Settings**, under **Services**. Commonty must be open and unlocked.
 
 ```
 commonty mail list --unread

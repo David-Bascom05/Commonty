@@ -66,22 +66,49 @@ fn protected_delete_and_purge_preserve_recovery_metadata_and_piece_pins() {
 }
 
 #[cfg(unix)]
-#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
-#[test]
-fn offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources() {
-    let dir=TempDir::new().unwrap();let disks=TempDir::new().unwrap();let out=TempDir::new().unwrap();
-    let (mut c,key)=Client::init(dir.path(),"owner").unwrap();
+fn attach_disks(c:&mut Client,disks:&std::path::Path)->Vec<PathBuf> {
     let mut paths=Vec::new();
     for i in 0..3 {
-        let path=disks.path().join(format!("disk{i}"));
+        let path=disks.join(format!("disk{i}"));
         let authority=Arc::new(DirStore::create_local(&path).unwrap());
-        let socket=disks.path().join(format!("authority{i}.sock"));
+        let socket=disks.join(format!("authority{i}.sock"));
         let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
         std::thread::spawn(move||commonty_storage::retention_rpc::serve_listener(listener,
             vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority,0)))]).unwrap());
         let store=Arc::new(DirStore::remote(&path,&socket,0));
         c.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),store);paths.push(path);
     }
+    paths
+}
+
+#[cfg(unix)]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn offline_export_brings_back_an_empty_folder_and_the_files_after_it() {
+    let dir=TempDir::new().unwrap();let disks=TempDir::new().unwrap();let out=TempDir::new().unwrap();
+    let (mut c,key)=Client::init(dir.path(),"owner").unwrap();
+    let paths=attach_disks(&mut c,disks.path());
+    c.put("A/before",b"one").unwrap();c.make_folder("Work/Empty").unwrap();c.put("Z/after",b"two").unwrap();
+    let report=c.flush().unwrap();
+    assert!(c.protection_status().current_protected,"{report:?}");
+    drop(c);
+    let destination=out.path().join("restored");
+    let count=recovery::export(&paths,&Keys::from_recovery(&key).unwrap(),&destination).unwrap();
+    assert_eq!(count,3);
+    let versions:Vec<PathBuf>=std::fs::read_dir(&destination).unwrap().map(|d|d.unwrap().path()).collect();
+    let bytes=|name:&str|versions.iter().find_map(|v|std::fs::read(v.join(name)).ok());
+    assert_eq!((bytes("A/before"),bytes("Z/after")),(Some(b"one".to_vec()),Some(b"two".to_vec())));
+    let folder=versions.iter().map(|v|v.join("Work/Empty")).find(|p|p.is_dir()).expect("the empty folder");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(),0);
+}
+
+#[cfg(unix)]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources() {
+    let dir=TempDir::new().unwrap();let disks=TempDir::new().unwrap();let out=TempDir::new().unwrap();
+    let (mut c,key)=Client::init(dir.path(),"owner").unwrap();
+    let paths=attach_disks(&mut c,disks.path());
     c.put("folder/file",b"original bytes").unwrap();let report=c.flush().unwrap();
     assert!(c.protection_status().current_protected,"{report:?}");
     c.put("folder/file",b"replacement bytes").unwrap();c.flush().unwrap();

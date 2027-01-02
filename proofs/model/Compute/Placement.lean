@@ -81,13 +81,13 @@ theorem pins_stay_under_cap (cap : Res) (percent : Nat) (asks : List Res) (start
     · next hp => exact of_decide_eq_true hp
     · exact h
 
-/-- So with the fleet's 60%, at least 40% of every box's CPU and memory is
-    never pinned by its owner. -/
-theorem fleet_keeps_forty_percent (cap : Res) (asks : List Res) :
-    cap.cpu * 40 / 100 ≤ cap.cpu - (asks.foldl (pin cap 60) ⟨0, 0⟩).cpu ∧
-    cap.mem * 40 / 100 ≤ cap.mem - (asks.foldl (pin cap 60) ⟨0, 0⟩).mem := by
-  have h := pins_stay_under_cap cap 60 asks ⟨0, 0⟩ (by simp [fits, limit])
-  simp only [fits, limit, show min 60 100 = 60 from rfl] at h
+/-- So with the fleet's 50%, `cap` being all the member's boxes together, at
+    least half of their CPU and memory is never reserved. -/
+theorem half_stays_unreserved (cap : Res) (asks : List Res) :
+    cap.cpu * 50 / 100 ≤ cap.cpu - (asks.foldl (pin cap 50) ⟨0, 0⟩).cpu ∧
+    cap.mem * 50 / 100 ≤ cap.mem - (asks.foldl (pin cap 50) ⟨0, 0⟩).mem := by
+  have h := pins_stay_under_cap cap 50 asks ⟨0, 0⟩ (by simp [fits, limit])
+  simp only [fits, limit, show min 50 100 = 50 from rfl] at h
   omega
 
 /-! ## Chip-in: giving part of an allowance never gives more than it -/

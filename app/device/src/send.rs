@@ -43,11 +43,37 @@ pub struct Sender {
     /// the first wait after a send that failed, in ms (0: core's, doubling
     /// from there as a box away is asked again); tests shorten it
     pub retry_ms: AtomicU64,
+    /// what the last send waited for of its own accord, and what the one
+    /// before it took: tests look at this, not at how fast a disk is
+    #[cfg(test)]
+    pub(crate) paused: Mutex<Paused>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Paused {
+    /// from the burst's first write, for more of it
+    pub burst: Duration,
+    /// and beyond that, for a slow send before it, from its end
+    pub slow: Duration,
+    /// that send's time
+    pub after: Duration,
+    last: Option<(Instant, Duration)>,
 }
 
 impl Sender {
     pub fn status(&self) -> Uploads {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn paused(&self) -> Paused {
+        *self.paused.lock().unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn failures(&self) -> u64 {
+        self.failures.load(Ordering::SeqCst)
     }
 
     /// What the storage just opened said of its newest saves
@@ -150,7 +176,12 @@ impl Device {
                     failed = None;
                     // a slow send (a large catalog, a slow link) is not
                     // followed at once by another
-                    not_before = Instant::now() + (began.elapsed() * 3).min(Duration::from_secs(60));
+                    let took = began.elapsed();
+                    not_before = Instant::now() + (took * 3).min(Duration::from_secs(60));
+                    #[cfg(test)]
+                    {
+                        self.sender.paused.lock().unwrap().last = Some((Instant::now(), took));
+                    }
                     self.sender.set(|s| {
                         s.error = None;
                     });
@@ -270,12 +301,20 @@ impl Device {
     fn gather(&self, writes: &Writes, not_before: Instant) {
         while self.sender.hurry.load(Ordering::SeqCst) == 0 && !crate::hooks::stopping() {
             let w = writes.now();
-            let due = match (w.first, w.last) {
+            let burst = match (w.first, w.last) {
                 (Some(first), Some(last)) => (last + GATHER).min(first + MOST),
                 // saved in an earlier sitting: nothing to wait for
                 _ => Instant::now(),
+            };
+            let due = burst.max(not_before);
+            #[cfg(test)]
+            {
+                let mut paused = self.sender.paused.lock().unwrap();
+                paused.burst = w.first.map(|first| burst - first).unwrap_or_default();
+                let (ended, took) = paused.last.unwrap_or((burst, Duration::ZERO));
+                paused.slow = due.saturating_duration_since(burst.max(ended));
+                paused.after = took;
             }
-            .max(not_before);
             let left = due.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return;
@@ -438,6 +477,14 @@ impl Device {
     /// for at most `most`. Nothing is dropped: what did not go stays, and is
     /// sent after the next unlock. False when something still waits
     pub fn send_before_close(&self, most: Duration) -> bool {
+        crate::hooks::closing(self);
+        if self.sender.status().error.is_none() {
+            let d = self.clone();
+            let _ = crate::reads::within(most, move || {
+                d.give_all_saves();
+                Ok(())
+            });
+        }
         let unsent = || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
         // with the last send failed (offline) there is nothing to wait for
         if !unsent() || self.sender.status().error.is_some() {

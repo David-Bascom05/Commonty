@@ -3,15 +3,19 @@
 //! own storage, sealed like any other; its PIN step is the key store's own
 //! check of the device's Bitwarden keys; its questions reach the window as
 //! events, through the `Shell` the window gives it
+use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::devkey::DEVICE_KEY;
+use commonty_app_device::sitting::OfSitting;
 use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
-use commonty_passwords::vault::{Store, Stored};
+use commonty_passwords::vault::{attachment_of, names, Away, Store, Stored};
 use commonty_passwords::Passwords;
 use commonty_storage::client::{parse_version, show_version, Client};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 /// Where the records live in the member's storage
 pub const FOLDER: &str = ".commonty/passwords/";
@@ -70,8 +74,37 @@ pub(crate) fn locked(dir: &Path) {
     server(dir).locked();
 }
 
+// this device is no longer the account's: what it kept of the passwords made goes
+pub(crate) fn left() {
+    if let Some(p) = SERVER.get() {
+        commonty_passwords::recent::drop_all(p.dir());
+        crate::folders::drop_all(p.dir());
+    }
+}
+
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
+}
+
+/// The shared folders read again, one or all, behind whatever goes on; the
+/// screen and the connected apps are told when something is different
+pub(crate) fn folders_read(d: &Device, one: Option<&Namespace>) {
+    if !d.settings().passwords {
+        return;
+    }
+    let read = match one {
+        Some(ns) => crate::folders::refresh_one(d, ns),
+        None => crate::folders::refresh(d),
+    };
+    match read {
+        Ok(true) => {
+            if let Some(api) = server(&d.dir).api() {
+                api.shared_changed();
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("passwords: the shared folders were not read: {e}"),
+    }
 }
 
 /// The server's host: the window's events and the member's storage
@@ -93,7 +126,7 @@ impl PwHost {
 impl Host for PwHost {
     fn store(&self) -> Option<Arc<dyn Store>> {
         let unlocked = self.with(|d| d.session().is_some())?;
-        unlocked.then(|| Arc::new(DeviceStore(self.0.clone())) as Arc<dyn Store>)
+        unlocked.then(|| Arc::new(DeviceStore(self.0.clone(), Mutex::default())) as Arc<dyn Store>)
     }
 
     fn member(&self) -> Option<(String, String)> {
@@ -117,12 +150,28 @@ impl Host for PwHost {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
     }
 
+    fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
+        Some(Arc::new(crate::folders::Folders(self.0.clone())))
+    }
+
+    fn shared_changed(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-shared'));");
+    }
+
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) {
+        self.with(|d| d.behind("passwords", move |_| work()));
+    }
+
+    fn arrived(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['passwords'] } }));");
+    }
+
     fn icons_on(&self) -> bool {
         self.with(|d| d.settings().passwords_icons).unwrap_or(true)
     }
 
     fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
-        Some(Arc::new(crate::icons::Web))
+        Some(Arc::new(commonty_web::Web::default()))
     }
 
     fn data_dir(&self) -> Option<std::path::PathBuf> {
@@ -130,10 +179,13 @@ impl Host for PwHost {
     }
 }
 
-/// The member's storage, as the server's records see it
-pub struct DeviceStore(Arc<dyn Shell>);
+/// The member's storage, as the server's records see it, and what `fetch` read
+/// and the device could not keep
+pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>);
 
 impl DeviceStore {
+    #[cfg(all(test, unix))]
+    pub(crate) fn new(shell: Arc<dyn Shell>) -> DeviceStore { DeviceStore(shell, Mutex::default()) }
     fn with<R>(&self, f: impl FnOnce(&Device) -> Result<R, String>) -> Result<R, String> {
         let mut f = Some(f);
         let mut out = Err("the device is not there".to_string());
@@ -149,7 +201,38 @@ impl DeviceStore {
 // The records in the member's storage, every one told by its version: a
 // conflict copy's listed name can pass to another copy
 
-fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
+/// Bytes that are not kept on the device, by their version
+type Fetched = BTreeMap<String, Vec<u8>>;
+
+// what is not on this device yet, read (and so kept, storage's `keep_always`)
+// from the boxes; with none that answers it ends at the first
+fn fetch_all(c: &Client) -> Fetched {
+    use commonty_storage::Error;
+    let mut out = Fetched::new();
+    for l in c.list_under(FOLDER).into_iter().filter(|l| !l.path[FOLDER.len()..].starts_with("files/")) {
+        for v in c.heads_of(&l.path).into_iter().filter(|v| v.id == l.version && !c.version_here(v)) {
+            match c.read_version(&v) {
+                Ok(b) if !c.version_here(&v) => {
+                    out.insert(show_version(&v.id), b);
+                }
+                // this one alone: the others are asked for
+                Ok(_) | Err(Error::Tampered(_) | Error::Corrupt(_) | Error::NotUploaded(_) | Error::OnItsWay(_)) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+    out
+}
+
+// the name an earlier version on this device gives a record
+fn known_as(c: &Client, path: &str) -> Option<String> {
+    let mut all = c.versions_of(path);
+    all.retain(|v| !v.deleted && c.version_here(v));
+    all.sort_by_key(|v| std::cmp::Reverse(v.time));
+    all.iter().find_map(|v| serde_json::from_slice::<serde_json::Value>(&c.read_version(v).ok()?).ok()?["name"].as_str().map(str::to_string))
+}
+
+fn read_all(c: &Client, fetched: &Fetched) -> Result<Vec<Stored>, String> {
     let mut out = Vec::new();
     for l in c.list() {
         let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
@@ -158,8 +241,13 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
             continue;
         }
         let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("a record changed while it was read")?;
-        let bytes = c.read_version(&v).map_err(|e| e.to_string())?;
-        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(show_version(&l.version)) });
+        let version = show_version(&l.version);
+        let here = fetched.get(&version).cloned().or_else(|| c.version_here(&v).then(|| c.read_version(&v).ok()).flatten());
+        if c.is_revoked() {
+            return Err("locked".into());
+        }
+        let away = here.is_none().then(|| Away { name: known_as(c, &l.path), at: l.time as i64 * 1000 });
+        out.push(Stored { name: rest.to_string(), bytes: here.unwrap_or_default(), conflict: l.conflict.then(|| written_by(&l.name)), version: Some(version), away });
     }
     Ok(out)
 }
@@ -175,6 +263,32 @@ fn write_on(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -
     let v = c.put_on(&path(name)?, bytes, on).map_err(|e| e.to_string())?;
     c.save().map_err(|e| e.to_string())?;
     Ok(show_version(&v))
+}
+
+fn write_joined(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<String, String> {
+    let on = made_from.map(|v| parse_version(v).ok_or("not a version")).transpose()?;
+    let v = c.put_over(&path(name)?, bytes, on, &[parse_version(with).ok_or("not a version")?]).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())?;
+    Ok(show_version(&v))
+}
+
+// a file's versions before the ones there are now, those that can be read
+fn earlier_of(c: &Client, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+    let p = path(name)?;
+    let now: Vec<_> = c.heads_of(&p).iter().map(|v| v.id).collect();
+    let mut all = c.versions_of(&p);
+    all.retain(|v| !v.deleted && !now.contains(&v.id) && !c.is_forgotten(v.id));
+    all.sort_by_key(|v| std::cmp::Reverse((v.time, v.id.seq)));
+    let mut out = Vec::new();
+    for v in all.into_iter().take(most) {
+        match c.read_version(&v) {
+            Ok(b) => out.push((show_version(&v.id), v.time as i64 * 1000, b)),
+            // no box answers: what is here is shown
+            Err(_) if !c.version_here(&v) => {}
+            Err(e) => eprintln!("an earlier version of {p} does not read: {e}"),
+        }
+    }
+    Ok(out)
 }
 
 fn delete_one(c: &mut Client, name: &str, version: &str) -> Result<bool, String> {
@@ -214,11 +328,30 @@ fn path(name: &str) -> Result<String, String> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        self.with(|d| d.with_client(read_all))
+        let fetched = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        self.with(|d| d.with_client(|c| read_all(c, &fetched)))
+    }
+
+    fn fetch(&self) {
+        if let Ok(f) = self.with(|d| d.with_client(|c| Ok(fetch_all(c)))) {
+            *self.1.lock().unwrap_or_else(|e| e.into_inner()) = f;
+        }
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
         self.with(|d| d.by("passwords").with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+    }
+
+    fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_joined(c, name, bytes, made_from, with))).map(Some)
+    }
+
+    fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+        self.with(|d| d.with_client(|c| earlier_of(c, name, most)))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        path(name).is_ok_and(|p| self.with(|d| d.with_client(|c| Ok(!c.heads_of(&p).is_empty()))) == Ok(true))
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
@@ -289,6 +422,121 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     }
 }
 
+// after any sync: records that were away are asked for again, behind everything
+pub(crate) fn bring_away(device: &Device) {
+    let dir = device.dir.clone();
+    if server(&dir).api().is_some_and(|a| a.has_away()) {
+        device.behind("passwords", move |_| synced(&dir));
+    }
+}
+
+// The files of attachments no entry names any more, and since when this device
+// knows it, in this sitting: a lock forgets it, and the next one begins anew
+#[derive(Default)]
+struct Unnamed(BTreeMap<String, Instant>);
+impl OfSitting for Unnamed {
+    const APP: &'static str = "passwords";
+}
+
+// An entry goes at once, its attachments' files only later: another device may
+// have put it back, or changed it, without this one having heard. So a file
+// goes after a sync that began when nothing named it any more, in which the
+// boxes answered and every other device's files were read (`heard`), and
+// nothing names it still. Until then it stays, and is looked at again after
+// the next sync: nobody is told, nothing waits
+pub(crate) fn let_files_go(device: &Device) {
+    device.behind("passwords", |s| {
+        let d = s.device();
+        let heard = d.heard_whole();
+        // out of the memory while it is worked on: the storage takes its time
+        let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
+        let known = &mut noted;
+        // nothing to write, most of the time: looked at on a copy. What is only
+        // on a box is read here too, where nobody waits for it
+        if d.with_client(|c| Ok(look_for_unnamed(c, known, heard, true) && entries_read(c))) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(|c| drop_unnamed(c, known, heard)) {
+                eprintln!("attachments nothing names stay for now: {e}");
+            }
+        }
+        s.memory(|u: &mut Unnamed| u.0 = noted);
+    });
+}
+
+// Whether every version of every entry could be read, and so is on this device
+fn entries_read(c: &Client) -> bool {
+    c.list_under(&format!("{FOLDER}items/")).iter().flat_map(|l| c.heads_of(&l.path)).all(|v| c.read_version(&v).is_ok())
+}
+
+// Notes what is not named now; whether any of it may go. Boxes are asked only
+// with `ask`; what is not read counts as naming a file
+fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>, ask: bool) -> bool {
+    let now = Instant::now();
+    let files: BTreeSet<String> = c.list_under(&format!("{FOLDER}files/")).into_iter().map(|l| l.path).collect();
+    let unnamed: BTreeSet<String> = files.into_iter().filter(|p| was_named(c, p, ask)).collect();
+    known.retain(|p, _| unnamed.contains(p));
+    for p in unnamed {
+        known.entry(p).or_insert(now);
+    }
+    known.values().any(|since| heard.is_some_and(|h| *since < h))
+}
+
+// Whether the entry this file belongs to named it once and does not now. A
+// file that none ever named is on its way in: its entry lists it once it is there
+fn was_named(c: &Client, file: &str, ask: bool) -> bool {
+    let Some((item, att)) = file.strip_prefix(FOLDER).and_then(attachment_of) else { return false };
+    let entry = format!("{FOLDER}items/{item}.json");
+    let now = c.heads_of(&entry);
+    let names = |v: &_| (ask || c.version_here(v)).then(|| c.read_version(v).ok()).flatten().and_then(|b| names(&b, att));
+    if now.iter().any(|v| names(v) != Some(false)) {
+        return false;
+    }
+    let before = c.versions_of(&entry);
+    if now.is_empty() { !before.is_empty() } else { before.iter().any(|v| !v.deleted && names(v) == Some(true)) }
+}
+
+fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>) -> Result<(), String> {
+    if !look_for_unnamed(c, known, heard, false) {
+        return Ok(());
+    }
+    // every version of every entry, Trash and conflict copies too: one that
+    // cannot be read may name any of them
+    let mut entries = Vec::new();
+    for l in c.list_under(&format!("{FOLDER}items/")) {
+        let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("an entry changed while it was read")?;
+        // a save would wait for the box
+        if !c.version_here(&v) {
+            return Err("an entry is not on this device".into());
+        }
+        entries.push(c.read_version(&v).map_err(|e| e.to_string())?);
+    }
+    for file in known.iter().filter(|(_, since)| heard.is_some_and(|h| **since < h)).map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+        let Some((_, att)) = file.strip_prefix(FOLDER).and_then(attachment_of) else { continue };
+        if entries.iter().all(|e| names(e, att) == Some(false)) {
+            for v in c.heads_of(&file) {
+                c.delete_version(&file, v.id).map_err(|e| e.to_string())?;
+            }
+            known.remove(&file);
+        }
+    }
+    c.save().map_err(|e| e.to_string())
+}
+
+// Trash, and the passwords made before, are looked through behind the window,
+// which waits for none of it: what is new there is noted, what was there for
+// its 30 days goes. By a confirmed
+// time alone: offline or with a clock that is off, neither, until the next look
+fn look_through(device: &Device) {
+    let dir = device.dir.clone();
+    device.behind("passwords", move |s| {
+        let Some(api) = server(&dir).api().filter(|a| a.has_trash() || commonty_passwords::recent::any(&dir)) else { return };
+        if let Some(now) = s.device().confirmed_now() {
+            let now = i64::try_from(now * 1000).unwrap_or(0);
+            api.empty_trash(now);
+            api.age_made(&dir, now);
+        }
+    });
+}
+
 /// What Passwords adds to the device: its settings and screen actions, its unlock
 pub trait PasswordsExt {
     /// Settings, Passwords (docs/design/passwords.md): what this device's
@@ -300,38 +548,145 @@ pub trait PasswordsExt {
     /// read under the PIN (None the first time, before any were made)
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>;
     /// The Passwords screen opened with the PIN (the lock card over the page)
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String>;
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String>;
     /// A Bitwarden app's sign-in approved in the window: the check runs
     /// every time, whether or not Passwords is already open
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String>;
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String>;
+}
+
+/// What the person gave at the PIN step
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said<'a> {
+    pub pin: Option<&'a str>,
+    /// the PIN they had before, asked for by `Opened::Asks`
+    pub earlier: Option<&'a str>,
+    /// or: go on without what is kept under it
+    pub without: bool,
+}
+
+/// What came of the PIN step
+#[derive(Debug, Clone, Copy)]
+pub enum Opened {
+    /// open, as it was left
+    AsItWas,
+    /// open, with this device's Bitwarden keys made anew: those kept could not
+    /// be opened, and this went with them
+    Renewed(Sealed),
+    /// Not open, and nothing changed: these would go. `earlier`: the PIN the
+    /// person had before opens them, else nothing does any more
+    Asks { sealed: Sealed, earlier: bool },
+}
+
+/// What is on this device alone, sealed with its Bitwarden keys
+#[derive(Debug, Clone, Copy)]
+pub struct Sealed {
+    /// unfinished entries; none where they cannot be counted
+    pub unfinished: Option<usize>,
+    /// passwords made lately
+    pub made: bool,
+}
+
+impl Sealed {
+    fn on(dir: &Path) -> Sealed {
+        let unfinished = commonty_passwords::draft::held(dir).inspect_err(|e| eprintln!("unfinished entries cannot be read: {e}")).ok();
+        Sealed { unfinished, made: commonty_passwords::recent::any(dir) }
+    }
+    fn any(&self) -> bool {
+        self.unfinished != Some(0) || self.made
+    }
+    fn say(&self) -> serde_json::Value {
+        serde_json::json!({ "unfinished": self.unfinished, "made": self.made })
+    }
+}
+
+// The PIN step around the server's `open`, which is given the check and the
+// keeping of keys. Nothing sealed with keys the PIN does not open is dropped
+// before the person has chosen that
+fn pin_step(d: &Device, said: &Said, open: impl FnOnce(&Passwords, &mut dyn FnMut() -> Result<Option<Vec<u8>>, String>, &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<bool, String>) -> Result<Opened, String> {
+    use commonty_app_device::devkey::keep_passwords_keys;
+    let (store, dir, p) = (d.store.as_ref(), &d.dir, server(&d.dir));
+    let pin = said.pin.filter(|p| !p.is_empty());
+    let (mut asks, mut goes) = (None, None);
+    let mut check = || {
+        let own = check_in(store, dir, DEVICE_KEY, pin)?;
+        let mut earlier = matches!(own, Own::Shut);
+        if let Own::Keys(k) = own {
+            return Ok(Some(k));
+        }
+        // open: the keys it is open with are kept again, and nothing is lost
+        if p.api().is_some_and(|a| a.is_open()) {
+            return Ok(None);
+        }
+        if let Some(e) = said.earlier.filter(|e| earlier && !e.is_empty()) {
+            if Some(e) == pin {
+                return Err("that is the PIN you have now: enter the one before it".to_string());
+            }
+            match store.get(commonty_passwords::KEY_NAME, Some(e)) {
+                Ok(Some(k)) => {
+                    keep_passwords_keys(store, dir, &k, pin)?;
+                    return Ok(Some(k.to_vec()));
+                }
+                Ok(None) | Err(commonty_app_keystore::Error::Gone) => earlier = false,
+                Err(commonty_app_keystore::Error::Refused) => return Err("that is not the PIN they were kept under".into()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let sealed = Sealed::on(dir);
+        if sealed.any() && !said.without {
+            asks = Some(Opened::Asks { sealed, earlier });
+            return Err("what is kept here is asked about first".into());
+        }
+        if sealed.any() || !matches!(own, Own::None) {
+            goes = Some(sealed);
+        }
+        Ok(None)
+    };
+    let done = open(p, &mut check, &mut |keys| keep_passwords_keys(store, dir, keys, pin));
+    if let Some(a) = asks {
+        return Ok(a);
+    }
+    // once the new keys are kept
+    Ok(match goes.filter(|_| done == Ok(true)) {
+        Some(sealed) => {
+            commonty_passwords::draft::drop_all(dir);
+            commonty_passwords::recent::drop_all(dir);
+            Opened::Renewed(sealed)
+        }
+        None => done.map(|_| Opened::AsItWas)?,
+    })
 }
 
 impl PasswordsExt for Device {
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-        check_in(self.store.as_ref(), DEVICE_KEY, pin)
+        Ok(match check_in(self.store.as_ref(), &self.dir, DEVICE_KEY, pin)? {
+            Own::Keys(k) => Some(k),
+            _ => None,
+        })
     }
 
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String> {
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Open your passwords")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        server(&self.dir).unlock(
-            minutes,
-            || self.passwords_check(pin),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        let opened = pin_step(self, said, |p, check, keep| p.unlock(minutes, check, keep))?;
+        if matches!(opened, Opened::Asks { .. }) {
+            return Ok(opened);
+        }
+        // those of the passwords made too long ago go, when they are read
+        let dir = self.dir.clone();
+        self.behind("passwords", move |_| {
+            if let Some(api) = server(&dir).api() {
+                // closed again meanwhile: at the next opening
+                let _ = api.made(&dir, &serde_json::json!({ "do": "madeRead" }));
+            }
+        });
+        look_through(self);
+        Ok(opened)
     }
 
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String> {
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Let a Bitwarden app sign in")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        server(&self.dir).approve(
-            id,
-            minutes,
-            || self.passwords_check(pin),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        pin_step(self, said, |p, check, keep| p.approve(id, minutes, check, keep))
     }
 
     fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -341,21 +696,51 @@ impl PasswordsExt for Device {
             let mut v = serde_json::to_value(p.status()).map_err(|e| e.to_string())?;
             v["on"] = serde_json::json!(on);
             v["minutes"] = serde_json::json!(minutes);
+            v["leaks"] = serde_json::json!(self.settings().passwords_leaks);
             v["icons"] = serde_json::json!(self.settings().passwords_icons);
             v["fingerprintAvailable"] = serde_json::json!(BIOMETRIC.get().is_some_and(|b| b.available()));
             v["fingerprint"] = serde_json::json!(self.settings().passwords_fingerprint);
             Ok(v)
         };
+        let with = |mut v: serde_json::Value, opened: Opened| {
+            match opened {
+                Opened::AsItWas => {}
+                Opened::Renewed(sealed) => v["renewed"] = sealed.say(),
+                Opened::Asks { sealed, earlier } => {
+                    v["asks"] = sealed.say();
+                    v["asks"]["earlier"] = earlier.into();
+                }
+            }
+            Ok(v)
+        };
+        let said = Said { pin: action["pin"].as_str(), earlier: action["earlier"].as_str(), without: action["without"] == true };
         let follow = |p: &Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };
         match action["do"].as_str() {
             Some("status") => view(p, self.settings().passwords),
             Some("turn") => {
                 let on = action["on"].as_bool().ok_or("on or off")?;
+                // unfinished entries are saved first. With some that cannot be, it stays on and says how
+                // many, until the person agrees to lose that many (`lose`)
+                if !on {
+                    let left = match p.api() {
+                        Some(a) => a.save_unfinished(&self.dir)?,
+                        None => commonty_passwords::draft::held(&self.dir)?,
+                    };
+                    if left as u64 > action["lose"].as_u64().unwrap_or(0) {
+                        let mut v = view(p, self.settings().passwords)?;
+                        v["unsaved"] = left.into();
+                        return Ok(v);
+                    }
+                }
                 self.change_settings(|s| s.passwords = on)?;
                 if on {
                     p.start_if_set_up();
                 } else {
                     p.stop();
+                    // unfinished entries are not kept for a Passwords that is off
+                    commonty_passwords::draft::drop_all(&self.dir);
+                    commonty_passwords::recent::drop_all(&self.dir);
+                    crate::folders::forget(self);
                 }
                 follow(p);
                 view(p, on)
@@ -365,19 +750,21 @@ impl PasswordsExt for Device {
             // nothing running
             Some("start") => {
                 if self.settings().passwords {
-                    self.passwords_unlock(action["pin"].as_str())?;
-                    return view(p, true);
+                    let opened = self.passwords_unlock(&said)?;
+                    return with(view(p, true)?, opened);
                 }
                 self.change_settings(|s| s.passwords = true)?;
                 p.start_if_set_up();
                 follow(p);
-                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                let opened = self.passwords_unlock(&said);
+                // nor is it on while the person is asked about what is kept here: their answer turns it on
+                let on = matches!(opened, Ok(Opened::AsItWas | Opened::Renewed(_)));
+                if !on {
                     let _ = self.change_settings(|s| s.passwords = false);
                     p.stop();
                     follow(p);
-                    return Err(e);
                 }
-                view(p, true)
+                with(view(p, on)?, opened?)
             }
             Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
@@ -403,14 +790,22 @@ impl PasswordsExt for Device {
             }
             // the Passwords screen: its unlock, then its reads and writes
             Some("unlock") => {
-                self.passwords_unlock(action["pin"].as_str())?;
-                view(p, true)
+                let opened = self.passwords_unlock(&said)?;
+                with(view(p, true)?, opened)
+            }
+            // which passwords are weak or used twice (checks.rs)
+            Some("checks") => Ok(crate::checks::of(&p.api().ok_or("the app is still starting")?.screen(&serde_json::json!({ "do": "items" }))?)),
+            // which are in a known leak, where the person turned that on: an outside service is asked
+            Some("leaks") if !self.settings().passwords_leaks => Err("looking for leaked passwords is off".into()),
+            Some("leaks") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::checks::leaks_with)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;
-                self.passwords_approve(id, action["pin"].as_str())?;
-                view(p, true)
+                let opened = self.passwords_approve(id, &said)?;
+                with(view(p, true)?, opened)
             }
             Some("refuse") => {
                 let api = p.api().ok_or("the app is still starting")?;
@@ -442,6 +837,31 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
+            Some(what @ ("madeKeep" | "madeUsed" | "madeRead" | "madeClear")) => {
+                let done = p.api().ok_or("the app is still starting")?.made(&self.dir, action)?;
+                if what == "madeKeep" || what == "madeUsed" {
+                    look_through(self);
+                }
+                Ok(done)
+            }
+            Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
+            Some("trash") => {
+                let done = p.api().ok_or("the app is still starting")?.screen(action)?;
+                look_through(self);
+                Ok(done)
+            }
+            // the shared folders themselves, only while Passwords is open like its entries
+            Some("sharedPlaces" | "sharedRefresh" | "sharedNew" | "sharedPeople" | "sharedInvite" | "sharedUninvite") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                if !api.is_open() {
+                    return Err("Passwords is closed".into());
+                }
+                let done = crate::folders::ask(self, action).ok_or("not a request")??;
+                if done["changed"] == true || action["do"] == "sharedNew" {
+                    api.shared_changed();
+                }
+                Ok(done)
+            }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
     }
@@ -451,8 +871,10 @@ impl PasswordsExt for Device {
 /// own key first (the key store's check, under its lockout), so the first
 /// use, before any Passwords keys exist, never takes a PIN unchecked; a
 /// store whose key wants no PIN asks the system for the person. Then the
-/// device's Bitwarden keys, if any were made
-pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+/// device's Bitwarden keys. Where they are known to be under another PIN the
+/// store is not asked for them: it would count one more wrong PIN each time
+pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, dir: &Path, device_key: &str, pin: Option<&str>) -> Result<Own, String> {
+    use commonty_app_keystore::Error;
     if store.needs_pin() {
         let pin = pin.ok_or("enter your PIN")?;
         match store.get(device_key, Some(pin)) {
@@ -460,17 +882,61 @@ pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, p
             Ok(None) => return Err("this device's key is missing: sign in again".into()),
             Err(e) => return Err(e.to_string()),
         }
+        if commonty_app_device::devkey::passwords_shut(dir) {
+            return Ok(Own::Shut);
+        }
     } else {
         store.presence("Open your passwords").map_err(|e| e.to_string())?;
     }
-    let kept = store.get(commonty_passwords::KEY_NAME, pin).map_err(|e| e.to_string())?;
-    Ok(kept.map(|k| k.to_vec()))
+    match store.get(commonty_passwords::KEY_NAME, pin) {
+        Ok(kept) => Ok(kept.map_or(Own::None, |k| Own::Keys(k.to_vec()))),
+        // only where a PIN opens it: elsewhere it is the person who said no
+        Err(Error::Refused) if store.needs_pin() => {
+            commonty_app_device::devkey::passwords_are_shut(dir);
+            Ok(Own::Shut)
+        }
+        Err(Error::Gone) if store.needs_pin() => Ok(Own::Gone),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// This device's Bitwarden keys, as the key store has them (`check_in`)
+#[derive(PartialEq)]
+pub enum Own {
+    None,
+    Keys(Vec<u8>),
+    /// under another PIN than the device's
+    Shut,
+    /// kept, and nothing opens them any more
+    Gone,
 }
 
 #[cfg(test)]
 mod tests {
     use commonty_app_keystore::{FileStore, KeyStore};
     use commonty_app_device::devkey::DEVICE_KEY;
+
+    // the device keeps them under the PIN with its own key, by this name
+    #[test]
+    fn the_device_knows_these_keys_by_name() {
+        assert_eq!(commonty_passwords::KEY_NAME, commonty_app_device::devkey::PASSWORDS_KEYS);
+    }
+
+    // and what is sealed with them, which keeps them on the device
+    #[test]
+    fn the_device_knows_what_is_sealed_with_these_keys() {
+        use commonty_app_device::devkey::sealed_with_passwords_keys as sealed;
+        let (d, key) = (tempfile::tempdir().unwrap(), commonty_passwords::crypto::SymKey::new());
+        assert!(!sealed(d.path()));
+        commonty_passwords::draft::keep(d.path(), &key, "new-1", &serde_json::json!({ "name": "Bank" })).unwrap();
+        assert!(sealed(d.path()), "an unfinished entry");
+        commonty_passwords::draft::drop_one(d.path(), &key, "new-1");
+        assert!(!sealed(d.path()), "the folder alone holds nothing");
+        commonty_passwords::recent::keep(d.path(), &key, "a password").unwrap();
+        assert!(sealed(d.path()), "a password made lately");
+        commonty_passwords::recent::drop_all(d.path());
+        assert!(!sealed(d.path()));
+    }
 
     // security review, 2026-12-20: on first use (no Passwords keys yet) a
     // wrong PIN is refused, checked on the device's own key; the right one
@@ -481,14 +947,14 @@ mod tests {
         let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
-        assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
-        assert!(super::check_in(&store, DEVICE_KEY, None).is_err(), "no PIN");
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap(), None);
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, None).is_err(), "no PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::None));
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::Keys(b"keys".to_vec())));
         // a device whose own key is gone is never taken as a first use
         let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
-        assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
+        assert!(super::check_in(&empty, dir.path(), DEVICE_KEY, Some("123456")).is_err());
     }
 
     struct Reader { works: bool, there: bool, asked: std::sync::atomic::AtomicUsize }
@@ -530,8 +996,8 @@ mod tests {
     use commonty_storage::boxes::MemStore;
     use commonty_storage::catalog::BoxRec;
     use commonty_storage::client::{finish_join, request_join};
-    use serde_json::{json, Value};
     use std::sync::Mutex;
+    use serde_json::{json, Value};
 
     // a device's own storage, as DeviceStore reaches it
     struct Mine(Mutex<Client>);
@@ -547,7 +1013,8 @@ mod tests {
 
     impl Store for Mine {
         fn load(&self) -> Result<Vec<Stored>, String> {
-            read_all(&self.c())
+            let c = self.c();
+            read_all(&c, &fetch_all(&c))
         }
         fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
             let mut c = self.c();
@@ -561,6 +1028,12 @@ mod tests {
         }
         fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
             write_on(&mut self.c(), name, bytes, made_from).map(Some)
+        }
+        fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+            write_joined(&mut self.c(), name, bytes, made_from, with).map(Some)
+        }
+        fn earlier(&self, name: &str, most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+            earlier_of(&self.c(), name, most)
         }
         fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
             delete_one(&mut self.c(), name, version)
@@ -668,7 +1141,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let d = alone(tmp.path());
             d.unlock(Some(PIN)).unwrap();
-            let s = super::DeviceStore(Arc::new(One(d.clone())));
+            let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
             s.put("items/old", b"old").unwrap();
             let held = |s: &super::DeviceStore| ["items/old", "items/a", "items/b", "items/c"].map(|n| s.get(n).is_ok());
             let full = Arc::new(commonty_storage::boxes::Faults::default());
@@ -686,6 +1159,11 @@ mod tests {
 
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Mine, Mine) {
+        let (a, b, _) = two_and_boxes(dir);
+        (a, b)
+    }
+
+    fn two_and_boxes(dir: &Path) -> (Mine, Mine, Vec<Arc<MemStore>>) {
         let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
         let attach = |c: &mut Client| {
             for (i, b) in boxes.iter().enumerate() {
@@ -703,7 +1181,7 @@ mod tests {
         attach(&mut b);
         b.sync().unwrap();
         a.sync().unwrap();
-        (Mine(Mutex::new(a)), Mine(Mutex::new(b)))
+        (Mine(Mutex::new(a)), Mine(Mutex::new(b)), boxes)
     }
 
     fn login(password: &str) -> Value {
@@ -722,6 +1200,92 @@ mod tests {
 
     fn shown(s: &Mine) -> Vec<String> {
         logins(s).into_keys().collect()
+    }
+
+    // Two devices change one login while apart: each part is chosen, passkeys
+    // and attachments of both are kept, both devices end with that one, and
+    // what was not chosen is still there to be taken back
+    #[test]
+    fn two_versions_are_made_into_one_and_neither_is_lost() {
+        use commonty_passwords::versions::Choice;
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        a.sync();
+        b.sync();
+        let key = |id: &str, n: u32| json!({ "credentialId": id, "keyValue": "made-up", "rpId": "bank.example", "counter": n.to_string() });
+        let on = |d: &Mine, password: &str, user: &str, keys: Value, att: &str| {
+            let mut v = Vault::load(d).unwrap();
+            v.update(d, &id, json!({ "type": 1, "name": "Bank", "login": { "username": user, "password": password, "fido2Credentials": keys } }), None).unwrap();
+            v.add_attachment(d, &id, &att.repeat(32), &format!("{att}.txt"), att.as_bytes()).unwrap();
+        };
+        on(&a, "laptop's", "ana", json!([key("k1", 7), key("k2", 0)]), "a");
+        on(&b, "phone's", "ana@new", json!([key("k1", 9), key("k3", 0)]), "b");
+        for d in [&a, &b, &a] { d.sync(); }
+        let mut v = Vault::load(&a).unwrap();
+        let copy = v.copies.keys().next().unwrap().clone();
+        // an attachment only the second version lists opens from it
+        let att = attachments(&v.copies[&copy].record)[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(v.attachment(&a, &copy, &att).unwrap().1, &att.as_bytes()[..1]);
+        let c = v.compare(&a, &copy, None).unwrap();
+        assert_eq!(c["differs"], json!(["login.password", "login.username"]));
+        assert_eq!((c["passkeys"].as_array().unwrap().len(), c["attachments"].as_array().unwrap().len()), (3, 2));
+        assert_eq!(c["other"]["name"], "Bank");
+        let (now, other) = (c["now"]["login"].clone(), c["other"]["login"].clone());
+        let one = v.settle(&a, &copy, None, &Choice { take: ["login.username".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!((&one["login"]["password"], &one["login"]["username"]), (&now["password"], &other["username"]));
+        assert_eq!(one["passwordHistory"][0]["password"], other["password"]);
+        assert!(one["login"]["fido2Credentials"].as_array().unwrap().iter().any(|k| k["credentialId"] == "k1" && k["counter"] == "9"), "the higher count");
+        for d in [&a, &b] { d.sync(); }
+        for d in [&a, &b] {
+            let v = Vault::load(d).unwrap();
+            assert!(v.copies.is_empty(), "nothing is left to choose");
+            assert_eq!(v.items[&id], one);
+            for att in attachments(&one) {
+                v.attachment(d, &id, att["id"].as_str().unwrap()).unwrap();
+            }
+        }
+        // the one not chosen is among the earlier ones, and can be put back whole
+        let mut v = Vault::load(&b).unwrap();
+        let before = v.earlier(&b, &id).unwrap();
+        let (version, ..) = before.iter().find(|(.., r)| r["login"]["password"] == other["password"]).expect("kept in the history");
+        let back = v.settle(&b, &id, Some(version), &Choice { take: ["login.password".to_string()].into(), ..Default::default() }).unwrap();
+        assert_eq!(back["login"]["password"], other["password"]);
+        // settled on what is not there any more: refused, nothing written
+        assert_eq!(v.compare(&b, &copy, None), Err(VaultError::NotFound));
+    }
+
+    // Entries written on the phone, and the boxes away before the laptop read
+    // them all: what was read opens, what was not is named, and after one look
+    // with the boxes there everything opens without them
+    #[test]
+    fn what_was_read_once_opens_with_the_boxes_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, boxes) = two_and_boxes(tmp.path());
+        a.c().keep_always = commonty_app_device::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
+        let away = |on| boxes.iter().for_each(|b| b.offline.store(on, std::sync::atomic::Ordering::SeqCst));
+        let mut phone = Vault::load(&b).unwrap();
+        let bank = phone.create(&b, login("one")).unwrap()["id"].as_str().unwrap().to_string();
+        b.sync();
+        a.sync();
+        // what is on this device alone
+        let here = || read_all(&a.c(), &Fetched::new()).unwrap();
+        assert!(fetch_all(&a.c()).is_empty(), "kept by the device itself");
+        phone.update(&b, &bank, login("two"), None).unwrap();
+        phone.create(&b, json!({ "type": 1, "name": "Shop", "login": { "password": "three" } })).unwrap();
+        b.sync();
+        a.sync();
+        away(true);
+        let waiting = here();
+        let named: Vec<_> = waiting.iter().filter_map(|s| s.away.as_ref()).map(|a| a.name.as_deref()).collect();
+        assert_eq!(named.len(), 2);
+        assert!(named.contains(&Some("Bank")) && named.contains(&None), "by the version read before: {named:?}");
+        assert!(fetch_all(&a.c()).is_empty() && Vault::load(&a).is_ok(), "nothing comes, and it opens");
+        away(false);
+        fetch_all(&a.c());
+        away(true);
+        assert!(here().iter().all(|s| s.away.is_none()));
+        assert_eq!(shown(&a), ["three", "two"]);
     }
 
     // the laptop's login, and beside it two the phone saved on the same one
@@ -804,6 +1368,258 @@ mod tests {
         assert_eq!(shown(&a), ["laptop", "phone two"]);
     }
 
+    // Passwords opened by the person looks through Trash: what is there for 100
+    // days stays, and goes 30 days after that first look; so does what is moved
+    // there now, noted at once. And when the passwords made on this device go
+    #[cfg(unix)]
+    #[test]
+    fn opening_passwords_looks_through_trash() {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::{alone, told_the_time, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        drop(alone(tmp.path()));
+        let service = Arc::new(std::sync::Mutex::new(Some(0)));
+        let d = told_the_time(tmp.path(), service.clone());
+        d.unlock(Some(PIN)).unwrap();
+        let shell = Arc::new(One(d.clone()));
+        super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
+        super::unlocked(&d.dir); // what the device's hook does
+        let s = super::DeviceStore(shell, Default::default());
+        turning_off_loses_nothing_unasked(&d, &s);
+        let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
+        let id = "00000001-0000-4000-8000-000000000000";
+        s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": "old", "revisionDate": ago(100), "deletedDate": ago(100) }).to_string().as_bytes()).unwrap();
+        let wait = |what: &str, is: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !is() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+        wait("noted", &|| notes(&s) == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.len(), 1);
+        let new = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "new" } })).unwrap()["id"].clone();
+        d.passwords(&json!({ "do": "trash", "id": new })).unwrap();
+        wait("the new one noted", &|| notes(&s) == 2);
+        notes_age(&s, 31);
+        // the service does not answer; the clock is 40 days ahead, six years
+        // behind, five minutes off: the old one is still there, nothing noted
+        let more = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "more" } })).unwrap()["id"].clone();
+        *service.lock().unwrap() = None;
+        d.passwords(&json!({ "do": "trash", "id": more })).unwrap();
+        for ahead in [None, Some(-40 * 86_400), Some(6 * 365 * 86_400), Some(300)] {
+            *service.lock().unwrap() = ahead;
+            assert_eq!(d.confirmed_now(), None);
+            super::synced(&d.dir);
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!((Vault::load(&s).unwrap().items.len(), notes(&s)), (3, 2), "{ahead:?}");
+        }
+        d.passwords(&json!({ "do": "purge", "id": more })).unwrap();
+        *service.lock().unwrap() = Some(2);
+        super::synced(&d.dir);
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+        wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
+
+        // what is kept of the passwords made goes when the device leaves the
+        // account, and when Passwords is turned off on it; a lock leaves it
+        use commonty_app_device::hooks::Service;
+        let made = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len();
+        let file = d.dir.join("passwords-made");
+        // a clock 40 days ahead, or no answer, takes none of them; noted at the
+        // first confirmed time
+        let seen = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"][0]["seen"].is_i64();
+        for ahead in [None, Some(-40 * 86_400)] {
+            *service.lock().unwrap() = ahead;
+            d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!((made(), seen()), (1, false), "{ahead:?}");
+        }
+        *service.lock().unwrap() = Some(0);
+        d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+        wait("the password noted", &seen);
+        for ends in [&|| crate::Passwords.revoked(&d), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+            d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+            super::locked(&d.dir);
+            assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
+            super::unlocked(&d.dir);
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+            assert_eq!(made(), 1);
+            ends();
+            assert!(!file.exists());
+        }
+    }
+
+    // turned off with unfinished entries: saved first; what cannot be is
+    // counted, and stays, until the person agrees to lose it. Part of the test
+    // above: the process has one Passwords, on one device
+    #[cfg(unix)]
+    fn turning_off_loses_nothing_unasked(d: &commonty_app_device::device::Device, s: &dyn Store) {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::PIN;
+        let ask = |a: Value| d.passwords(&a).unwrap();
+        ask(json!({ "do": "start", "pin": PIN }));
+        let bank = ask(json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "made-up-1" } } }));
+        let mut typed = bank.clone();
+        typed["login"]["password"] = "made-up-2".into();
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        ask(json!({ "do": "draftKeep", "name": "new-1", "item": { "type": 2, "name": "", "notes": "typed, never named" } }));
+        // closed: they cannot be saved now, nor are they lost
+        ask(json!({ "do": "close" }));
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (Some(2), Some(true), true));
+        // fewer agreed to than there are: the same
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["unsaved"], 2);
+        // open: saved, then off
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+        let v = ask(json!({ "do": "turn", "on": false }));
+        assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (None, Some(false), false));
+        let kept = Vault::load(s).unwrap().items;
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["login"]["password"], "made-up-2");
+        assert_eq!(kept[bank["id"].as_str().unwrap()]["passwordHistory"][0]["password"], "made-up-1");
+        assert!(kept.values().any(|r| r["name"] == "New item" && r["notes"] == "typed, never named"));
+        // one that cannot be saved, for the entry was changed since and the draft,
+        // kept before drafts said so, names no version it was made from: said,
+        // and gone only once the person agrees
+        ask(json!({ "do": "start", "pin": PIN }));
+        assert!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().is_empty());
+        typed["revisionDate"] = "2020-01-01T00:00:00.000Z".into();
+        typed.as_object_mut().unwrap().remove("version");
+        ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
+        assert_eq!(ask(json!({ "do": "turn", "on": false }))["unsaved"], 1);
+        assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
+        assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
+        for id in kept.keys() {
+            ask(json!({ "do": "purge", "id": id }));
+        }
+        ask(json!({ "do": "close" }));
+    }
+
+    const DAY: i64 = 86_400_000;
+    use commonty_passwords::vault::now_ms as now;
+
+    #[cfg(unix)]
+    fn notes(s: &dyn Store) -> usize {
+        s.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")).count()
+    }
+
+    // as if `days` had passed since what is in Trash was first seen
+    fn notes_age(s: &dyn Store, days: i64) {
+        for f in s.load().unwrap().iter().filter(|f| f.name.starts_with("trash/")) {
+            let mut v: Value = serde_json::from_slice(&f.bytes).unwrap();
+            for n in v["seen"].as_array_mut().unwrap() {
+                n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+            }
+            s.put(&f.name, v.to_string().as_bytes()).unwrap();
+        }
+    }
+
+    // Two devices look at once: no conflict, and both name the same day. A
+    // device with an older version, which writes the entry but no note, does
+    // not make it go sooner
+    #[test]
+    fn two_devices_name_one_day_and_an_older_one_never_hurries_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        let name = format!("items/{id}.json");
+        let mut r: Value = serde_json::from_slice(&a.get(&name).unwrap()).unwrap();
+        for f in ["creationDate", "revisionDate", "deletedDate"] {
+            r[f] = commonty_passwords::vault::iso(now() - 100 * DAY).into();
+        }
+        a.put(&name, r.to_string().as_bytes()).unwrap();
+        let both = || for d in [&a, &b, &a, &b] { d.sync(); };
+        both();
+        for d in [&a, &b] {
+            let mut v = Vault::load(d).unwrap();
+            v.note_trash(d, now()).unwrap();
+            assert!(v.long_in_trash(now()).is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        both();
+        let day = |d: &Mine| Vault::load(d).unwrap().goes_at(&id).unwrap();
+        assert_eq!(day(&a), day(&b));
+        assert!(a.load().unwrap().iter().chain(&b.load().unwrap()).all(|s| s.conflict.is_none()));
+        notes_age(&a, 29);
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash(now()).is_empty());
+        notes_age(&a, 2);
+        both();
+        assert_eq!(Vault::load(&b).unwrap().long_in_trash(now()), std::slice::from_ref(&id));
+        // the older version takes it out and in again on the phone: new days
+        for on in [false, true] {
+            Vault::load(&b).unwrap().trash(&b, &id, on).unwrap();
+        }
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash(now()).is_empty());
+        assert!(day(&a) > now() + 29 * DAY);
+    }
+
+    // Two versions of one entry, both long in Trash: neither goes by itself.
+    // The person deletes one; the days of the other begin then
+    #[test]
+    fn a_conflict_copy_goes_only_by_a_persons_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        // noted by both before the two changes meet
+        for (d, password) in [(&a, "laptop"), (&b, "phone")] {
+            let mut v = Vault::load(d).unwrap();
+            let mut r = v.items[&id].clone();
+            r["login"]["password"] = password.into();
+            v.update(d, &id, r, None).unwrap();
+            v.note_trash(d, now()).unwrap();
+        }
+        for d in [&a, &b, &a, &b] { d.sync(); }
+        notes_age(&a, 40);
+        let v = Vault::load(&a).unwrap();
+        assert_eq!((v.items.len(), v.copies.len()), (1, 1));
+        assert!(v.goes_at(&id).is_none() && v.long_in_trash(now()).is_empty());
+        Vault::load(&a).unwrap().note_trash(&a, now()).unwrap();
+        for mine in [true, false] {
+            let mut v = Vault::load(&a).unwrap();
+            let which = if mine { v.copies.keys().next().unwrap().clone() } else { id.clone() };
+            v.purge(&a, &which).unwrap();
+            let mut left = Vault::load(&a).unwrap();
+            assert_eq!(left.all_items().len(), usize::from(mine));
+            left.note_trash(&a, now()).unwrap();
+            assert!(left.long_in_trash(now()).is_empty(), "noted anew, its own date is of today");
+        }
+    }
+
+    // An entry long in Trash that the phone took out again, while this device
+    // was away and empties its Trash: it stays, on both
+    #[test]
+    fn an_entry_taken_out_of_trash_elsewhere_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        Vault::load(&b).unwrap().trash(&b, &id, false).unwrap();
+        b.sync();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        for d in [&a, &b, &a, &b] {
+            d.sync();
+        }
+        for d in [&a, &b] {
+            let left = Vault::load(d).unwrap().all_items();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].0["login"]["password"], "first");
+            assert!(left[0].0["deletedDate"].is_null());
+        }
+    }
+
     // An edit made on what was read, after the phone's came in: both are there
     #[test]
     fn a_late_edit_goes_beside_what_it_did_not_see() {
@@ -825,32 +1641,228 @@ mod tests {
         assert_eq!(shown(&a), ["laptop again", "phone"]);
     }
 
-    // An item deleted while a copy of it stays: the copy's files stay too
+    // an entry with one attachment, there on both devices; its id and the file's name
+    fn with_a_deed(a: &Mine, b: &Mine) -> (String, String) {
+        let mut v = Vault::load(a).unwrap();
+        let id = v.create(a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(a, &id, &att, "deed.pdf", b"the deed").unwrap();
+        a.sync();
+        b.sync();
+        (id.clone(), format!("files/{id}/{att}"))
+    }
+
+    // a device's sitting: what it knows to be unnamed, and its syncs, each
+    // followed by the look at the files, as in the app
+    struct Sitting<'a>(&'a Mine, BTreeMap<String, Instant>, Option<Instant>);
+    impl Sitting<'_> {
+        fn sync(&mut self) {
+            let began = Instant::now();
+            if self.0.c().sync().unwrap().whole {
+                self.2 = Some(began);
+            }
+            self.look().unwrap();
+        }
+        fn look(&mut self) -> Result<(), String> {
+            let ready = {
+                let c = self.0.c();
+                look_for_unnamed(&c, &mut self.1, self.2, true) && entries_read(&c)
+            };
+            if ready { drop_unnamed(&mut self.0.c(), &mut self.1, self.2) } else { Ok(()) }
+        }
+    }
+
+    // An entry deleted for good is gone at once; its file only after a sync
+    // that began later. One the phone put back meanwhile, before it had heard
+    // of the deletion or after, has its attachment still
+    #[test]
+    fn an_attachment_stays_while_any_device_names_it() {
+        for back in ["never", "before it heard", "after it heard"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let mut screen = Vault::load(&a).unwrap();
+            screen.trash(&a, &id, true).unwrap();
+            a.sync();
+            b.sync();
+            let mut phone = Vault::load(&b).unwrap();
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            here.sync();
+            Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+            assert!(Vault::load(&a).unwrap().all_items().is_empty(), "gone for the person at once");
+            here.look().unwrap();
+            assert_eq!(a.get(&file).unwrap(), b"the deed", "a sync from before it was let go is none ({back})");
+            if back == "after it heard" {
+                a.sync();
+                b.sync();
+            }
+            if back != "never" {
+                // from its screen, which shows the entry still
+                phone.trash(&b, &id, false).unwrap();
+            }
+            b.sync();
+            for _ in 0..3 {
+                here.sync();
+                b.sync();
+            }
+            for d in [&a, &b] {
+                let left = Vault::load(d).unwrap();
+                if back == "never" {
+                    assert!(left.all_items().is_empty() && d.get(&file).is_err());
+                } else {
+                    let att = file.rsplit('/').next().unwrap();
+                    assert_eq!(left.attachment(d, &id, att).unwrap().1, b"the deed", "{back}");
+                }
+            }
+        }
+    }
+
+    // A conflict copy names the file: it stays with it, and the last one takes
+    // it along. An entry that cannot be read may name any file
     #[test]
     fn a_file_a_copy_still_names_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = two_devices(tmp.path());
-        let mut v = Vault::load(&a).unwrap();
-        let id = v.create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
-        let att = "ab".repeat(16);
-        v.add_attachment(&a, &id, &att, "deed.pdf", b"the deed").unwrap();
-        a.sync();
-        b.sync();
+        let (id, file) = with_a_deed(&a, &b);
         Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
-        v.update(&a, &id, login("laptop"), None).unwrap();
-        a.sync();
+        Vault::load(&a).unwrap().update(&a, &id, login("laptop"), None).unwrap();
         b.sync();
-        a.sync();
-        let mut v = Vault::load(&a).unwrap();
-        v.purge(&a, &id).unwrap();
-        let left = Vault::load(&a).unwrap().all_items();
-        assert_eq!(left.len(), 1);
-        assert_eq!(attachments(&left[0].0)[0]["id"], att.as_str());
-        assert_eq!(a.get(&format!("files/{id}/{att}")).unwrap(), b"the deed");
-        // the last one takes it along
-        let id = left[0].0["id"].as_str().unwrap().to_string();
+        let mut here = Sitting(&a, BTreeMap::new(), None);
+        here.sync();
         Vault::load(&a).unwrap().purge(&a, &id).unwrap();
-        assert!(a.get(&format!("files/{id}/{att}")).is_err());
+        for _ in 0..3 {
+            here.sync();
+        }
+        let left = Vault::load(&a).unwrap().all_items();
+        assert_eq!((left.len(), &attachments(&left[0].0)[0]["id"]), (1, &json!("ab".repeat(16))));
+        assert_eq!(a.get(&file).unwrap(), b"the deed");
+        let copy = left[0].0["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().purge(&a, &copy).unwrap();
+        let broken = "items/00000001-0000-4000-8000-000000000000.json";
+        a.put(broken, b"{").unwrap();
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert_eq!(a.get(&file).unwrap(), b"the deed", "one entry cannot be read");
+        a.delete(broken).unwrap();
+        here.sync();
+        assert!(a.get(&file).is_err());
+    }
+
+    // An attachment taken off its entry goes in the same way; one the phone's
+    // version still lists stays, and so does one on its way in, which nothing
+    // has listed yet
+    #[test]
+    fn an_attachment_taken_off_goes_when_no_version_lists_it() {
+        for changed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let coming = format!("files/{id}/{}", "cd".repeat(16));
+            a.put(&coming, b"on its way").unwrap();
+            if changed {
+                Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
+            }
+            Vault::load(&a).unwrap().remove_attachment(&a, &id, &"ab".repeat(16)).unwrap();
+            assert!(a.get(&file).is_ok());
+            b.sync();
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            for _ in 0..3 {
+                here.sync();
+            }
+            assert_eq!(a.get(&file).is_ok(), changed);
+            assert_eq!(a.get(&coming).unwrap(), b"on its way");
+        }
+    }
+
+    // In the app: a box that says nothing takes nothing, however often it is
+    // tried, nor does a sync of an earlier sitting; once it answers, the file goes
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_box_lets_no_attachment_go() {
+        use commonty_app_device::testing::{until_whole, with_slow_box};
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
+        let mut v = Vault::load(&s).unwrap();
+        let id = v.create(&s, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        until_whole(&d);
+        let file = format!("files/{id}/{att}");
+        let looked = |what: &str| {
+            super::let_files_go(&d);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(s.get(&file).unwrap(), b"the deed", "{what}");
+        };
+        slow.refuse(Some("index/"));
+        v.purge(&s, &id).unwrap();
+        for _ in 0..3 {
+            looked("not heard");
+            assert!(!d.sync_whole().unwrap());
+        }
+        looked("a silent box");
+        slow.refuse(None);
+        until_whole(&d);
+        let t = Instant::now();
+        while s.get(&file).is_ok() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "it never went");
+            super::let_files_go(&d);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    // Entries that are only on a box which says nothing: a save waits for none
+    // of them, the file stays, and goes once they can be read
+    #[cfg(unix)]
+    #[test]
+    fn a_save_waits_for_no_entry_read_to_let_a_file_go() {
+        use commonty_app_device::testing::{let_go, until_whole, with_slow_box};
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
+        let mut v = Vault::load(&s).unwrap();
+        v.create(&s, login("stays")).unwrap();
+        let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        let file = format!("{}files/{id}/{att}", super::FOLDER);
+        let there = || d.with_client(|c| Ok(c.list_under(&file).len())).unwrap() == 1;
+        v.purge(&s, &id).unwrap();
+        until_whole(&d);
+        super::let_files_go(&d);
+        let noted = || d.this_sitting().unwrap().memory(|u: &mut super::Unnamed| !u.0.is_empty()) == Some(true);
+        let t = Instant::now();
+        while !noted() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the file is not noted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        until_whole(&d);
+        assert!(let_go(&d.dir) > 0 && there());
+        slow.hold();
+        super::let_files_go(&d);
+        let t = Instant::now();
+        while slow.waiting() == 0 {
+            assert!(t.elapsed() < Duration::from_secs(20), "no entry was asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let saver = d.clone();
+        std::thread::spawn(move || tell.send(saver.by("passwords").save_file(&format!("{}items/00000002-0000-4000-8000-000000000000.json", super::FOLDER), b"{}")));
+        // less than the 2 s after which a call to the box is given up
+        let saved = told.recv_timeout(Duration::from_millis(1500));
+        let stayed = there();
+        slow.release();
+        saved.expect("a save waits for the box").unwrap();
+        assert!(stayed);
+        let t = Instant::now();
+        while there() {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never went");
+            until_whole(&d);
+            super::let_files_go(&d);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

@@ -7,12 +7,19 @@ crate: pub mod photos
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_draft
 crate: pub mod photos_fit
+crate: pub mod photos_glance
+crate: pub mod photos_here
 crate: pub mod photos_import
 crate: pub mod photos_mend
+crate: pub mod photos_named
+crate: pub mod photos_on_tv
+crate: pub mod photos_search
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
+crate::map: impl Opened
 crate::map: impl Source for Src
 crate::map: impl Source for World
 crate::map: pub const COPYRIGHT: &str
@@ -22,6 +29,7 @@ crate::map: pub const WORLD_ZOOM: u8
 crate::map: pub fn admins() -> Vec<String>
 crate::map: pub fn glyph(device: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::map: pub fn held(device: &Device) -> u64
+crate::map: pub fn near(lat: f64, lon: f64) -> Option<&'static str>
 crate::map: pub fn planet(device: &Device) -> bool
 crate::map: pub fn recap(device: &Device)
 crate::map: pub fn status(device: &Device) -> Result<serde_json::Value, String>
@@ -46,7 +54,7 @@ crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
 crate::photos: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
-crate::photos: pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String>
+crate::photos: pub fn library_of(device: &Device) -> Result<Arc<Shared>, String>
 crate::photos: pub fn range(header: Option<&str>) -> (u64, u64)
 crate::photos: pub fn read_again(device: &Device)
 crate::photos: pub fn recap(device: &Device)
@@ -58,6 +66,7 @@ crate::photos: pub struct Sending<'a>
 crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::AtomicBool
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
@@ -122,6 +131,14 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn backup_state(&self) -> Res
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, now: i64)
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
+crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
+crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
+crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
+crate::photos_draft: pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String>
+crate::photos_draft: pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String>
+crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
+crate::photos_draft: pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String>
+crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -129,6 +146,14 @@ crate::photos_fit: impl Fitted :: pub fn get(&self, id: &str, size: (u32, u32), 
 crate::photos_fit: impl Fitted :: pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted>
 crate::photos_fit: pub fn from_size((w, h): (u32, u32)) -> Size
 crate::photos_fit: pub struct Fitted
+crate::photos_glance: #[derive(Default)] pub struct Glances
+crate::photos_glance: impl Glances
+crate::photos_glance: impl Glances :: pub fn asked(&self)
+crate::photos_glance: impl Glances :: pub fn make(&self, lib: &Shared, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
+crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
+crate::photos_here: pub fn kept_files(device: &Device, id: &str) -> Result<Option<Vec<String>>, String>
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending
@@ -153,13 +178,27 @@ crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
 crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
-crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool
+crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool
+crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
+crate::photos_on_tv: #[derive(Default)] pub struct TvPhotos
+crate::photos_on_tv: impl TvApp for TvPhotos
+crate::photos_on_tv: impl TvPhotos
+crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
+crate::photos_search: impl OfSitting for Last
+crate::photos_search: impl Query
+crate::photos_search: impl Query :: pub fn finds(&self, i: &Item, town: Option<&str>, albums: &[&str]) -> bool
+crate::photos_search: impl Query :: pub fn of(typed: &str) -> Query
+crate::photos_search: pub fn albums_of(albums: &[(String, String, Vec<Id>)]) -> HashMap<Id, Vec<&str>>
+crate::photos_search: pub fn suggest(typed: &str, photos: &[(&Item, Option<&str>, &[&str])]) -> Vec<(&'static str, String, String, usize)>
+crate::photos_search: pub fn typed(view: &str) -> Option<&str>
+crate::photos_search: pub struct Query
+crate::photos_search: pub type Found = std::sync::Arc<Vec<(u32, Id)>>
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn held(&self, id: &Id) -> Option<Arc<T>>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn leave(&self, id: &Id)
-crate::photos_zoom: impl<T> Zoomed<T> :: pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String>
+crate::photos_zoom: impl<T> Zoomed<T> :: pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>, still: impl FnOnce() -> bool) -> Result<Arc<T>, String>
 crate::photos_zoom: pub struct Zoomed<T>(Mutex<At<T>>)
 crate::prelude: pub use crate::photos::PhotosExt
 crate::prelude: pub use crate::photos_agent::PhotosAgentExt

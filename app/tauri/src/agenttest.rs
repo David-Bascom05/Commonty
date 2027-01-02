@@ -12,7 +12,9 @@
 //! cuts a program off and forgets it; locking ends every connection, and a
 //! program allowed before it is not asked again after the unlock; each
 //! service's switch starts off and a level holds (cli.md); turning
-//! it off takes the commands away. Run by the app check (app/package.nix).
+//! it off takes the commands away. Before that, Files as a person uses it:
+//! New, a file and a folder uploaded, both in the list at once, and opened; a
+//! spreadsheet and a PDF renamed while open and saved. Run by the app check (app/package.nix).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::device::Device;
@@ -47,6 +49,14 @@ pub fn start() {
         eprintln!("agent test: no verdict within fifteen minutes");
         crate::testexit::end(1);
     });
+}
+
+/// What the system's dialog would answer, in this test alone: a file, or a
+/// folder with folders in it (the phone has no such dialog)
+#[cfg(not(target_os = "android"))]
+pub fn picked(folders: bool) -> Option<Vec<PathBuf>> {
+    let from = PathBuf::from(std::env::var_os("HOME").filter(|_| on())?).join("pick");
+    Some(vec![from.join(if folders { "Trip" } else { "hello.md" })])
 }
 
 fn mark(what: &str) {
@@ -170,6 +180,23 @@ impl T {
             label = if allow { "Allow" } else { "Deny" }
         ));
         self.wait(&format!("answered {}", if allow { "Allow" } else { "Deny" }), 30, || self.question().as_deref() != Some(words));
+    }
+
+    // the page shows `js`, looked at each frame for up to 60 s: how long after
+    // this was asked
+    fn shows(&self, what: &str, js: &str) -> u64 {
+        static NTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let tag = format!("seen{}-", NTH.fetch_add(1, Ordering::SeqCst));
+        self.eval(&format!(
+            "(async () => {{ const t = performance.now(); while (performance.now() - t < 60000) {{ if ({js}) {{ history.replaceState(null, '', '#{tag}' + Math.round(performance.now() - t)); return; }}\
+               await new Promise((r) => requestAnimationFrame(r)); }} }})();"
+        ));
+        let said = || {
+            let url = self.app.get_webview_window("main")?.url().ok()?;
+            url.fragment()?.strip_prefix(&tag)?.parse().ok()
+        };
+        self.wait(what, 60, || said().is_some());
+        said().unwrap_or_default()
     }
 
     // a program of the test's: `timeout` running a shell's commands, so the
@@ -303,11 +330,145 @@ pub fn run(app: tauri::AppHandle) {
     });
 }
 
+// Files with nothing in it: New, Upload files, New, Upload a folder; each is in
+// the list at once, and opens
+fn files_as_a_person(t: &T) {
+    let from = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("pick");
+    let made = || -> std::io::Result<()> {
+        std::fs::create_dir_all(from.join("Trip/day one"))?;
+        std::fs::write(from.join("hello.md"), "# Hello from my computer")?;
+        std::fs::write(from.join("Trip/plan.txt"), "take the early train")?;
+        std::fs::write(from.join("Trip/day one/notes.txt"), "rain")
+    };
+    made().unwrap_or_else(|e| fail(format!("the files to upload: {e}")));
+    let row = |id: &str| format!("document.querySelector('.fs-body [data-id={id:?}]')");
+    let upload = |label: &str, id: &str| {
+        t.click(".fs c-sidebar c-button button", "New");
+        t.shows("New offers both", "['Upload files', 'Upload a folder'].every((l) => [...document.querySelectorAll('.c-menu button')].some((b) => b.textContent === l))");
+        t.click(".c-menu button", label);
+        let ms = t.shows(&format!("{label}: in the list"), &row(id));
+        if ms > 1000 { fail(format!("{label}: in the list after {ms} ms, not at once")); }
+        mark(&format!("{label}: in the list {ms} ms after the click"));
+    };
+    let open = |id: &str| t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row(id)));
+    t.click(".home-page .app", "Files");
+    t.shows("Files, with its sidebar", "document.querySelector('.fs c-sidebar') && document.querySelector('.fs-body c-empty')");
+    upload("Upload files", "hello.md");
+    upload("Upload a folder", "Trip");
+    t.shows("all of it is in", "document.querySelector('.fs-sending').hidden && !document.querySelector('.fs-body .fresh')");
+    open("hello.md");
+    t.shows("the file, open", "document.querySelector('.fv-page h1')?.textContent === 'Hello from my computer'");
+    t.click(".fv-bar button", "");
+    t.shows("back in the list", &row("Trip"));
+    open("Trip");
+    t.shows("the folder, open", &format!("{} && {}", row("Trip/day one"), row("Trip/plan.txt")));
+    open("Trip/plan.txt");
+    t.shows("a file in it, open", "document.querySelector('.fv-page')?.textContent.includes('take the early train')");
+    t.click(".fv-bar button", "");
+    t.shows("back in the folder", &row("Trip/plan.txt"));
+    mark("Files: a file and a folder uploaded, seen at once and opened");
+    arranges_as_a_person(t, &row);
+}
+
+// New folder, rename and move, on a real device: each is seen, and stored once
+fn arranges_as_a_person(t: &T, row: &dyn Fn(&str) -> String) {
+    let stored = |what: &str, names: &[&str], folders: &[&str]| t.wait(what, 60, || {
+        t.device().read_copy().is_ok_and(|c| {
+            let l: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.ends_with(".md") || n.ends_with(".txt")).collect();
+            l == names && c.folders() == folders
+        })
+    });
+    let name = |v: &str| t.eval(&format!(
+        "(async () => {{ for (let i = 0; i < 600; i++) {{ const f = document.querySelector('.fs-name');\
+           if (f) {{ f.value = {v:?}; f.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }})); return; }} await new Promise((r) => setTimeout(r, 100)); }} }})();"
+    ));
+    t.click(".fs-top .up", "My files");
+    t.shows("My files again", &row("hello.md"));
+    t.click(".fs c-sidebar c-button button", "New");
+    t.click(".c-menu button", "Folder");
+    name("Letters");
+    t.shows("the new folder", &row("Letters"));
+    stored("the new folder stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "hello.md"], &["Letters"]);
+    t.eval(&format!("{{ const r = {}; r.click(); r.focus(); r.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'F2', bubbles: true }})); }}", row("hello.md")));
+    name("greeting.md");
+    t.shows("the file by its new name alone", &format!("{} && !{}", row("greeting.md"), row("hello.md")));
+    stored("the rename stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "greeting.md"], &["Letters"]);
+    t.eval(&format!("{}.click()", row("greeting.md")));
+    t.click(".fs-act button[aria-label=Move]", "");
+    t.click(".fs-dir", "Letters");
+    t.click(".fs-pane c-button button", "Move here");
+    t.shows("moved out of this folder", &format!("!{}", row("greeting.md")));
+    stored("the move stored", &["Letters/greeting.md", "Trip/day one/notes.txt", "Trip/plan.txt"], &["Letters"]);
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters")));
+    t.shows("in its new folder", &row("Letters/greeting.md"));
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters/greeting.md")));
+    t.shows("it opens there", "document.querySelector('.fv-page h1')?.textContent === 'Hello from my computer'");
+    t.click(".fv-bar button", "");
+    mark("Files: a folder made, a file renamed and moved into it, each stored once, and opened there");
+}
+
+// A spreadsheet and a PDF renamed while they are open and changed, the one by
+// the window's own rename, the other as another device's comes in: Save goes
+// into the renamed file, its new name is in the bar, and nothing has the old one
+fn renamed_while_open(t: &T) {
+    const SHEET: (&str, &str) = ("Budget.xlsx", "Budget 2027.xlsx");
+    const PDF: (&str, &str) = ("lease.pdf", "Letters/lease 2027.pdf");
+    let pdf = crate::walk_pdf::file(3);
+    for (name, bytes) in [(SHEET.0, &include_bytes!("walk_files/budget.xlsx")[..]), (PDF.0, &pdf[..])] {
+        t.device().save_file(name, bytes).unwrap_or_else(|e| fail(format!("{name}: {e}")));
+    }
+    let row = |id: &str| format!("document.querySelector('.fs-body [data-id={id:?}]')");
+    let bar = |name: &str| format!("document.querySelector('.fv-bar .name')?.textContent === {name:?}");
+    let once = |(old, new): (&str, &str), was: &[u8]| t.wait(&format!("{new}: the save is in it, and no {old}"), 60, || {
+        t.device().read_copy().is_ok_and(|c| {
+            let l: Vec<String> = c.list().into_iter().map(|l| l.name).collect();
+            !l.iter().any(|n| n == old) && l.iter().filter(|n| *n == new).count() == 1 && c.heads_of(new).len() == 1 && c.get(new).is_ok_and(|b| b != was)
+        })
+    });
+    let open = |id: &str| t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row(id)));
+
+    t.click(".fs-top .up", "My files");
+    t.shows("both in the list", &format!("{} && {}", row(SHEET.0), row(PDF.0)));
+    open(SHEET.0);
+    t.shows("the spreadsheet, open", "document.querySelector('.pv-sheet .over')?.textContent.includes('$1,250.00')");
+    t.eval("(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), o = document.querySelector('.pv-sheet .over'), c = [...o.querySelectorAll('.c')].find((x) => x.textContent === '$1,250.00').getBoundingClientRect();\
+        o.focus(); o.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', button: 0, clientX: c.left + 9, clientY: c.top + 9 })); await wait(600);\
+        o.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })); const t = document.querySelector('.pv-sheet .room > textarea'); t.value = '1300'; t.dispatchEvent(new Event('input', { bubbles: true }));\
+        t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })();");
+    t.shows("a cell changed, not saved", "document.querySelector('.pv-sheet .over').textContent.includes('$1,300.00') && !document.querySelector('.pv-tools c-button button').disabled");
+    t.eval(&format!("window.__TAURI__.core.invoke('files', {{ action: {{ do: 'rename', name: {:?}, to: {:?} }} }}).then(() => {{ window.__renamed = true; }});", SHEET.0, SHEET.1));
+    t.shows("renamed while it is open", "window.__renamed === true");
+    t.click(".pv-tools c-button button", "Save");
+    t.shows("the spreadsheet's new name in the bar", &format!("{} && document.querySelector('.pv-tools c-button button').disabled", bar(SHEET.1)));
+    once(SHEET, include_bytes!("walk_files/budget.xlsx"));
+    t.click(".fv-bar button[aria-label=Back]", "");
+
+    t.shows("the list by the new name", &format!("{} && !{}", row(SHEET.1), row(SHEET.0)));
+    open(PDF.0);
+    t.shows("the PDF, open", "document.querySelectorAll('.pdfv-pages > *').length === 3");
+    // a button of the bar, or in its Arrange menu where the window is narrower
+    t.eval("(async () => { const seen = (n) => [...document.querySelectorAll('.pdfv-tools button')].find((b) => b.offsetWidth && b.ariaLabel === n), one = seen('Pages'); if (one) { one.click(); return; }\
+        seen('Arrange').click(); await new Promise((d) => setTimeout(d, 100)); [...document.querySelectorAll('.c-menu button')].find((b) => b.querySelector('.words')?.textContent === 'Pages').click(); })();");
+    t.shows("its pages", "document.querySelectorAll('.pdfv-small').length === 3");
+    t.eval("document.querySelectorAll('.pdfv-small')[0].click();");
+    t.click(".pdfv-arrange c-button button", "Turn right");
+    t.shows("a page turned, not saved", "document.querySelector('.pdfv-small').dataset.turn === '1'");
+    t.device().with_client_mut(|c| c.rename(PDF.0, PDF.1).map(drop).map_err(|e| e.to_string())).unwrap_or_else(|e| fail(format!("the PDF's rename: {e}")));
+    t.click(".pdfv-arrange c-button button", "Save");
+    t.shows("the PDF's new name in the bar", &format!("{} && document.querySelector('.pdfv-said')?.textContent === 'Saved'", bar("lease 2027.pdf")));
+    once(PDF, &pdf);
+    t.click(".fv-bar button[aria-label=Back]", "");
+    t.shows("the list again", &row(SHEET.1));
+    mark("Files: a spreadsheet and a PDF renamed while open, each saved into the renamed file");
+}
+
 fn steps(t: &T) {
     let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
 
     // unlocked with the PIN in the window, then turned on there with it again
     t.unlock_in_the_window();
+    files_as_a_person(t);
+    renamed_while_open(t);
     if Command::new("commonty").env("PATH", &t.path).arg("files").arg("list").output().is_ok_and(|o| o.status.success()) {
         fail("a command answered before Developer settings was on".into());
     }
@@ -393,13 +554,15 @@ fn steps(t: &T) {
 
     // Files, a delete asked about
     let f = t.sh(
-        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
-         commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
+        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files put f.txt photos/f.txt; commonty files list;\
+         commonty files get notes/f.txt back.txt; cat back.txt; commonty files get photos/f.txt - > back.txt; cmp f.txt back.txt;\
+         if commonty files get .commonty/apps - 2>/dev/null; then exit 1; fi; commonty files delete notes/f.txt",
     );
     t.answer(&format!("{} wants to use Files", t.term()), true);
     t.answer(&format!("{} wants to delete notes/f.txt", t.term()), true);
     let out = t.finish("files put, list, get and delete", f, true);
-    if !out.contains("notes/f.txt") || !out.contains("hello") {
+    // a folder called like an app's is the person's (docs/design/files.md, Names)
+    if !out.contains("notes/f.txt") || !out.contains(" photos/f.txt") || !out.contains("hello") {
         fail(format!("files: {out}"));
     }
 
@@ -557,6 +720,7 @@ fn steps(t: &T) {
     }
     mark("remembered across the lock, not asked again");
     // Stop forgets it: asked again
+    last_words(t);
     let me_key = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
     if !t.agent().stop(&t.app, &me_key).unwrap_or(false) {
         fail("Stop found nothing remembered".into());
@@ -594,4 +758,46 @@ fn steps(t: &T) {
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {
         fail("something answered after turning it off".into());
     }
+}
+
+// Someone types in Pages, a letter every few milliseconds, and the computer
+// locks: every letter that stood in the page is there after the unlock, at
+// whatever point of a save the lock comes. The same for a table's cell
+fn last_words(t: &T) {
+    let pages = |a: serde_json::Value| commonty_app_pages::PagesExt::pages(&*t.device(), &a).unwrap_or_else(|e| fail(format!("{a}: {e}")));
+    let made = |a: serde_json::Value| pages(a)["id"].as_str().unwrap_or_else(|| fail("no page".into())).to_string();
+    let page = made(serde_json::json!({ "do": "add_page", "section": "private" }));
+    let table = made(serde_json::json!({ "do": "add_page", "section": "private", "kind": "database" }));
+    pages(serde_json::json!({ "do": "db_edit", "page": table, "edits": [{ "do": "add_row", "row": "r1" }] }));
+    let mut lost = vec![];
+    for (id, field) in [(&page, ".blocks .txt"), (&table, ".dbtable tbody tr input[type=text]")] {
+        for round in 0..20u64 {
+            // what stands in the field when the lock comes goes into the address
+            t.eval(&format!(
+                "(async () => {{ history.replaceState(null, '', '#'); const {{ go }} = await import('./app.js'); go('pages', {{ page: {id:?} }});\
+                   let f; for (let i = 0; i < 600 && !(f = document.querySelector('.pages-screen ' + {field:?})); i++) await new Promise((r) => setTimeout(r, 50));\
+                   f.focus(); let n = 0, all = 'r{round}-';\
+                   const stop = () => {{ clearInterval(typing); history.replaceState(null, '', '#' + all); }};\
+                   const typing = setInterval(() => {{ if (document.body.inert || !f.isConnected) return; all += n++ % 10; if ('value' in f) f.value = all; else f.textContent = all; f.dispatchEvent(new InputEvent('input', {{ bubbles: true }})); if (n === 5) history.replaceState(null, '', '#typing'); }}, 3);\
+                   window.addEventListener('commonty-ending', () => {{ if (!document.body.classList.contains('covered')) all += '-in-sight'; }}, {{ once: true }});\
+                   window.addEventListener('commonty-locked', stop, {{ once: true }}); }})();"
+            ));
+            let at = || t.app.get_webview_window("main").and_then(|w| w.url().ok()).and_then(|u| u.fragment().map(str::to_string)).unwrap_or_default();
+            t.wait("typing", 60, || at() == "typing");
+            std::thread::sleep(Duration::from_millis(30 + round * 7));
+            crate::leaving::lock(&t.app, Why::SystemLocked);
+            t.wait("locked in the middle of it", 60, || at().starts_with(&format!("r{round}-")));
+            let typed = at();
+            t.unlock_in_the_window();
+            let there = pages(if id == &page { serde_json::json!({ "do": "read", "page": id }) } else { serde_json::json!({ "do": "db_read", "page": id }) }).to_string();
+            if !there.contains(&format!("\"{typed}\"")) {
+                let kept = there.split('"').find(|s| s.starts_with(&format!("r{round}-"))).unwrap_or("nothing of it");
+                lost.push(format!("{field} {round}: typed {} letters, there {}", typed.len(), if kept.starts_with('r') { kept.len().to_string() } else { kept.into() }));
+            }
+        }
+    }
+    if !lost.is_empty() {
+        fail(format!("{} of 40 locks lost what was typed last: {}", lost.len(), lost.join("; ")));
+    }
+    mark("40 locks in the middle of typing: every letter is there");
 }

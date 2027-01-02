@@ -19,10 +19,12 @@ static EMPTY: AtomicBool = AtomicBool::new(false);
 static OPEN_MS: AtomicU64 = AtomicU64::new(0);
 static OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 static TMDB_DOWN: AtomicBool = AtomicBool::new(false);
-// Add to Movies: two films picked, then going up for UPLOAD_MS
+// Add to Movies: two films picked, then going up over UPLOAD_MS, held short of
+// the end until a step lets them arrive, however long its pictures take
 static PICKED: AtomicBool = AtomicBool::new(false);
 static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 const UPLOAD_MS: u128 = 6000;
+static ARRIVED: AtomicBool = AtomicBool::new(false);
 const PICKS: [(&str, u32, &str, u64); 2] = [("Sintel", 2010, "Sintel.2010.1080p.mkv", 1_100_000_000), ("Charade", 1963, "Charade (1963).mp4", 1_600_000_000)];
 
 fn import_state() -> Value {
@@ -31,8 +33,8 @@ fn import_state() -> Value {
             "files": [{ "name": file, "season": null, "episode": null, "size": size }] })).collect()
     } else { Vec::new() };
     let started = *STARTED.lock().unwrap_or_else(|e| e.into_inner());
-    let gone = started.map_or(0, |t| t.elapsed().as_millis());
-    let running = started.is_some() && gone < UPLOAD_MS;
+    let gone = started.map_or(0, |t| t.elapsed().as_millis()).min(UPLOAD_MS * 9 / 10);
+    let running = started.is_some() && !ARRIVED.load(Ordering::SeqCst);
     let adding: Vec<Value> = if running {
         PICKS.iter().map(|(name, _, _, size)| json!({ "name": name, "of": size, "done": (*size as u128 * gone / UPLOAD_MS) as u64 })).collect()
     } else { Vec::new() };
@@ -41,6 +43,8 @@ fn import_state() -> Value {
 const TMDB_MS: u64 = 1500;
 // a TV on the network (movies.md, Casting): none unless a step says so
 static TV: AtomicBool = AtomicBool::new(false);
+// and what it plays, once cast to
+static CAST: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 // the film unreadable to ffmpeg: its conversion dies before a picture
 static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
 // entries a refresh says it could not read
@@ -49,23 +53,41 @@ static UNREAD: AtomicU64 = AtomicU64::new(0);
 static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
 // a conversion's pieces as they come from a box over a home's Wi-Fi: each
 // after its bytes at the link's rate (9.5 MB/s measured, 2026-12-19)
+// the film's subtitles answer slowly (ms) or are refused
+static SUBTITLE_LAG: AtomicU64 = AtomicU64::new(0);
+static SUBTITLE_REFUSED: AtomicBool = AtomicBool::new(false);
+// a round trip of the link to wherever the film is converted (ms), as a home
+// network (about 5) or a relay (about 120) makes it
+static RTT_MS: AtomicU64 = AtomicU64::new(0);
+// conversions asked for and not yet stopped (a box converts for others too: the walk counts them),
+// the ones asked for in all, and how many of the next ones fail
+static LIVE: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+static ASKED: AtomicU64 = AtomicU64::new(0);
+static CONVERT_FAILS: AtomicU64 = AtomicU64::new(0);
 static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
+// the subtitle language the person chose, as the app keeps it
+static LANGUAGE: Mutex<String> = Mutex::new(String::new());
 
 /// The walk's world changed by a step (`__w.world`).
 pub fn set(v: &Value) {
     if let Some(on) = v["moviesEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["moviesUnread"].as_u64() { UNREAD.store(n, Ordering::SeqCst); }
+    if let Some(on) = v["moviesArrived"].as_bool() { ARRIVED.store(on, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertHold"].as_bool() { CONVERT_HOLD.store(on, Ordering::SeqCst); }
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
+    if let Some(ms) = v["moviesRtt"].as_u64() { RTT_MS.store(ms, Ordering::SeqCst); }
+    if let Some(n) = v["convertFails"].as_u64() { CONVERT_FAILS.store(n, Ordering::SeqCst); }
+    if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
+    if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
@@ -82,6 +104,8 @@ struct Film {
     subs: Vec<(String, String)>,
 }
 const FILM: u32 = 9;
+// what the walk removed and has not brought back
+static TRASHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The film read once, behind the walk's start (a real film's subtitles
 /// take a while to read), so the library's first paint never waits on it.
 pub fn ready() { let _ = film(); }
@@ -141,6 +165,8 @@ fn film_video(f: &Film) -> Value {
     v["mime"] = json!(commonty_movies_core::probe::mime(&f.tracks, false));
     v["subs"] = json!(f.subs.iter().map(|(l, _)| l).collect::<Vec<_>>());
     v["burn"] = json!([]);
+    // a French track the file holds and this cannot read (the Subtitles menu says so)
+    v["unread"] = json!([{ "lang": "fre", "why": "bzip2 compression" }]);
     v
 }
 
@@ -155,6 +181,9 @@ fn library() -> Value {
         file.insert(id(FILM), film_video(f));
         films.insert(0, id(FILM));
     }
+    let gone = TRASHED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for t in &gone { titles.remove(t); file.remove(t); }
+    films.retain(|t| !gone.contains(t));
     let ep = episodes().into_iter().find(|e| e["place"]["started"] == true).unwrap_or_default();
     // part-way watched, newest first, as Continue watching is (library.rs)
     let mut going: Vec<(i64, Value)> = file.values().filter(|v| v["place"]["started"] == true).map(|v| (v["place"]["when"].as_i64().unwrap_or(0), json!({ "title": v["title"], "video": v }))).collect();
@@ -164,7 +193,7 @@ fn library() -> Value {
     json!({ "token": "walk", "titles": titles, "continuing": going.into_iter().map(|g| g.1).collect::<Vec<_>>(),
         "recent": films.clone(), "shows": [id(SHOW)], "films": films,
         "listed": [], "next": { id(SHOW): ep }, "film": file, "credit": true, "converts": film().is_some(),
-        "sound": { "volume": volume, "muted": muted } })
+        "sound": { "volume": volume, "muted": muted }, "subtitles": { "language": LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone(), "size": "" } })
 }
 
 // a library nobody has imported into, as the app answers it
@@ -182,6 +211,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
             Ok(l)
         }
+        "named" => Ok(json!([{ "id": "v1", "title": library()["films"][0], "name": "Movies/Arrival (2016)/arrival.mkv", "size": 4_200_000_000u64, "time": 1_764_000_000 },
+            { "id": "v2", "title": library()["shows"][0], "name": "Movies/Otters/Season 1/otters 1x02.mkv", "size": 900_000_000u64, "time": 1_764_100_000 }])),
         // TMDB away: slow, then refused
         "lookup" if TMDB_DOWN.load(Ordering::SeqCst) => {
             std::thread::sleep(std::time::Duration::from_millis(TMDB_MS));
@@ -220,18 +251,45 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = action["volume"].as_u64() { s.0 = v.min(100) as u8; }
             if let Some(m) = action["muted"].as_bool() { s.1 = m; }
+            if let Some(l) = action["language"].as_str() { *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string(); }
             Ok(json!({ "ok": true }))
         }
         "subtitle" => {
             let f = film().ok_or("no such video")?;
             let n = action["n"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("say which subtitle")?;
             let (lang, vtt) = f.subs.get(n).ok_or("no such subtitle")?;
+            std::thread::sleep(std::time::Duration::from_millis(SUBTITLE_LAG.load(Ordering::SeqCst)));
+            if SUBTITLE_REFUSED.load(Ordering::SeqCst) { return Err("storage is busy".into()); }
             Ok(json!({ "lang": lang, "vtt": vtt }))
         }
         "castFind" => Ok(json!({ "receivers": if TV.load(Ordering::SeqCst) { json!([{ "id": "tv1", "name": "Living room TV", "kind": "cast" }]) } else { json!([]) } })),
+        // the made-up TV: it takes every order, and says what it was told
+        "castStart" => {
+            let mut tv = CAST.lock().unwrap_or_else(|e| e.into_inner());
+            *tv = Some(json!({ "on": "Living room TV", "at": action["from"], "playing": true, "ended": false, "error": null, "sub": action["sub"], "burn": action["burn"] }));
+            Ok(json!({ "ok": true }))
+        }
+        "castControl" => {
+            let mut tv = CAST.lock().unwrap_or_else(|e| e.into_inner());
+            let tv = tv.as_mut().ok_or("nothing is cast")?;
+            match action["what"].as_str() {
+                Some("play") => tv["playing"] = json!(true),
+                Some("pause") => tv["playing"] = json!(false),
+                Some("seek") => tv["at"] = action["at"].clone(),
+                Some("subtitles") => { tv["sub"] = action["sub"].clone(); tv["burn"] = action["burn"].clone(); }
+                _ => return Err("not a cast order".into()),
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "castStop" => { *CAST.lock().unwrap_or_else(|e| e.into_inner()) = None; Ok(json!({ "ok": true })) }
+        "castState" => Ok(CAST.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(json!({ "on": null }))),
         // the film rewrapped by ffmpeg here, as the app does it
         "convert" => {
             let f = film().ok_or("no such video")?;
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            // the answer comes a round trip later, a failure too
+            std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
+            if CONVERT_FAILS.load(Ordering::SeqCst) > 0 { CONVERT_FAILS.fetch_sub(1, Ordering::SeqCst); return Err("the walk's conversion failed".into()); }
             let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
             let copied = action["copy"].as_str().and_then(|how| commonty_app_movies::movies::copy_of(&f.tracks, how));
             let path = f.path.clone();
@@ -249,18 +307,31 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
             let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
+            LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone());
             let held = std::time::Instant::now();
             while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }
+        "trash" => {
+            TRASHED.lock().unwrap_or_else(|e| e.into_inner()).push(action["id"].as_str().ok_or("which one")?.into());
+            Ok(json!({ "ok": true }))
+        }
+        "restore" => {
+            TRASHED.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| action["id"] != t.as_str());
+            Ok(json!({ "ok": true }))
+        }
+        "trashed" => Ok(json!({ "titles": TRASHED.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter_map(|t| FILMS.iter().find(|f| id(f.0) == *t)).map(|(n, name, year)| json!({ "id": id(*n), "kind": "film", "name": name, "year": year, "trashed": 1_764_000_000 })).collect::<Vec<_>>() })),
         "walkFrame" => frame_psnr(action),
+        // the conversions running now and the ones asked for in all
+        "convertCounts" => Ok(json!({ "running": LIVE.lock().unwrap_or_else(|e| e.into_inner()).len(), "asked": ASKED.load(Ordering::SeqCst) })),
         "convertStop" => {
-            if let Some(s) = action["session"].as_str() { sessions().end(s); }
+            if let Some(s) = action["session"].as_str() { sessions().end(s); LIVE.lock().unwrap_or_else(|e| e.into_inner()).remove(s); }
             Ok(json!({ "ok": true }))
         }
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
-        "importRun" => { PICKED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
+        "importRun" => { PICKED.store(false, Ordering::SeqCst); ARRIVED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
         "importState" => Ok(import_state()),
         _ => Ok(json!({ "ok": true })),
     }
@@ -278,6 +349,7 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
     let pieces = sessions().pieces(session)?;
     let p = commonty_app_movies::movies_convert::piece_of(&pieces, n)?;
+    std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)
 }

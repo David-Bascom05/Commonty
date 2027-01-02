@@ -69,6 +69,7 @@ crate::client: impl std::fmt::Debug for Server
 crate::client: pub const MOST_ITEMS: usize
 crate::client: pub fn album_songs(answer: &str) -> Result<(Album, Vec<Song>), String>
 crate::client: pub fn albums(answer: &str) -> Result<Vec<Album>, String>
+crate::client: pub fn one_song(answer: &str) -> Result<Song, String>
 crate::client: pub fn response(answer: &str) -> Result<Value, String>
 crate::client: pub fn search(answer: &str) -> Result<(Vec<Album>, Vec<Song>), String>
 crate::xml: pub fn document(v: &Value) -> Vec<u8>

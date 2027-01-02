@@ -10,6 +10,12 @@ Code, tests and OS use the same areas.
     `shared/` is what both use.
   - `storage/`: the storage layer, three crates: `core` (pure, proved in
     `proofs/code/`), `store` and `net`.
+  - `backup/`: device backups' engine (`commonty-backup`): the snapshot
+    record, trees, image streams and the extent map, used-block maps read
+    from each filesystem's own records, putting files back (`files.rs`),
+    restore planning, retention, the checks and the installer's erase permit.
+    Storage is reached through its `BackupStore` trait.
+    [Device backups](../design/device-backups.md).
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
     `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
@@ -28,6 +34,13 @@ Code, tests and OS use the same areas.
     `testing` (tests only: `commonty-test-agent`, answering for devices
     whose keys are in files).
     [Git](../design/git.md).
+  - `ai/`: Commonty AI ([ai](../design/ai.md)). `runtime` (`commonty-ai-runtime`):
+    the local-model runtime shared with Dictation: the signed model list,
+    the store, backends, the scheduler. `engine` (`commonty-ai-engine`):
+    llama.cpp and whisper.cpp over one ggml, vendored and linked in. `device`
+    (`commonty-ai-device`): models on this device, in a process of their own.
+    `core` (`commonty-ai`): routing, providers, chat records, the endpoint's
+    shapes, a box's attestation.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
     `resolve.py` makes `core/src/catalogue.json` (every recipe) from Pelican's eggs and
     `curated.json` (what eggs do not say: ports, memory, world folders, mods,
@@ -114,6 +127,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `scripts`          | The shell scripts lint                        |
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
+| `backup`           | Device backups' engine, used-block maps against each filesystem's own tools |
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
 | `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
@@ -123,18 +137,27 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `long-lists`       | Files' and Mail's long lists in Chromium: only the rows near the view laid out, all of them to find and focus |
+| `ai`               | AI: the runtime, routing, providers, chat, rules, allowance, the endpoint |
 | `app-states`       | An app's pages in Chromium, filled, empty, refused and not answered yet, at three sizes: nothing blank, cut off or over anything else |
+| `kit-picker`       | The kit's picker in Chromium: beside what was pressed, inside a 900x600 window and a phone's, by keyboard, 1,000 entries |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
+| `games-mods-vm`    | Mods in a game server's VM, by file and by id: in, ordered, off, out, and never outside the game's folder |
+| `games-rebuild-vm` | A server made by box release 0.48 rebuilt on this one: its world, settings, mods and backups, no room for it, and the power cut on either side of the record |
 | `transport-copies` | Copies in different homes with no Worker or controller, a site up through any front door while a copy's box is stopped, copies beating with the Cloudflare relay blocked |
 | `network`          | Private networks: rules, names, router, in-app stack |
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
+| `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
+| `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `tv-window`        | The app on a TV in Chromium: let in, gone through and played by a remote's keys alone; nothing left once it is removed |
+| `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
+| `extension-window` | The browser extension in Chromium, the small set: offered, filled, saved, refused elsewhere, locked, eight pages like real ones; its finder on every form |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
@@ -146,4 +169,4 @@ on GitHub's runners, and its `vm-required` job is a required check
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md)
+[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md) · [The scheduled restore test](restore-test.md)

@@ -57,11 +57,21 @@ impl World {
 
     /// A device that reaches the users service through `transport`
     pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
-        self.device_asking(name, transport, None)
+        self.made(name, transport, None, None)
     }
 
     /// The same, asking `users_url` whether the users service answers
     pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device {
+        self.made(name, transport, None, users_url)
+    }
+
+    /// A device that pins the users service's names key, as a fleet's devices
+    /// do: it takes the service's word on which record is current
+    pub fn device_pinning(&self, name: &str, names_key: Key) -> Device {
+        self.made(name, Arc::new(Http::new(&self.url)), Some(names_key), None)
+    }
+
+    fn made(&self, name: &str, transport: Arc<dyn Transport>, names_key: Option<Key>, users_url: Option<String>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
@@ -73,7 +83,7 @@ impl World {
                 boxes: self.boxes.clone(),
                 mail_url: None,
                 mail_keys: vec![],
-                names_key: None,
+                names_key,
                 users_url,
                 storage_url: None,
                 storage_key: None,
@@ -102,6 +112,18 @@ pub fn alone(dir: &Path) -> Device {
     again(dir)
 }
 
+/// `device` as it is once the new stored form is agreed on, or before
+/// (files.rs, ARRANGES)
+pub fn arranging(device: &Device, on: bool) {
+    device.arranges.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `device` as it is once files may go into a shared space, or before
+/// (shared.rs, SPACE_WRITES)
+pub fn space_writing(device: &Device, on: bool) {
+    device.space_writes.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
@@ -113,6 +135,26 @@ pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+}
+
+/// As `again`, with a users service that says the time `ahead` seconds from
+/// this device's clock; it does not answer while `ahead` is None
+pub fn told_the_time(dir: &Path, ahead: std::sync::Arc<std::sync::Mutex<Option<i64>>>) -> Device {
+    use commonty_accounts::transport::{Answer, Transport};
+    struct Says(std::sync::Arc<std::sync::Mutex<Option<i64>>>);
+    impl Transport for Says {
+        fn call(&self, _: &str, path: &str, _: &[u8]) -> Result<Answer, String> {
+            let ahead = self.0.lock().unwrap().filter(|_| path == "/v1/info").ok_or("no answer")?;
+            let now = crate::device::now().checked_add_signed(ahead).unwrap();
+            Ok(Answer { status: 200, body: serde_json::json!({ "owner": hex::encode([7; 32]), "now": now }).to_string().into_bytes() })
+        }
+    }
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    cfg.owner = Some([7; 32]);
+    cfg.transport = std::sync::Arc::new(Says(ahead));
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
@@ -284,10 +326,27 @@ pub struct Slow {
     held: std::sync::Mutex<(bool, usize)>,
     let_go: std::sync::Condvar,
     each: std::sync::atomic::AtomicU64,
+    asked: std::sync::atomic::AtomicUsize,
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
+    off: std::sync::atomic::AtomicBool,
+    // sends stop half way: whether they do, and how many have
+    halved: std::sync::Mutex<(bool, usize)>,
+    whole: std::sync::Condvar,
     // done as something of the first name's kind is read next
     then: std::sync::Mutex<Option<Then>>,
+}
+
+// Whether this call to a box can be left for someone who waits (net.rs, its
+// thread's name). The sender asks on a copy of its own, on its own thread
+fn with_the_client() -> bool {
+    std::thread::current().name() == Some("network call")
+}
+
+/// A folder in memory where there is one: how long something waits there says
+/// nothing of the disk
+pub fn in_memory() -> tempfile::TempDir {
+    tempfile::tempdir_in("/dev/shm").or_else(|_| tempfile::tempdir()).unwrap()
 }
 
 /// `alone`, its account made on one box in memory, reached as a box on the
@@ -304,6 +363,24 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
     .unwrap();
     until_whole(&d);
     (d, slow)
+}
+
+/// What the storage under `at` keeps of what the boxes have, gone, as on a
+/// device that has the list alone; how many files it was
+pub fn let_go(at: &Path) -> usize {
+    let of = |at: &Path| std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    of(at)
+        .into_iter()
+        .map(|path| match path.file_name().and_then(|n| n.to_str()) {
+            Some("cache" | "keep") => {
+                let kept: Vec<_> = of(&path).into_iter().filter(|f| f.file_name().is_some_and(|n| n.len() == 64)).collect();
+                kept.iter().for_each(|f| std::fs::remove_file(f).unwrap());
+                kept.len()
+            }
+            _ if path.is_dir() => let_go(&path),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The place `with_slow_box` puts its box at
@@ -420,9 +497,22 @@ impl Slow {
     pub fn waiting(&self) -> usize {
         self.held.lock().unwrap().1
     }
+    /// Every send stops half way from now on, and goes on once this is off
+    pub fn halve(&self, on: bool) {
+        self.halved.lock().unwrap().0 = on;
+        self.whole.notify_all();
+    }
+    /// How many sends stopped half way that a holder of the client made
+    pub fn stopped(&self) -> usize {
+        self.halved.lock().unwrap().1
+    }
     /// Every call takes this long from now on
     pub fn each(&self, ms: u64) {
         self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// How many calls a holder of the client made
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
     /// The names of its files that begin so
     pub fn names(&self, prefix: &str) -> Vec<String> {
@@ -436,11 +526,19 @@ impl Slow {
     pub fn refuse(&self, prefix: Option<&str>) {
         *self.refuses.lock().unwrap() = prefix.map(str::to_string);
     }
+    /// Unplugged, or back: every call fails while it is
+    pub fn off(&self, off: bool) {
+        self.off.store(off, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn plugged(&self) -> std::io::Result<()> {
+        if self.off.load(std::sync::atomic::Ordering::SeqCst) { Err(std::io::ErrorKind::ConnectionRefused.into()) } else { Ok(()) }
+    }
     /// `f` as the next file whose name begins so is read
     pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static) {
         *self.then.lock().unwrap() = Some((prefix.into(), Box::new(f)));
     }
     fn files(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
+        self.asked.fetch_add(with_the_client() as usize, std::sync::atomic::Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(self.each.load(std::sync::atomic::Ordering::SeqCst)));
         let mut h = self.held.lock().unwrap();
         h.1 += 1;
@@ -453,10 +551,15 @@ impl Slow {
 
 impl commonty_storage::boxes::PieceStore for Slow {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.plugged()?;
+        let mut h = self.halved.lock().unwrap();
+        h.1 += (h.0 && with_the_client()) as usize;
+        drop(self.whole.wait_while(h, |h| h.0).unwrap());
         self.files().insert(name.into(), bytes.to_vec());
         Ok(())
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.plugged()?;
         // run without the lock: it may wait while other files are read
         let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
         if let Some((_, f)) = then {
@@ -470,13 +573,16 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(all[from..all.len().min(from.saturating_add(len as usize))].to_vec())
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.plugged()?;
         Ok(self.files().contains_key(name))
     }
     fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.plugged()?;
         self.files().remove(name);
         Ok(())
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.plugged()?;
         if self.refuses.lock().unwrap().as_ref().is_some_and(|r| prefix.starts_with(r.as_str())) {
             return Err(std::io::Error::other("not now"));
         }
@@ -486,6 +592,7 @@ impl commonty_storage::boxes::PieceStore for Slow {
         commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
     }
     fn free(&self) -> std::io::Result<u64> {
+        self.plugged()?;
         drop(self.files());
         Ok(1 << 40)
     }

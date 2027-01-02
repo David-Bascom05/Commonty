@@ -26,7 +26,7 @@ tests are in `app/device`: `src/device.rs` where nothing else is said.
 | loop on `save` | writes a name once a second, the newest text | `typing_writes_once_a_second_and_the_last_text_is_kept` (`src/saves.rs`) |
 | loop until a hook's line is full | drops the oldest call, never the `forget` | `a_full_line_never_loses_what_the_lock_asked` |
 | loop on `behind` | starts a thread each time | not covered yet |
-| save far too much, or under a wrong name | refuses past 1 MiB a text, 64 MiB or 1,000 names an app, outside `<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
+| save far too much, or under a wrong name | refuses past 1 MiB a text, 64 MiB or 1,000 names an app, outside `<app>/` and `.commonty/<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
 | write far too much by `with_client_mut` | takes it | not covered yet |
 | take another app's name | fails every test of the two; in a release leaves the second out | `services_are_called_once_each_in_the_order_registered` (`tests/contract.rs`) |
 | forget to give something back | nothing to give back: the client and the memory are lent for one closure | by its form |
@@ -79,6 +79,7 @@ is using it ever waits for anything but this device's own disk.
 | the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; `synced` also for what another app changed here; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
 | `saves(app).save` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk, and up to 1 s after the last save of the same name |
 | `save_now`, `remove` | the same | | the disk |
+| `saves(app).keep_here` (`saves.rs`) | on this device's disk, sealed, when it returns | never sent: the place in a song that plays, wanted only after a crash | the disk |
 | `saves(app).read`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
 | `this_sitting`, `Sitting::now` | the time from an unlock to a lock; false from the first moment of a lock | ask `now` before each step of long work | never |
 | `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way | never |

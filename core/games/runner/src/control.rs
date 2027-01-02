@@ -13,6 +13,7 @@ use commonty_games_core::state::Status;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, Write};
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,8 +38,15 @@ pub enum Request {
     Start,
     Mods,
     ModInstall { name: String, bytes_b64: String },
+    // one of any size, a piece at a time; the last says the whole's sha256
+    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
+    // one the game fetches itself, by its id at the catalogue's site; `names`
+    // as its page says it goes by in the game. Not `id`: that is the request's own
+    ModId { #[serde(rename = "mod")] id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
+    // all of them, in the order the game is to load them
+    ModOrder { names: Vec<String> },
     AutoStop { enabled: bool, after_secs: u64 },
     // the saves kept here, read out and put in a piece at a time, and one
     // put back over the world with the server stopped and started again
@@ -52,6 +60,7 @@ pub enum Request {
 pub const PIECE: u64 = 4 << 20;
 const OUT: &str = "out.zip";
 const IN: &str = "in.zip";
+const MOD: &str = "mod.part";
 
 pub struct Control {
     pub server: Arc<Server>,
@@ -67,10 +76,36 @@ pub struct Control {
     // the backup archives on their way out and in, beside the saves
     transfer: Folder,
     outbox: Mutex<Option<u64>>,
+    // why the last backup failed; none since one was made
+    failed: Mutex<Option<String>>,
+    // what the owner was told that backups leave out
+    left_out: Mutex<Vec<&'static str>>,
+    // one mod comes in at a time
+    incoming: Mutex<()>,
 }
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// A piece added to what has come in of a file so far, which it follows on
+fn put_piece(transfer: &Folder, at: &str, what: &str, most: u64, offset: u64, bytes_b64: &str) -> Result<cap_std::fs::File, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let bytes = base64_decode(bytes_b64).ok_or("not base64")?;
+    if bytes.len() as u64 > PIECE {
+        return Err("a piece is at most 4 MiB".into());
+    }
+    let mut f = if offset == 0 { transfer.create(at) } else { transfer.open_file(at, true) }.map_err(|_| format!("put a {what} from its start"))?;
+    let have = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
+    if have != offset {
+        return Err(format!("the {what} so far is {have} bytes, not {offset}"));
+    }
+    if have + bytes.len() as u64 > most {
+        let _ = transfer.remove(at);
+        return Err(format!("a {what} too large to put {}", if what == "mod" { "in" } else { "back" }));
+    }
+    f.write_all(&bytes).map_err(io)?;
+    Ok(f)
 }
 
 impl Control {
@@ -91,6 +126,9 @@ impl Control {
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
+            failed: Mutex::new(None),
+            left_out: Mutex::new(vec![]),
+            incoming: Mutex::new(()),
         })
     }
 
@@ -129,8 +167,22 @@ impl Control {
 
     /// Ask the game to save, wait for it, then copy the world out.
     pub fn save(&self) -> Result<Value, String> {
-        let _one = self.lock.lock().unwrap();
         let running = self.server.status() == Status::Running;
+        let r = self.saved(running);
+        match &r {
+            Ok(_) => *self.failed.lock().unwrap() = None,
+            // of a game that is not up there may be no world yet
+            Err(e) if running => {
+                self.server.console.push(&format!("== the save failed: {e}"));
+                *self.failed.lock().unwrap() = Some(e.clone());
+            }
+            Err(_) => {}
+        }
+        r
+    }
+
+    fn saved(&self, running: bool) -> Result<Value, String> {
+        let _one = self.lock.lock().unwrap();
         if running {
             let c = &self.server.spec.game.commands;
             if let Some(cmd) = &c.save {
@@ -145,8 +197,21 @@ impl Control {
             }
         }
         let n = self.next_save.fetch_add(1, Ordering::SeqCst);
-        let (n, files) = world::save(&self.server.spec.game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
-        world::prune(&self.saves, world::KEEP_LOCAL).map_err(|e| e.to_string())?;
+        let game = &self.server.spec.game;
+        // room first: a game that saves on a full disk could break its world
+        if let Some(same) = world::make_room(game, &self.server.folder, &self.saves, None).map_err(|e| e.to_string())? {
+            return Ok(json!({"save": same.0, "files": same.1}));
+        }
+        let (n, files) = world::save(game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
+        let n = world::once(game, &self.saves, n).map_err(|e| e.to_string())?;
+        world::prune(game, &self.saves, None).map_err(|e| e.to_string())?;
+        // said when it changes, not at every backup; the backup is made
+        let left = world::left_out(game, &self.server.folder).unwrap_or_default();
+        let mut said = self.left_out.lock().unwrap();
+        if *said != left && !left.is_empty() {
+            self.server.console.push(&format!("== backups leave out these folders: {}", left.join(", ")));
+        }
+        *said = left;
         Ok(json!({"save": n, "files": files}))
     }
 
@@ -154,18 +219,34 @@ impl Control {
     /// the game started again. The copy made first keeps save n here.
     fn rollback(&self, n: u64) -> Result<Value, String> {
         let game = &self.server.spec.game;
-        if !self.saves.exists(&format!("{n:012}/.complete")) {
-            return Err("no complete save by that number".into());
-        }
+        world::can_restore(game, &self.server.spec.env, &self.saves, n).map_err(|e| e.to_string())?;
         *self.want.lock().unwrap() = false;
         let before = {
             let _one = self.lock.lock().unwrap();
             self.server.stop();
             let b = self.next_save.fetch_add(1, Ordering::SeqCst);
-            world::save(game, &self.server.folder, &self.saves, b).map_err(|e| e.to_string())?;
-            let files = world::restore(game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
-            world::prune(&self.saves, world::KEEP_LOCAL + 1).map_err(|e| e.to_string())?;
-            json!({"before": b, "files": files})
+            let kept = world::make_room(game, &self.server.folder, &self.saves, Some(n)).and_then(|same| same.map_or_else(|| world::save(game, &self.server.folder, &self.saves, b), Ok));
+            let kept = match kept {
+                Ok((b, _)) => Ok(Some(b)),
+                // a server with no world yet has none to keep
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            };
+            let kept = match kept.and_then(|b| world::fits(game, &self.server.folder, &self.saves, n).map(|()| b)) {
+                Ok(b) => b,
+                // nothing of the server has changed: it plays on
+                Err(e) => {
+                    self.asleep.store(false, Ordering::SeqCst);
+                    *self.want.lock().unwrap() = true;
+                    return Err(e.to_string());
+                }
+            };
+            let r = world::restore(game, &self.server.spec.env, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
+            if !r.aside.is_empty() {
+                self.server.console.push(&format!("== what this server had of its own is kept in {}", r.aside.join(", ")));
+            }
+            world::prune(game, &self.saves, Some(n)).map_err(|e| e.to_string())?;
+            json!({"before": kept, "files": r.files})
         };
         self.asleep.store(false, Ordering::SeqCst);
         *self.want.lock().unwrap() = true;
@@ -183,7 +264,7 @@ impl Control {
             }
             *out = None;
             let f = self.transfer.create(OUT).map_err(io)?;
-            world::archive(&self.saves, n, f).map_err(io)?;
+            world::archive(&self.server.spec.game, &self.saves, n, f).map_err(io)?;
             *out = Some(n);
         }
         let mut f = self.transfer.open_file(OUT, false).map_err(io)?;
@@ -206,30 +287,42 @@ impl Control {
     /// new save, to roll back to.
     fn backup_write(&self, offset: u64, bytes_b64: &str, end: bool) -> Result<Value, String> {
         let io = |e: std::io::Error| e.to_string();
-        let bytes = base64_decode(bytes_b64).ok_or("not base64")?;
-        if bytes.len() as u64 > PIECE {
-            return Err("a piece is at most 4 MiB".into());
-        }
-        let mut f = if offset == 0 { self.transfer.create(IN) } else { self.transfer.open_file(IN, true) }.map_err(|_| "put a backup from its start".to_string())?;
-        let have = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
-        if have != offset {
-            return Err(format!("the backup so far is {have} bytes, not {offset}"));
-        }
-        if have + bytes.len() as u64 > world::ARCHIVE_MAX {
-            let _ = self.transfer.remove(IN);
-            return Err("a backup too large to put back".into());
-        }
-        f.write_all(&bytes).map_err(io)?;
+        let mut f = put_piece(&self.transfer, IN, "backup", world::ARCHIVE_MAX, offset, bytes_b64)?;
         if !end {
-            return Ok(json!({"offset": have + bytes.len() as u64}));
+            return Ok(json!({"offset": f.seek(std::io::SeekFrom::End(0)).map_err(io)?}));
         }
         f.rewind().map_err(io)?;
         let _one = self.lock.lock().unwrap();
         let n = self.next_save.fetch_add(1, Ordering::SeqCst);
-        let put = world::put(&self.saves, n, f);
+        let put = world::put(&self.server.spec.game, &self.saves, n, f);
         let _ = self.transfer.remove(IN);
         let files = put.map_err(io)?;
         Ok(json!({"save": n, "files": files}))
+    }
+
+    /// A piece of a mod coming in at `offset`; the last one, with the whole's
+    /// sha256, puts it in the mod folder.
+    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: bool) -> Result<Value, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let m = self.mods_of()?;
+        let _one = self.incoming.lock().unwrap();
+        let mut f = put_piece(&self.transfer, MOD, "mod", mods::MAX_FILE, offset, bytes_b64)?;
+        let Some(want) = sha256 else {
+            return Ok(json!({"offset": f.seek(std::io::SeekFrom::End(0)).map_err(io)?}));
+        };
+        let put = (|| {
+            let mut sum = Sha256::new();
+            f.rewind().and_then(|()| std::io::copy(&mut f, &mut sum)).map_err(io)?;
+            let got: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !got.eq_ignore_ascii_case(want) {
+                return Err("the mod did not come whole: its hash is another".to_string());
+            }
+            f.rewind().map_err(io)?;
+            mods::install_from(&self.server.folder, m, name, f, replace).map_err(io)
+        })();
+        let _ = self.transfer.remove(MOD);
+        let put = put?;
+        Ok(json!({"installed": put.installed, "left_out": put.left_out, "restart": true}))
     }
 
     fn mods_of(&self) -> Result<&commonty_games_core::catalogue::Mods, String> {
@@ -263,7 +356,7 @@ impl Control {
             }
             Request::Save => self.save()?,
             Request::Saves => json!({"saves": self.saves.top().map_err(io)?}),
-            Request::Backups => json!({"backups": world::backups(&self.saves).map_err(io)?}),
+            Request::Backups => json!({"backups": world::handed_out(game, &self.saves).map_err(io)?, "failed": *self.failed.lock().unwrap()}),
             Request::BackupRead { save, offset } => self.backup_read(save, offset)?,
             Request::BackupWrite { offset, bytes_b64, end } => self.backup_write(offset, &bytes_b64, end)?,
             Request::Rollback { save } => self.rollback(save)?,
@@ -271,7 +364,7 @@ impl Control {
                 if s.status() != Status::Stopped {
                     return Err("stop the server before putting a save back".into());
                 }
-                json!({"files": world::restore(game, &s.folder, &self.saves, save).map_err(io)?})
+                json!({"files": world::restore(game, &s.spec.env, &s.folder, &self.saves, save).map_err(io)?.files})
             }
             Request::Stop => {
                 *self.want.lock().unwrap() = false;
@@ -281,21 +374,40 @@ impl Control {
                 json!({"status": s.status()})
             }
             Request::Start => {
+                s.try_anew();
                 *self.want.lock().unwrap() = true;
                 self.asleep.store(false, Ordering::SeqCst);
                 json!({"status": s.status()})
             }
-            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?}),
+            // `pieces`: it takes mods with mod-write; `files`: as the
+            // catalogue says they lie, those a person puts in too; `ids`: mod-id
+            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true, "ids": true}),
+            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
-                json!({"installed": mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?, "restart": true})
+                let _one = self.incoming.lock().unwrap();
+                let put = mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?;
+                json!({"installed": put.installed.first(), "restart": true})
+            }
+            Request::ModId { id, title, names } => {
+                let _one = self.incoming.lock().unwrap();
+                let by_id = self.mods_of()?.ids.as_ref().ok_or("this game's mods are not added by id")?;
+                crate::ids::add(&s.folder, by_id, &id, &title, &names).map_err(io)?;
+                json!({"restart": true})
             }
             Request::ModSwitch { name, on } => {
+                let _one = self.incoming.lock().unwrap();
                 mods::switch(&s.folder, self.mods_of()?, &name, on).map_err(io)?;
                 json!({"restart": true})
             }
             Request::ModRemove { name } => {
+                let _one = self.incoming.lock().unwrap();
                 mods::remove(&s.folder, self.mods_of()?, &name).map_err(io)?;
+                json!({"restart": true})
+            }
+            Request::ModOrder { names } => {
+                let _one = self.incoming.lock().unwrap();
+                mods::order(&s.folder, self.mods_of()?, &names).map_err(io)?;
                 json!({"restart": true})
             }
             Request::AutoStop { enabled, after_secs } => {
@@ -351,9 +463,7 @@ impl Control {
             }
             if last_save.elapsed() >= save_every {
                 last_save = std::time::Instant::now();
-                if let Err(e) = self.save() {
-                    self.server.console.push(&format!("== the save failed: {e}"));
-                }
+                let _ = self.save();
             }
             if self.idle_look() {
                 self.server.console.push("== nobody on: saving and stopping");
@@ -417,6 +527,7 @@ mod tests {
         game.recipe.startup = format!("echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo '{list}';; stop) exit 0;; *) echo \"? $l\";; esac; done");
         game.recipe.ready = Some("Done".into());
         game.recipe.files = json!({});
+        game.mods = bundled().game("satisfactory").unwrap().mods.clone();
         game.ports.insert("SERVER_PORT".into(), 0);
         let mut env = commonty_games_core::settings::Env::new();
         env.insert("SERVER_PORT".into(), "0".into());
@@ -432,6 +543,40 @@ mod tests {
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
         Arc::new(Control::new(server, Folder::open(&dir.join("saves")).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn a_mod_comes_in_pieces_and_goes_in_only_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in [("SML.uplugin", &br#"{"SemVersion":"3.12.1"}"#[..]), ("Binaries/Linux/libSML.so", b"so")] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        let file = z.finish().unwrap().into_inner();
+        let sum: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
+        let (a, b) = file.split_at(file.len() / 2);
+        let put = |offset: usize, bytes: &[u8], end: bool, sha256: &str| {
+            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
+        };
+        let on = || c.handle(Request::Mods).unwrap();
+        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true, "ids": true}));
+        // the build not known: refused whole, and nothing in the mod folder
+        put(0, a, false, "").unwrap();
+        assert_eq!(put(a.len(), b, true, &sum).unwrap_err(), mods::NO_BUILD);
+        assert!(!tmp.path().join("server/FactoryGame").exists());
+        c.server.folder.write("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version", br#"{"Changelist":520140}"#).unwrap();
+        assert!(put(9, b, true, &sum).is_err(), "not from its start");
+        put(0, a, false, "").unwrap();
+        assert!(put(a.len(), b"another end", true, &sum).unwrap_err().contains("whole"));
+        assert_eq!(on()["mods"], json!([]));
+        // the pieces of a bad one are gone: it is sent again from its start
+        assert!(put(a.len(), b, true, &sum).is_err());
+        put(0, a, false, "").unwrap();
+        assert_eq!(put(a.len(), b, true, &sum).unwrap()["restart"], true);
+        assert_eq!(on()["mods"], json!([{"name": "SML", "on": true, "version": "3.12.1"}]));
+        assert!(tmp.path().join("server/FactoryGame/Mods/SML/Binaries/Linux/libSML.so").exists());
     }
 
     #[test]
@@ -544,6 +689,43 @@ mod tests {
         assert!(c.handle(Request::Rollback { save: 999 }).is_err());
     }
 
+    // a running game whose world is not found: the save fails, on a period,
+    // asked for or at a stop, and says so until one is made
+    #[test]
+    fn a_save_without_the_world_fails_and_is_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let life = c.clone();
+        std::thread::spawn(move || life.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let good = c.handle(Request::Save).unwrap()["save"].as_u64().unwrap();
+        assert!(c.handle(Request::Backups).unwrap()["failed"].is_null());
+        std::fs::rename(tmp.path().join("server/world"), tmp.path().join("server/elsewhere")).unwrap();
+        assert!(c.handle(Request::Save).unwrap_err().contains("no world found in world"));
+        let l = c.handle(Request::Backups).unwrap();
+        assert!(l["failed"].as_str().unwrap().contains("no world found"), "{l}");
+        assert_eq!(l["backups"].as_array().unwrap().last().unwrap()["save"], good, "the good one stays the newest");
+        std::fs::rename(tmp.path().join("server/elsewhere"), tmp.path().join("server/world")).unwrap();
+        c.handle(Request::Save).unwrap();
+        assert!(c.handle(Request::Backups).unwrap()["failed"].is_null());
+        // at a stop too, which auto-stop is
+        std::fs::rename(tmp.path().join("server/world"), tmp.path().join("server/elsewhere")).unwrap();
+        c.handle(Request::Stop).unwrap();
+        assert!(c.handle(Request::Backups).unwrap()["failed"].is_string());
+        // an empty save of before is refused before the game stops for it
+        c.saves.write("000000000900/.complete", b"1700000000").unwrap();
+        *c.want.lock().unwrap() = true;
+        assert!(c.handle(Request::Rollback { save: 900 }).is_err());
+        assert!(*c.want.lock().unwrap());
+        // a good one goes back where there is no world to keep first
+        assert!(c.handle(Request::Rollback { save: good }).unwrap()["before"].is_null());
+        assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "v1\n");
+    }
+
     // a stop is the running runner's to remember, not the disk's: after its
     // VM boots again (a restart, or Start) the game comes back by itself
     #[test]
@@ -581,6 +763,28 @@ mod tests {
         assert_eq!(c.server.status(), Status::Stopped);
         c.handle(Request::Start).unwrap();
         assert_eq!(c.handle(Request::Status).unwrap()["asleep"], false);
+    }
+
+    // one that gave up is started again by Start, with all its tries, and
+    // nothing else restarts it
+    #[test]
+    fn start_tries_a_failed_game_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        while c.server.failed_try("the game exited") {}
+        assert!(matches!(c.server.status(), Status::Failed { .. }));
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(matches!(c.server.status(), Status::Failed { .. }), "by itself it stays so");
+        c.handle(Request::Start).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(c.server.failed_try("x"), "its tries are counted anew");
+        c.handle(Request::Stop).unwrap();
     }
 
     #[test]

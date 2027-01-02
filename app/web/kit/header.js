@@ -3,13 +3,18 @@ import { Kit, el, icon, prop } from "./dom.js";
 // The navy bar on every app screen: the logo and the service's name (home),
 // "Search" (not on Home), and the person's initial with a menu.
 // `placeholder`: the search's own words ("Search code and repositories");
+// `monty`: the control Monty points at as this screen's search (kit/monty.js):
+// its box, and on a phone the button that opens it;
 // `me: false`: no initial and no menu, as on a public web page.
 // `spaces`: { list: [{ id, title, kind, colour }], current } for the space
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
 // its menu the person's own space, then families, then organisations;
 // without it the bar is as before.
+// `friends`: how many asks to be friends wait (docs/design/people.md): the
+// menu's Friends with that count, and a dot on the initial; without it (a
+// guest, no account) the menu has no Friends.
 // `wrong()`: whether there are errors to look at again, for the menu.
-// Fires: home, search (detail: the text), settings, docs, errors, lock, space (detail: an id)
+// Fires: friends, home, search (detail: the text), settings, appsettings (the app's own, when it has them), docs, errors, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -27,18 +32,26 @@ class Header extends Kit {
         if (e.key === "Enter" && this.searchField.value.trim()) fire("search", this.searchField.value.trim());
         if (e.key === "Escape") this.classList.remove("searching");
       } });
-    const mid = el("span", { className: "mid" }, el("label", { className: "search" }, icon("search", 16), this.searchField));
-    const searchOpen = el("button", { type: "button", className: "search-open", ariaLabel: "Search",
+    const marked = this.opt("monty") ? { dataset: { monty: this.opt("monty") } } : {};
+    const mid = el("span", { className: "mid" }, el("label", { className: "search", ...marked }, icon("search", 16), this.searchField));
+    const searchOpen = el("button", { type: "button", className: "search-open", ariaLabel: "Search", ...marked,
       onclick: () => {
         if (this.classList.contains("no-search")) { fire("search", ""); return; }
         this.classList.add("searching");
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
-    this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
+    // an app's own settings first, under its name, then Friends and Commonty's Settings
+    const own = this.opt("appSettings", "");
+    const asks = this._friends;
+    const has = typeof asks === "number";
+    const friends = has ? item("Friends", "friends") : null;
+    if (asks) friends.append(el("span", { className: "count", text: String(asks), ariaLabel: `${asks} waiting` }));
+    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, friends, item("Settings", "settings"), item("Backups", "backups"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
+    this.meButton = el("button", { type: "button", className: "me", ariaLabel: `${this.opt("name", "Account")}${asks ? `, ${asks} waiting in Friends` : ""}`, ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
+    if (asks) this.meButton.append(el("span", { className: "dot", ariaHidden: "true" }));
     const me = this.opt("me", true) !== false && this.opt("me") !== "false";
     this.meButton.hidden = !me;
     this.append(left, mid, el("span", { className: "end" }, searchOpen, pill, me ? this.meButton : null, me ? this.menu : null));
@@ -50,6 +63,14 @@ class Header extends Kit {
       document.addEventListener("pointerdown", (e) => { if (!this.contains(e.target)) { this.close(); this.closeSpaces(); } });
       document.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.close(); this.closeSpaces(); } });
     }
+  }
+  // one step in, or not: the bar is not made again, so what is typed in it stands
+  get sub() { return Boolean(this._sub); }
+  set sub(v) {
+    this._sub = v;
+    this.classList.toggle("sub", Boolean(v));
+    // on a phone the search field stands where the way back is
+    if (v) this.classList.remove("searching");
   }
   // the space switcher: the current space as a pill, and a menu of every
   // one, grouped (a group with none in it has no heading)
@@ -99,5 +120,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces");
+prop(Header, "service", "search", "name", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
 customElements.define("c-header", Header);

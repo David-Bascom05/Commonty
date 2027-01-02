@@ -201,6 +201,17 @@ fn extras(w: &mut Workspace) {
 }
 
 pub fn projects(action: &Value) -> Result<Value, String> {
+    // a picture in a text is there as it was given (the app keeps it by app/projects/src/pictures.rs)
+    static PICTURE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut picture = PICTURE.lock().unwrap_or_else(|e| e.into_inner());
+    match action["do"].as_str() {
+        Some("picture") => {
+            *picture = action["base64"].as_str().unwrap_or_default().into();
+            return Ok(json!({ "url": ".commonty/projects/walk/f/1" }));
+        }
+        Some("pictureShow") => return Ok(json!({ "mime": "image/png", "base64": *picture })),
+        _ => drop(picture),
+    }
     if let Some(w) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         return w.handle(action, now());
     }

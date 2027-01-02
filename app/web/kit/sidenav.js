@@ -1,6 +1,6 @@
 import { Kit, el, icon, prop } from "./dom.js";
 
-// a column of sections: [{ key, label, icon, monty? }] (`monty`: the control id Monty may point at); `active` is a key; picking one
+// a column of sections: [{ key, label, icon, count?, monty? }] (`count`: how many are in it, said at the end; `monty`: the control id Monty may point at); `active` is a key; picking one
 // fires "change". Arrow keys, Home and End move along it, Enter or Space picks
 class SideNav extends Kit {
   build() {
@@ -14,7 +14,7 @@ class SideNav extends Kit {
         this.active = t.key;
         this.dispatchEvent(new CustomEvent("change", { detail: t.key }));
       },
-    }, t.icon ? icon(t.icon) : null, el("span", { className: "label", text: t.label, title: t.label }), icon("back", 16)));
+    }, t.icon ? icon(t.icon) : null, el("span", { className: "label", text: t.label, title: t.label }), t.count !== undefined ? el("span", { className: "count", text: String(t.count), ariaLabel: `${t.count}` }) : null, icon("back", 16)));
     if (items.length && !items.some((b) => b.tabIndex === 0)) items[0].tabIndex = 0;
     this.items = items;
     this.append(...items);
@@ -33,8 +33,8 @@ class SideNav extends Kit {
     });
   }
   // the picked section's button, focused again after the page is drawn anew
-  focusActive() {
-    this.querySelector('[aria-selected="true"]')?.focus();
+  focusActive(how) {
+    this.querySelector('[aria-selected="true"]')?.focus(how);
   }
 }
 prop(SideNav, "tabs", "active", "label");

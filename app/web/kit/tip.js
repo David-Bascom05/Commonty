@@ -93,3 +93,4 @@ document.addEventListener("focusin", (e) => {
 });
 for (const gone of ["focusout", "pointerdown", "keydown"]) document.addEventListener(gone, hide, true);
 window.addEventListener("scroll", hide, true);
+window.addEventListener("resize", hide);

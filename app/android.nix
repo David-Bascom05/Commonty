@@ -40,8 +40,9 @@ let
   sdkRoot = "${sdk}/libexec/android-sdk";
   ndk = "${sdkRoot}/ndk/${ndkVersion}";
 
-  # Rust as the Rust project ships it, with the standard library for both
-  # phones' processors: nixpkgs' rustc has no Android std
+  # Rust as the Rust project ships it, with the standard library for the
+  # phones', the TVs' and the emulator's processors: nixpkgs' rustc has no
+  # Android std
   rustVersion = "1.95.0";
   component =
     name: target: hash:
@@ -58,6 +59,7 @@ let
       (component "clippy" "x86_64-unknown-linux-gnu" "sha256-rHebyYOd1HGAgGsTPk4lY8SjRxYoTNW4/t6O8on0Uso=")
       (component "rust-std" "x86_64-unknown-linux-gnu" "sha256-BH6nCYgD01APoQcunO5Tkml+IVJVWeRFgSiiv4dKo4I=")
       (component "rust-std" "aarch64-linux-android" "sha256-3l6PpdlVgJiR7qd2goEfyQvnBfeIg72UBx6Y9ac40Fs=")
+      (component "rust-std" "armv7-linux-androideabi" "sha256-YeleFEmGxS/5+i/jwkmmiyvyaK2you64HYDBgOQwJ/E=")
       (component "rust-std" "x86_64-linux-android" "sha256-d7jivkpueEpjzXfelEhkyARN301cfVb2Y62oo4qDGcQ=")
     ];
     sourceRoot = ".";
@@ -90,35 +92,8 @@ let
     toString ((builtins.elemAt p 0) * 1000000 + (builtins.elemAt p 1) * 1000 + (builtins.elemAt p 2));
 
   rustPkgs = import ../core/rust.nix { inherit pkgs lib; };
-  # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, and fleet.json, as the Linux app's
-  src = rustPkgs.cargoSource [
-    ./tauri/build.rs
-    # the build scripts of the device's and the services' crates (desktop and
-    # mobile, the app's version)
-    ./device/build.rs
-    ./org/build.rs
-    ./photos/build.rs
-    ./movies/build.rs
-    ./mail/build.rs
-    ./git/build.rs
-    ./computers/build.rs
-    ./games/build.rs
-    ./passwords/build.rs
-    ./updater/build.rs
-    ./tauri/tauri.conf.json
-    ./tauri/capabilities
-    ./tauri/icons
-    ./web
-    ./isolation
-    ../fleet/fleet.json
-    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
-    ./photos/map
-    # the export renderer's font, compiled in (photos-render text.rs)
-    ../core/photos/render/fonts
-    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
-    ../core/passwords/pages
-  ];
+  # the workspace and what every app build takes (sources.nix), as the Linux app's
+  src = rustPkgs.cargoSource (import ./sources.nix);
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
   # the crates whose Android code goes into the APK: Gradle's project name,
@@ -158,13 +133,17 @@ let
     sed 's/\$PACKAGE/${package}/g' ${vendored "tauri"}/mobile/proguard-tauri.pro > $out/proguard-tauri.pro
   '';
 
-  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
-  emulatorSdk =
+  # the emulator and one system, for tests/android: an Android 13 phone's (the
+  # test phone's), and Android TV's, whose 64-bit image starts with Android 16
+  emulatorSdk = emulated "33" "google_apis";
+  tvSdk = emulated "36" "android-tv";
+  emulated =
+    platform: image:
     (apkgs.androidenv.composeAndroidPackages {
-      platformVersions = [ "33" ];
+      platformVersions = [ platform ];
       includeEmulator = true;
       includeSystemImages = true;
-      systemImageTypes = [ "google_apis" ];
+      systemImageTypes = [ image ];
       abiVersions = [ "x86_64" ];
       includeNDK = false;
       includeCmake = false;
@@ -172,6 +151,7 @@ let
 
   targets = {
     arm64-v8a = "aarch64-linux-android";
+    armeabi-v7a = "armv7-linux-androideabi";
     x86_64 = "x86_64-linux-android";
   };
 
@@ -186,11 +166,15 @@ let
       # built only once this is: the emulator's system image unpacks into the
       # same build space, and the two at once outgrow it
       after ? null,
+      # the translator's scripted words, for the emulator test's build alone
+      standIn ? false,
     }:
     let
       target = targets.${abi};
       env = lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target);
       under = builtins.replaceStrings [ "-" ] [ "_" ] target;
+      # the NDK's own name for the target's compiler
+      clang = builtins.replaceStrings [ "armv7-" ] [ "armv7a-" ] target;
     in
     pkgs.stdenv.mkDerivation {
       pname = "commonty-app-android-${abi}${lib.optionalString lint "-clippy"}";
@@ -199,15 +183,29 @@ let
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
+        # Music's opus crate builds libopus with CMake, for the phone with the NDK's toolchain
+        pkgs.cmake
       ];
+      # cmake is for that build script only, not this derivation's own configure step
+      dontUseCmakeConfigure = true;
       # minSdk in app/android/app/build.gradle.kts
       buildPhase = ''
         runHook preBuild
         export HOME=$TMPDIR
         tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
-        export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
-        export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
+        export CC_${under}=$tc/${clang}28-clang CXX_${under}=$tc/${clang}28-clang++ AR_${under}=$tc/llvm-ar
+        export CARGO_TARGET_${env}_LINKER=$tc/${clang}28-clang
+        # the NDK's toolchain takes its ABI as a CMake setting, never from the environment
+        mkdir -p $TMPDIR/cmake
+        printf 'set(ANDROID_ABI ${abi})\nset(ANDROID_PLATFORM android-28)\ninclude(${ndk}/build/cmake/android.toolchain.cmake)\n' > $TMPDIR/cmake/android.toolchain.cmake
+        export CMAKE_TOOLCHAIN_FILE_${under}=$TMPDIR/cmake/android.toolchain.cmake
+        # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
+        export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
+        # thin, where the other systems' releases have the whole program in one
+        # piece (Cargo.toml, profile.app): that one step outgrew 13 GB of
+        # memory here. Thin takes about half, for a library a sixth larger
+        export CARGO_PROFILE_APP_LTO=thin
         export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
         mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
         export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$TMPDIR/kotlin TAURI_ANDROID_PROJECT_PATH=$TMPDIR/project
@@ -215,7 +213,7 @@ let
           if lint then
             "cargo clippy --offline --frozen --no-deps --target ${target} -p commonty-app -p commonty-app-keystore -p commonty-app-authn -p commonty-app-core --lib -- -D warnings"
           else
-            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib"
+            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib${lib.optionalString standIn " --features stand-in"}"
         }
         runHook postBuild
       '';
@@ -237,6 +235,11 @@ let
             cp target/${target}/app/libcommonty_app.so $out/${abi}/
           '';
     };
+
+  # the live translator's own libraries (core/translate): the GPU's half and
+  # the listener's
+  translate = import ../core/translate/native/package.nix { inherit pkgs lib ndk; };
+  listen = import ../core/translate/native/listen.nix { inherit pkgs lib ndk; };
 
   gradle = apkgs.gradle;
   settings = pkgs.writeText "tauri.settings.gradle" (
@@ -300,8 +303,15 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { inherit after; }}/${abi} app/src/main/jniLibs/
+          cp -r ${rustLib abi { inherit after; standIn = abi == "x86_64"; }}/${abi} app/src/main/jniLibs/
         '') abis}
+        ${
+          # the translator runs on a phone's GPU; an emulator has none, and says so
+          lib.optionalString (lib.elem "arm64-v8a" abis) ''
+            chmod -R u+w app/src/main/jniLibs
+            cp ${translate}/arm64-v8a/*.so ${listen}/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          ''
+        }
         chmod -R u+w app
       '';
       installPhase = ''
@@ -318,10 +328,18 @@ let
     });
 in
 {
-  inherit rust sdk emulatorSdk;
-  inherit rustLib;
+  inherit
+    rust
+    sdk
+    emulatorSdk
+    tvSdk
+    ;
+  inherit rustLib translate listen;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
+  # what a TV whose Android is 32-bit installs, unsigned: many are, also on
+  # 64-bit processors. A release's and the daily run's (android-tv.yml), no change's
+  tv = apk { abis = [ "armeabi-v7a" ]; };
   # what the emulator runs
   check = apk {
     abis = [ "x86_64" ];

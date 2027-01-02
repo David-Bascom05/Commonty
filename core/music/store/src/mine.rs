@@ -327,6 +327,71 @@ impl Saved {
     }
 }
 
+/// The space a playlist names a catalogue's song in: no library's, so an app from before them
+/// neither shows such a song nor drops it when it writes the playlist.
+pub const FREE: &str = "free";
+
+/// A song of a catalogue's record that is in a playlist: what it is drawn and played from with the
+/// catalogue not asked. The song itself stays with the catalogue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeSong {
+    pub source: String,
+    pub record: String,
+    pub song: String,
+    pub title: String,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+    pub bytes: u64,
+    pub mime: String,
+    /// the record's name, whose it is, and whether it has a cover
+    pub album: String,
+    #[serde(default)]
+    pub maker: String,
+    #[serde(default)]
+    pub cover: bool,
+    /// the licence the record is given under, and the page that says so
+    #[serde(default)]
+    pub licence: String,
+    #[serde(default)]
+    pub link: String,
+    pub at: i64,
+}
+
+impl FreeSong {
+    /// The id playlists name it by: the same on every device.
+    pub fn id(source: &str, record: &str, song: &str) -> String {
+        hex::encode(&blake3::derive_key("commonty music free song v1", format!("{source}\n{record}\n{song}").as_bytes())[..16])
+    }
+}
+
+/// The catalogues' songs that are in the person's playlists (`music/p/free`), by `FreeSong::id`:
+/// beside the playlists and not in them, which only name them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Free {
+    pub items: BTreeMap<String, FreeSong>,
+}
+
+impl Free {
+    pub fn merge(&self, other: &Free) -> Free {
+        let mut items = self.items.clone();
+        for (id, theirs) in &other.items {
+            let s = match items.get(id) { Some(mine) => later(mine, mine.at, theirs, theirs.at), None => theirs.clone() };
+            items.insert(id.clone(), s);
+        }
+        Free { items }
+    }
+
+    pub fn valid(&self) -> bool {
+        let line = |s: &str, most: usize| s.len() <= most && !s.chars().any(char::is_control);
+        self.items.len() <= MOST_TRACKS && self.items.iter().all(|(id, s)| *id == FreeSong::id(&s.source, &s.record, &s.song)
+            && !s.source.is_empty() && s.source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && s.source.len() <= 32
+            && !s.record.is_empty() && !s.record.contains('/') && !s.song.is_empty()
+            && line(&s.record, 300) && [&s.song, &s.title, &s.by, &s.album, &s.maker, &s.licence, &s.link].iter().all(|x| line(x, 1000)) && line(&s.mime, 100))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {

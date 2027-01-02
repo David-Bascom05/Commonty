@@ -24,10 +24,14 @@ use std::sync::Arc;
 use you::You;
 use zeroize::Zeroizing;
 
+mod pictures;
+mod projects_here;
 mod log;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+#[cfg(all(test, unix))]
+mod e2e_here;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod tests;
@@ -308,6 +312,11 @@ fn who(device: &Device) -> Result<String, String> {
 
 /// One action of the window's
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
+    match action["do"].as_str() {
+        Some("picture") => return pictures::add(device, &who(device)?, action),
+        Some("pictureShow") => return pictures::show(device, action),
+        _ => {}
+    }
     with(device, &who(device)?, |w| w.handle(action, now()))?
 }
 
@@ -326,22 +335,15 @@ pub fn import_api(device: &Device, a: &Value) -> Result<Value, String> {
         .timeout_global(Some(std::time::Duration::from_secs(60)))
         .build()
         .into();
-    let mut all: Vec<Value> = vec![];
-    for page in 1..=50u32 {
+    let found = import::read_pages(format, |page| {
         let r = import::api_request(format, &repo, &token, page)?;
         let mut resp = agent.get(&r.url).header(&r.header.0, &r.header.1).call().map_err(|e| format!("{}: {e}", r.host))?;
         let body = resp.body_mut().with_config().limit(import::MAX_BYTES as u64).read_to_vec().map_err(|e| e.to_string())?;
-        let list: Vec<Value> = serde_json::from_slice(&body).map_err(|_| format!("{} did not answer with issues", r.host))?;
-        let done = list.len() < 100;
-        all.extend(list);
-        if done || all.len() >= import::MAX_ISSUES {
-            break;
-        }
-    }
+        serde_json::from_slice(&body).map_err(|_| format!("{} did not answer with issues", r.host))
+    })?;
     drop(token);
-    let bytes = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
     let team = a["team"].as_str().unwrap_or("").to_string();
-    with(device, &who(device)?, |w| w.import_bytes(&team, format, &bytes, None))?
+    with(device, &who(device)?, |w| w.import_pages(&team, format, found))?
 }
 
 // Projects' part in the device's own work (commonty_app_device::hooks)
@@ -350,8 +352,12 @@ struct Hooks;
 impl Service for Hooks {
     // nothing is held outside the device's memory
     fn forget(&self, _device: &Device, _ended: u64) {}
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        projects_here::kept_files(device, id)
+    }
     // read before the person looks: the first screen is drawn at once
     fn after_unlock(&self, device: &Device) {
+        pictures::kept(device).tidy();
         if let Ok(who) = who(device) {
             if let Err(e) = with(device, &who, |_| ()) {
                 eprintln!("projects: not read yet: {e}");
@@ -359,6 +365,7 @@ impl Service for Hooks {
         }
     }
     fn after_sync(&self, device: &Device) {
+        pictures::kept(device).give_now(device);
         if let Some(s) = device.this_sitting() {
             say_landed(&s);
         }

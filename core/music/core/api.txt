@@ -222,6 +222,7 @@ crate::names: impl Library :: pub fn track(id: &str) -> Option<Library>
 crate::names: impl Personal
 crate::names: impl Personal :: pub fn as_str(&self) -> &str
 crate::names: impl Personal :: pub fn folders() -> Personal
+crate::names: impl Personal :: pub fn free() -> Personal
 crate::names: impl Personal :: pub fn history(device: &str, month: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn marks(space: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn playlist(id: &str) -> Option<Personal>
@@ -327,8 +328,10 @@ crate::source: impl<T: RangeSource + ?Sized> RangeSource for Box<T>
 crate::source: impl<T: RangeSource + ?Sized> RangeSource for std::sync::Arc<T>
 crate::source: pub struct Tagged<'a>(pub &'a dyn RangeSource)
 crate::source: pub trait RangeSource: Send + Sync
+crate::source: pub trait RangeSource: Send + Sync :: fn far(&self) -> bool
 crate::source: pub trait RangeSource: Send + Sync :: fn read_at(&self, at: u64, buf: &mut[u8]) -> io::Result<usize>
 crate::source: pub trait RangeSource: Send + Sync :: fn size(&self) -> u64
+crate::source: pub trait RangeSource: Send + Sync :: fn stop(&self) -> bool
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error :: Broken
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error :: Unknown

@@ -35,6 +35,27 @@ pub fn comment_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects comment v1", &[author, nonce])
 }
 
+/// An account's emoji on a comment, in the field `react:<account>`
+pub const REACT: &str = "react:";
+/// How many one account gives one comment
+pub const MOST_REACTIONS: usize = 20;
+
+/// One emoji, whatever it is made of: short, and no words
+pub fn emoji(s: &str) -> bool {
+    (1..=48).contains(&s.len()) && !s.is_ascii() && !s.chars().any(|c| c.is_control() || c.is_whitespace() || (c.is_alphabetic() && !matches!(c, 'ℹ' | 'Ⓜ' | '\u{1f100}'..='\u{1faff}')))
+}
+
+/// Those of a `react:` value that are emoji, each once
+pub fn emojis(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for e in v.as_array().into_iter().flatten().filter_map(|e| e.as_str()).filter(|e| emoji(e)) {
+        if out.len() < MOST_REACTIONS && !out.iter().any(|o| o == e) {
+            out.push(e.into());
+        }
+    }
+    out
+}
+
 pub fn occurrence_id(template: &str, day: Date) -> String {
     made_id("commonty projects occurrence v1", &[template, &day.to_string()])
 }

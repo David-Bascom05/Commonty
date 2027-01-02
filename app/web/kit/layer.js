@@ -9,6 +9,7 @@ import { adopt } from "./style.js";
 adopt("layer", `
 .c-layer { position: fixed; z-index: 60; left: 0; top: 0; max-width: calc(100vw - 16px); overflow: auto; background: var(--paper); color: var(--ink);
   border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); animation: c-layer .1s ease-out; }
+.c-layer.keep { z-index: 45; }
 @keyframes c-layer { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .c-layer { animation: none; } }
 `);
@@ -28,7 +29,7 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const top = Math.max(0, p.top) + EDGE, end = innerHeight - EDGE;
   const below = end - a.bottom - gap, above = a.top - gap - top;
   const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
-  const h = Math.min(p.height, Math.max(under ? below : above, 80));
+  const h = Math.min(p.height, Math.max(under ? below : above, 80), end - top);
   const x = align === "end" ? a.right - p.width : align === "center" ? a.left + (a.width - p.width) / 2 : a.left;
   const y = under ? a.bottom + gap : a.top - gap - h;
   s.left = `${Math.max(EDGE, Math.min(x, innerWidth - EDGE - p.width)) - p.left}px`;
@@ -46,18 +47,19 @@ export function host(anchor) {
 function onKey(e) {
   prune();
   const l = stack[stack.length - 1];
-  if (!l) return;
+  if (!l || asks(l)) return;
   if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); l.close(); return; }
   if (e.key !== "Tab" || !l.panel.contains(document.activeElement)) return;
-  e.stopImmediatePropagation();
-  if (l.tabCloses) { l.close(); return; }
+  if (l.tabCloses) { e.stopImmediatePropagation(); l.close(); return; }
   wrapTab(e, l.panel);
+  // (a field in it may have its own use for the key: popup.js leaves it alone too)
+  if (e.defaultPrevented) e.stopImmediatePropagation();
 }
 function onPress(e) {
   prune();
   for (let i = stack.length - 1; i >= 0; i--) {
     const l = stack[i];
-    if (l.panel.contains(e.target) || l.anchor?.contains?.(e.target)) return;
+    if (l.panel.contains(e.target) || l.anchor?.contains?.(e.target) || asks(l)) return;
     l.close(false);
   }
 }
@@ -71,10 +73,17 @@ function onMove(e) {
   });
 }
 // a press in a message, or in another window, reaches this page only as a
-// lost focus
-function onBlur() { for (const l of [...stack].reverse()) l.close(false); }
+// lost focus. One that keeps (`keep`: it asks for something the person writes,
+// or for a file of the system's) stays: only a press on the page closes it
+function onBlur() { for (const l of [...stack].reverse()) { if (l.keep) return; l.close(false); } }
+// a question over one that keeps: it answers the keys and the presses
+const asks = (l) => l.keep && [...document.querySelectorAll(".c-veil")].some((v) => !v.contains(l.panel));
 // panels that went with their screen, or whose anchor did
-function prune() { for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false); }
+function prune() {
+  // the page drawn anew: the same thing on it, where its opener can find it
+  for (const l of stack) if (l.anchor && !l.anchor.isConnected) l.anchor = l.find?.() ?? l.anchor;
+  for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false);
+}
 
 function listen(on) {
   const f = on ? "addEventListener" : "removeEventListener";
@@ -87,15 +96,21 @@ function listen(on) {
   window[f]("blur", onBlur);
 }
 
+// every one closed, what had the focus before them has it again
+export function closeAll() { for (const l of [...stack].reverse()) l.close(); }
+
 // open `panel`; answers its close(giveFocusBack = true)
-export function open(panel, { anchor = null, at = null, tabCloses = false, onclose = null, ...opts }) {
+export function open(panel, { anchor = null, at = null, tabCloses = false, keep = false, find = null, onclose = null, ...opts }) {
   const back = document.activeElement;
+  // its screen went while it was on its way (a lock)
+  if (!at && anchor?.isConnected === false) { if (onclose) queueMicrotask(onclose); return () => {}; }
   panel.classList.add("c-layer");
+  panel.classList.toggle("keep", keep);
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
   place(panel, at ?? anchor, opts);
   if (!stack.length) listen(true);
-  const l = { panel, anchor: at ? null : anchor, opts, tabCloses, close(giveBack = true) {
+  const l = { panel, anchor: at ? null : anchor, find, opts, tabCloses, keep, close(giveBack = true) {
     const i = stack.indexOf(l);
     if (i < 0) return;
     // what was opened from this one goes first

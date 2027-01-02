@@ -7,16 +7,26 @@
 
 pub mod api;
 pub mod cipher;
+pub mod draft;
 pub mod crypto;
 pub mod emergency;
+pub mod codes;
+pub mod details;
+pub mod fit;
+pub mod made;
+pub mod rush;
 pub mod hub;
 pub mod icons;
 pub mod import;
 pub mod sends;
 pub mod sharing;
 pub mod keys;
+pub mod leaks;
+pub mod passkey;
+pub mod recent;
 pub mod sso;
 pub mod tokens;
+pub mod versions;
 pub mod vault;
 
 use api::{Api, Host};
@@ -100,6 +110,11 @@ impl Passwords {
     /// shared with the other loopback services
     pub fn new(dir: &Path, cert: Arc<Certificate>) -> Passwords {
         Passwords { dir: dir.to_path_buf(), cert, api: OnceLock::new(), server: Mutex::new(None), problem: Mutex::new(None), unlocked: Mutex::new(false) }
+    }
+
+    /// The device's own data folder, which this server was made with
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// The app around the server, once it is there (before `start_if_set_up`)
@@ -232,47 +247,42 @@ impl Passwords {
     /// A Bitwarden app's sign-in approved: the PIN step's check (`check`, the
     /// key store's own, giving the kept keys if there are any) runs every
     /// time, Passwords open or not; only opening the keys again is skipped
-    /// when it is open. Keys made now are handed to `keep`
+    /// when it is open. Keys made now are handed to `keep`; so are those it is
+    /// open with, where none could be read. True where they were made now
     pub fn approve(
         &self,
         id: &str,
         minutes: u32,
         check: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
         keep: impl FnOnce(&[u8]) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let api = self.api.get().ok_or("the app is still starting")?.clone();
-        let kept = check()?;
-        if !api.is_open() {
-            if let Some(made) = self.open(kept.as_deref(), minutes)? {
-                if let Err(e) = keep(&made) {
-                    self.close();
-                    return Err(format!("the keys could not be kept: {e}"));
-                }
-            }
-        }
-        api.approve(id)
+    ) -> Result<bool, String> {
+        let made = self.unlock(minutes, check, keep)?;
+        self.api.get().ok_or("the app is still starting")?.approve(id)?;
+        Ok(made)
     }
 
     /// The Passwords screen's own unlock (no Bitwarden app asking): the key
-    /// store's check, then the keys opened for the member's time
+    /// store's check, then the keys opened for the member's time. As `approve`
     pub fn unlock(
         &self,
         minutes: u32,
         check: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
         keep: impl FnOnce(&[u8]) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let api = self.api.get().ok_or("the app is still starting")?.clone();
         let kept = check()?;
-        if api.is_open() {
-            return Ok(());
-        }
-        if let Some(made) = self.open(kept.as_deref(), minutes)? {
-            if let Err(e) = keep(&made) {
-                self.close();
-                return Err(format!("the keys could not be kept: {e}"));
+        if let Some(now) = api.key_bytes() {
+            if kept.is_none() {
+                keep(&now).map_err(|e| format!("the keys could not be kept: {e}"))?;
             }
+            return Ok(false);
         }
-        Ok(())
+        let Some(made) = self.open(kept.as_deref(), minutes)? else { return Ok(false) };
+        if let Err(e) = keep(&made) {
+            self.close();
+            return Err(format!("the keys could not be kept: {e}"));
+        }
+        Ok(true)
     }
 
     /// Passwords closed (its time, or by hand): tokens refused, apps logged out

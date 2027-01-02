@@ -1,0 +1,298 @@
+[?1049h[22;0;0t[?1h=[H[2J[?12l[?25h[?1000l[?1002l[?1003l[?1006l[?1005l[?2004h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;24r[c[>c[>q]10;?\]11;?\[1;1H[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] 0:sh*                                               "garden" 20:59 25-Dec-26(B[m[?12l[?25h[1;1H(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;24r[1;1H[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] 0:sh*                                               "garden" 20:59 25-Dec-26(B[m[?12l[?25h[1;1Hann@garden:~$ [?25l[30m[42m[24;1H[0] 0:bash*                                             "garden" 20:59 25-Dec-26(B[m[?12l[?25h[1;15Hcat text
+  1 [4Cthe quick brown fox, 中文 and eé, jumps over line 1 and on 
+  2 [4Cthe quick brown fox, 中文 and eé, jumps over line 2 and on and on 
+  3 [4Cthe quick brown fox, 中文 and eé, jumps over line 3 and on and on and on [5;1H  4 [4Cthe quick brown fox, 中文 and eé, jumps over line 4 and on and on and on and on 
+  5 [4Cthe quick brown fox, 中文 and eé, jumps over line 5 and on and on and on and on and on 
+  6 [4Cthe quick brown fox, 中文 and eé, jumps over line 6 and on and on and on and on and on and on 
+  7 [4Cthe quick brown fox, 中文 and eé, jumps over line 7 and on and on and on and on and on and on and on 
+  8 [4Cthe quick brown fox, 中文 and eé, jumps over line 8 and on and on and on and on and on and on and on and on 
+  9 [4Cthe quick brown fox, 中文 and eé, jumps over line 9 and on and on and on and on and on and on and on and on and on 
+ 10 [4Cthe quick brown fox, 中文 and eé, jumps over line 10 and on and on and on and on and on and on and on and on and on and on 
+ 11 [4Cthe quick brown fox, 中文 and eé, jumps over line 11 and on and on and on and on and on and on and on and on and on and on and on 
+ 12 [4Cthe quick brown fox, 中文 and eé, jumps over line 12 and on and on and on and on and on and on and on and on and on and on and on and on 
+ 13 [4Cthe quick brown fox, 中文 and eé[1;23r[23;1H
+[22;40H, jumps over line 13 
+ 14 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 14 and on 
+ 15 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 15 and on and on 
+ 16 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 16 and on and on and on [K
+ 17 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 17 and on and on and on and on [K
+ 18 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 18 and on and on and on and on and on [K
+ 19 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 19 and on and on and on and on and on and on [K
+ 20 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 20 and on and on and on and on and on and on and on [K
+ 21 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 21 and on and on and on and on and on and on and on and on [K
+ 22 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 22 and on and on and on and on and on and on and on and on and on [K
+ 23 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 23 and on and on and on and on and on and on and on and on and on and on [K
+ 24 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 24 and on and on and on and on and on and on and on and on and on and on and on [K
+ 25 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 25 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 26 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 26 
+ 27 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 27 and on 
+ 28 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 28 and on and on 
+ 29 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 29 and on and on and on [K
+ 30 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 30 and on and on and on and on [K
+ 31 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 31 and on and on and on and on and on [K
+ 32 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 32 and on and on and on and on and on and on [K
+ 33 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 33 and on and on and on and on and on and on and on [K
+ 34 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 34 and on and on and on and on and on and on and on and on [K
+ 35 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 35 and on and on and on and on and on and on and on and on and on [K
+ 36 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 36 and on and on and on and on and on and on and on and on and on and on [K
+ 37 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 37 and on and on and on and on and on and on and on and on and on and on and on [K
+ 38 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 38 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 39 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 39 
+ 40 [4X[4Cthe [K[1;24r[23;13Hquick brown fox, 中文 and eé[1;23r[23;1H
+[22;40H, jumps over line 40 and on 
+ 41 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 41 and on and on 
+ 42 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 42 and on and on and on [K
+ 43 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 43 and on and on and on and on [K
+ 44 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 44 and on and on and on and on and on [K
+ 45 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 45 and on and on and on and on and on and on [K
+ 46 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 46 and on and on and on and on and on and on and on [K
+ 47 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 47 and on and on and on and on and on and on and on and on [K
+ 48 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 48 and on and on and on and on and on and on and on and on and on [K
+ 49 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 49 and on and on and on and on and on and on and on and on and on and on [K
+ 50 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 50 and on and on and on and on and on and on and on and on and on and on and on [K
+ 51 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 51 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 52 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 52 
+ 53 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 53 and on 
+ 54 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 54 and on and on 
+ 55 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 55 and on and on and on [K
+ 56 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 56 and on and on and on and on [K
+ 57 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 57 and on and on and on and on and on [K
+ 58 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 58 and on and on and on and on and on and on [K
+ 59 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 59 and on and on and on and on and on and on and on [K
+ 60 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 60 and on and on and on and on and on and on and on and on [K
+ 61 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 61 and on and on and on and on and on and on and on and on and on [K
+ 62 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 62 and on and on and on and on and on and on and on and on and on and on [K
+ 63 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 63 and on and on and on and on and on and on and on and on and on and on and on [K
+ 64 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 64 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 65 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 65 
+ 66 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 66 and on 
+ 67 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 67 and on and on 
+ 68 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 68 and on and on and on [K
+ 69 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 69 and on and on and on and on [K
+ 70 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 70 and on and on and on and on and on [K
+ 71 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 71 and on and on and on and on and on and on [K
+ 72 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 72 and on and on and on and on and on and on and on [K
+ 73 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 73 and on and on and on and on and on and on and on and on [K
+ 74 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 74 and on and on and on and on and on and on and on and on and on [K
+ 75 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 75 and on and on and on and on and on and on and on and on and on and on [K
+ 76 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 76 and on and on and on and on and on and on and on and on and on and on and on [K
+ 77 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 77 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 78 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 78 
+ 79 [4X[4Cthe [K[1;24r[23;13Hquick brown fox, 中文 and eé[1;23r[23;1H
+[22;40H, jumps over line 79 and on 
+ 80 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 80 and on and on 
+ 81 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 81 and on and on and on [K
+ 82 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 82 and on and on and on and on [K
+ 83 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 83 and on and on and on and on and on [K
+ 84 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 84 and on and on and on and on and on and on [K
+ 85 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 85 and on and on and on and on and on and on and on [K
+ 86 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 86 and on and on and on and on and on and on and on and on [K
+ 87 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 87 and on and on and on and on and on and on and on and on and on [K
+ 88 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 88 and on and on and on and on and on and on and on and on and on and on [K
+ 89 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 89 and on and on and on and on and on and on and on and on and on and on and on [K
+ 90 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 90 and on and on and on and on and on and on and on and on and on and on and on and on [K
+ 91 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 91 
+ 92 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 92 and on 
+ 93 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 93 and on and on 
+ 94 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 94 and on and on and on [K
+ 95 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 95 and on and on and on and on [K
+ 96 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 96 and on and on and on and on and on [K
+ 97 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 97 and on and on and on and on and on and on [K
+ 98 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 98 and on and on and on and on and on and on and on [K
+ 99 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 99 and on and on and on and on and on and on and on and on [K
+100 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 100 and on and on and on and on and on and on and on and on and on [K
+101 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 101 and on and on and on and on and on and on and on and on and on and on [K
+102 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 102 and on and on and on and on and on and on and on and on and on and on and on [K
+103 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 103 and on and on and on and on and on and on and on and on and on and on and on and on [K
+104 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 104 
+105 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 105 and on 
+106 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 106 and on and on 
+107 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 107 and on and on and on [K
+108 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 108 and on and on and on and on [K
+109 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 109 and on and on and on and on and on [K
+110 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 110 and on and on and on and on and on and on [K
+111 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 111 and on and on and on and on and on and on and on [K
+112 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 112 and on and on and on and on and on and on and on and on [K
+113 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 113 and on and on and on and on and on and on and on and on and on [K
+114 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 114 and on and on and on and on and on and on and on and on and on and on [K
+115 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 115 and on and on and on and on and on and on and on and on and on and on and on [K
+116 [4X[4Cthe quick brown fox, [K中文 and eé[2S[21;40H, jumps over line 116 and on and on and on and on and on and on and on and on and on and on and on and on [K
+117 [4X[4Cthe quick brown fox, [K中文 and eé, jumps over li[1;24r[23;55H[1;23r[23;1H
+[22;55Hne 117 
+118 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 118 and on 
+119 [4X[4Cthe quick brown fox, [K中文 and eé
+[22;40H, jumps over line 119 and on and on 
+ann@garden:~$ [K[1;24r[23;15H[?25l[1;41H│[2;41H│[3;41H│[4;41H│[5;41H│[6;41H│[7;41H│[8;41H│[9;41H│[10;41H│[11;41H│[12;41H│[13;41H[32m│[14;41H│[15;41H│[16;41H│[17;41H│[18;41H│[19;41H│[20;41H│[21;41H│[22;41H│[23;41H│(B[m[H113 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 113 and on and on and o
+n and on and on and on and on and on and[4;40H[1K on 
+114 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 114 and on and on and o
+n and on and on and on and on and on and[8;40H[1K on and on 
+115 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 115 and on and on and o
+n and on and on and on and on and on and[12;40H[1K on and on and on 
+116 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 116 and on and on and o
+n and on and on and on and on and on and
+ on and on and on and on [15X
+117 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 117 [19X
+118 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 118 and on [12X
+119 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 119 and on and on [5X[23;40H[1Kann@garden:~$ [1;42H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] 0:bash*                                             "garden" 20:59 25-Dec-26(B[m[?12l[?25h[1;42H[23;1Hann@garden:~$ [26X[1;42H# [?25l[3D│[2;41H│[3;41H│[4;41H│[5;41H│[6;41H│[7;41H│[8;41H│[9;41H│[10;41H│[11;41H│[12;41H│[13;41H[32m│[14;41H│[15;41H│[16;41H│[17;41H│[18;41H│[19;41H│[20;41H│[21;41H│[22;41H│[23;41H│(B[m[30m[42m
+[0] 0:sh*                                               "garden" 20:59 25-Dec-26(B[m[?12l[?25h[1;44Hseq 1 30[2;42H[?25l[A9[K[2;42H10[K[3;42H11[K[4;42H12[K[5;42H13[K[6;42H14[K[7;42H15[K[8;42H16[K[9;42H17[K[10;42H18[K[11;42H19[K[12;42H20[K[13;42H21[K[14;42H22[K[15;42H23[K[16;42H24[K[17;42H25[K[18;42H26[K[19;42H27[K[20;42H28[K[21;42H29[K[22;42H30[K[23;42H[K[?12l[?25h# [?25l[1;41H│[2;41H│[3;41H│[4;41H│[5;41H│[6;41H│[7;41H│[8;41H│[9;41H│[10;41H│[11;41H│[12;41H[32m├───────────────────────────────────────[13;41H│[14;41H│[15;41H│[16;41H│[17;41H│[18;41H│[19;41H│[20;41H│[21;41H│[22;41H│[23;41H│(B[m[H113 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 113 and on and on and o
+n and on and on and on and on and on and[4;40H[1K on 
+114 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 114 and on and on and o
+n and on and on and on and on and on and[8;40H[1K on and on 
+115 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 115 and on and on and o
+n and on and on and on and on and on and[12;40H[1K on and on and on 
+116 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 116 and on and on and o
+n and on and on and on and on and on and
+ on and on and on and on [15X
+117 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 117 [19X
+118 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 118 and on [12X
+119 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 119 and on and on [5X[23;40H[1Kann@garden:~$ [1;42H21[K[2;42H22[K[3;42H23[K[4;42H24[K[5;42H25[K[6;42H26[K[7;42H27[K[8;42H28[K[9;42H29[K[10;42H30[K[11;42H# [K[13;42H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] 0:sh*                                               "garden" 20:59 25-Dec-26(B[m[?12l[?25h[13;42H# echo 中文[14;42H中文[15;42H# [?25l[1;41H[32m│[2;41H│[3;41H│[4;41H│[5;41H│[6;41H│[7;41H│[8;41H│[9;41H│[10;41H│[11;41H│[12;41H├[39m───────────────────────────────────────[13;41H[32m│[14;41H│[15;41H│[16;41H│[17;41H│[18;41H│[19;41H│[20;41H│[21;41H│[22;41H│[23;41H│(B[m[?12l[?25h[15G[?25l[1;41H[32m│[2;41H│[3;41H│[4;41H│[5;41H│[6;41H│[7;41H│[8;41H│[9;41H│[10;41H│[11;41H│[12;41H├[39m───────────────────────────────────────[13;41H[32m│[14;41H│[15;41H│[16;41H│[17;41H│[18;41H│[19;41H│[20;41H│[21;41H│[22;41H│[23;41H│(B[m[30m[42m
+[0] 0:bash*                                             "garden" 20:59 25-Dec-26(B[m[?12l[?25h[23;15H[?25l[H jumps over line 113 and on and on and o
+n and on and on and on and on and on and[3;40H[1K on 
+114 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 114 and on and on and o
+n and on and on and on and on and on and[7;40H[1K on and on 
+115 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 115 and on and on and o
+n and on and on and on and on and on and[11;40H[1K on and on and on 
+116 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 116 and on and on and o
+n and on and on and on and on and on and
+ on and on and on and on [15X
+117 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 117 [19X
+118 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 118 and on [12X
+119 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 119 and on and on [5X[22;40H[1Kann@garden:~$ ls[23;40H[1K[?12l[?25h[?25l[Hn and on and on and on and on and on and[2;40H[1K on 
+114 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 114 and on and on and o
+n and on and on and on and on and on and[6;40H[1K on and on 
+115 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 115 and on and on and o
+n and on and on and on and on and on and[10;40H[1K on and on and on 
+116 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 116 and on and on and o
+n and on and on and on and on and on and
+ on and on and on and on [15X
+117 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 117 [19X
+118 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 118 and on [12X
+119 [4X[4Cthe quick brown fox, 中文 and é,
+ jumps over line 119 and on and on [5X[21;40H[1Kann@garden:~$ ls[22;40H[1Ktext  tmux-0[23;40H[1K[?12l[?25hann@garden:~$ 

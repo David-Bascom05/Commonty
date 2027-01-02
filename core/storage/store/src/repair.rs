@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, repairer, tasks_for, threshold, Report as Seen, LOST, URGENT_AFTER};
+use commonty_storage_core::repair::{give_way_to, plan, repairer, tasks_for, threshold, Report as Seen, Task, LOST, URGENT_AFTER};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +64,18 @@ impl Lease {
 }
 
 pub const LEASE_FOR: u64 = 600;
+
+// What stays free on a disk that gets a piece only for a better spread: room
+// is for what is saved first
+pub const MOVE_LEAVES: u64 = 10 << 30;
+
+// How long a stripe stays badly spread before a piece is copied for it, by how
+// often copies were made that are gone from where they were put: at once with
+// none. A box of 0.47 lets the copy go again once the owner's record leaves it
+// out; then after a day, two, four, up to 64
+fn spread_after(let_go: u64) -> u64 {
+    if let_go == 0 { 0 } else { 86_400 << (let_go - 1).min(6) }
+}
 
 // What the arbiter signs when a rebuild is committed: piece `lease.piece` of
 // the stripe now lives at `place`, generation `gen`. It is the Worker's word
@@ -187,6 +199,21 @@ pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)> {
     (receipt_name(&bundle, k, m, piece) == name).then_some((bundle, k, m, piece))
 }
 
+// what an arbiter answers a claim
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Claim {
+    // with the last generation committed, a hint only; None from a Worker of
+    // an older release, which does not say
+    Granted(Option<u64>),
+    // or not reached
+    Refused,
+}
+impl Claim {
+    pub fn granted(self) -> bool {
+        matches!(self, Claim::Granted(_))
+    }
+}
+
 // Who settles which box rebuilds: a Cloudflare Worker in the fleet, a local
 // table here. `seen_gen` is the newest generation of the piece the claimant
 // knows of; a claim from a box that has not seen the last committed rebuild
@@ -197,7 +224,7 @@ pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)> {
 // sibling, and a place that is the only holder of one is never a target), and the
 // generation is the last committed one plus one, whatever the claimant says.
 pub trait Arbiter: Send + Sync {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool;
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> Claim;
     // the rebuilt copy is written to the target bound at the claim: the
     // signed receipt, or None if the lease was lost
     fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>;
@@ -242,9 +269,9 @@ impl LocalArbiter {
 }
 
 impl Arbiter for LocalArbiter {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> Claim {
         if target == by {
-            return false;
+            return Claim::Refused;
         }
         let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
         let e = t.entry(*lease).or_insert(LeaseState {
@@ -254,15 +281,15 @@ impl Arbiter for LocalArbiter {
             gen: None,
         });
         if e.gen.is_some_and(|g| g > seen_gen) {
-            return false;
+            return Claim::Refused;
         }
         if e.holder != by && now < e.until {
-            return false;
+            return Claim::Refused;
         }
         e.holder = by;
         e.until = now + LEASE_FOR;
         e.target = target;
-        true
+        Claim::Granted(Some(e.gen.unwrap_or(0)))
     }
 
     fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
@@ -308,12 +335,12 @@ pub struct NoArbiter;
 static NO_ARBITER_TARGETS: Mutex<BTreeMap<(Lease, u64), u64>> = Mutex::new(BTreeMap::new());
 
 impl Arbiter for NoArbiter {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, _: u64, _: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, _: u64, _: u64) -> Claim {
         NO_ARBITER_TARGETS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert((*lease, by), target);
-        true
+        Claim::Granted(Some(0))
     }
     fn commit(&self, lease: &Lease, by: u64, _: u64) -> Option<Receipt> {
         let place = *NO_ARBITER_TARGETS
@@ -539,9 +566,10 @@ pub(crate) fn distinct_places(choices: &[Vec<u64>]) -> bool {
     apart(choices).len() == choices.len()
 }
 
-// as many pieces as can sit on a place each, with it: (place, piece)
+// As many pieces as can sit on a place each, with it: (place, piece). By box
+// when the choices are boxes: two disks of one box are lost with it.
 // (augmenting paths; n is small)
-fn apart(choices: &[Vec<u64>]) -> Vec<(u64, usize)> {
+pub(crate) fn apart(choices: &[Vec<u64>]) -> Vec<(u64, usize)> {
     fn assign(
         i: usize,
         choices: &[Vec<u64>],
@@ -575,10 +603,17 @@ fn apart(choices: &[Vec<u64>]) -> Vec<(u64, usize)> {
     owner
 }
 
+// The record a box has under a stripe's name, whoever signed it: none too when
+// it does not answer
+fn record_at(s: &dyn PieceStore, name: &str) -> Option<Stripe> {
+    s.get(name).ok().and_then(|b| Stripe::decode(&b).ok())
+}
+
 // Holder lists and revisions are written by boxes, so they are hints, never
 // proof. A box drops its own copy of `piece` only when, without it, every
 // piece of the stripe is verified in full on a different place: then a lying
-// or failing place can cost the stripe at most the one piece it holds.
+// or failing place can cost the stripe at most the one piece it holds. Nor may
+// it leave the pieces on fewer boxes than they are on with it.
 fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
     let mut choices: Vec<Vec<u64>> = vec![Vec::new(); st.n() as usize];
     for h in &st.holders {
@@ -595,7 +630,20 @@ fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
             }
         }
     }
-    choices.iter().all(|c| !c.is_empty()) && distinct_places(&choices)
+    let boxes = |choices: &[Vec<u64>]| {
+        apart(&choices.iter().map(|c| c.iter().map(|p| box_of(&fleet.places, *p)).collect()).collect::<Vec<_>>()).len()
+    };
+    let without = boxes(&choices);
+    let whole = choices.iter().all(|c| !c.is_empty()) && distinct_places(&choices);
+    whole && {
+        choices[piece as usize].push(my_place);
+        without == boxes(&choices)
+    }
+}
+
+// the box a place is a disk of; one of no known box is a box of its own
+pub(crate) fn box_of(places: &[Place], place: u64) -> u64 {
+    places.iter().find(|p| p.id == place).map_or(place, |p| p.box_id)
 }
 
 // The newest generation of a piece this box can know of: the lists' hints and
@@ -722,11 +770,23 @@ impl Frames for Unmetered {
     }
 }
 
+// (piece, place) as the records on the other holders name them
+fn copies_told(fleet: &Fleet, st: &Stripe, my_place: u64) -> BTreeSet<(u64, u64)> {
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    let others: BTreeSet<u64> = st.holders.iter().map(|h| h.place).filter(|p| *p != my_place).collect();
+    others.into_iter()
+        .filter_map(|p| record_at(fleet.store(p)?.as_ref(), &name))
+        .filter(|r| r.content_commitment() == st.content_commitment())
+        .flat_map(|r| r.holders)
+        .map(|h| (h.piece, h.place))
+        .collect()
+}
+
 // the most a rebuild of one stripe sends: of each holder its receipt, its
-// record and the account; k pieces of at most two messages, and the piece, its
-// receipt and record to the box it goes to
+// record, read and sent, and the account; k pieces of at most two messages,
+// and the piece, its receipt and record to the box it goes to
 fn frames_for(st: &Stripe) -> u32 {
-    4 * st.n() + 2 * st.k
+    5 * st.n() + 2 * st.k
 }
 
 // When each holder (place, piece) first failed to serve its piece. A box that
@@ -1202,6 +1262,16 @@ pub fn run_box_names(
             if st.holders.iter().any(|h| h.place == y && h.piece != i as u64) {
                 return None;
             }
+            // nor to another disk of its box, while each piece has a box of
+            // its own
+            let on = |place: u64| box_of(&fleet.places, place);
+            if st.holders.iter().any(|h| on(h.place) == on(y) && h.piece != i as u64) {
+                let mut listed = vec![Vec::new(); st.n() as usize];
+                st.holders.iter().filter(|h| h.piece < st.n() as u64).for_each(|h| listed[h.piece as usize].push(on(h.place)));
+                if distinct_places(&listed) {
+                    return None;
+                }
+            }
             let lease = Lease::of(owner.owner, st, i as u64)?;
             let rebuilt_here = mine
                 .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
@@ -1274,6 +1344,14 @@ pub fn run_box_names(
         let mut heard: Vec<Holder> = Vec::new();
         let mut not_asked = false;
         let mut over = false;
+        // places with a record of other content under this name, which may
+        // refuse this one: none is a place for a piece of it
+        let mut shut: BTreeSet<u64> = BTreeSet::new();
+        let content = st.content_commitment();
+        let asked = std::cell::RefCell::new(BTreeMap::new());
+        let shuts = |place: u64| place != my_place && *asked.borrow_mut().entry(place).or_insert_with(|| {
+            fleet.store(place).and_then(|s| record_at(s.as_ref(), &name)).is_some_and(|r| r.content_commitment() != content)
+        });
         let (spots, frames) = (h.spots, h.frames);
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
@@ -1339,6 +1417,15 @@ pub fn run_box_names(
             return (report, at.max(1));
         }
         report.not_asked += not_asked as usize;
+        // a box that said it lost its piece, and says it has another record
+        // here, is no holder of that piece
+        let mut left: Vec<Holder> = Vec::new();
+        for r in seen.iter().filter(|r| !r.alive && r.silent_for == LOST) {
+            if shut.contains(&r.holder.place) || shuts(r.holder.place) {
+                shut.insert(r.holder.place);
+                left.push(r.holder);
+            }
+        }
         let alive = (0..st.n() as u64)
             .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
             .count();
@@ -1346,7 +1433,23 @@ pub fn run_box_names(
         report.missing_pieces += lack;
         report.short_stripes += (lack > 0) as usize;
         let size = (piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len);
-        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &places, size, &[]) else {
+        let mut places = places.clone();
+        let planned = loop {
+            places.iter_mut().filter(|p| shut.contains(&p.id)).for_each(|p| p.up = false);
+            let p = plan(st.k as u64, st.m as u64, &seen, &places, size, &[]);
+            let known = shut.len();
+            // asked by a box that would send one there, once it has the frames:
+            // for the other boxes' pieces too, so that all plan the same
+            let sends = p.as_ref().is_some_and(|p| !tasks_for(p, my_place).is_empty());
+            let to: Vec<u64> = p.iter().filter(|_| sends).flat_map(|p| &p.tasks).map(|t| t.target).collect();
+            if !to.is_empty() && h.frames.rebuild(frames_for(&st)) {
+                shut.extend(to.into_iter().filter(|t| shuts(*t)));
+            }
+            if shut.len() == known {
+                break p;
+            }
+        };
+        let Some(p) = planned else {
             continue;
         };
         // A box that came back still holds what was rebuilt elsewhere while it
@@ -1413,6 +1516,46 @@ pub fn run_box_names(
                 let spread = plan(st.k as u64, st.m as u64, &one, &places, size, &[]);
                 tasks.extend(spread.iter().flat_map(|q| &q.tasks).filter(|t| !here(t.target)));
             }
+            // Nor on two disks of one box, while the stripe can be on more
+            // boxes than it is: one piece goes to a box with nothing of it,
+            // or else to one with no more than a double. Every move is one box
+            // more, and no copy is let go that makes it one less
+            // (safe_to_drop): it ends, and nothing goes back and forth
+            let on = |place: u64| box_of(&fleet.places, place);
+            let sits = apart(&choices.iter().map(|c| c.iter().map(|p| on(*p)).collect()).collect::<Vec<_>>());
+            if tasks.is_empty() && sits.len() < choices.len() {
+                let one: Vec<Seen> = sits.iter()
+                    .filter_map(|(b, i)| there.iter().find(|r| r.holder.piece == *i as u64 && on(r.holder.place) == *b).map(|r| **r)).collect();
+                let mut given = BTreeSet::new();
+                let mut moves: Vec<Task> = Vec::new();
+                for doubles in [false, true] {
+                    let taken: BTreeSet<u64> = sits.iter().map(|(b, _)| *b)
+                        .chain(seen.iter().filter(|r| if r.alive { !doubles } else { r.silent_for != LOST }).map(|r| on(r.holder.place))).collect();
+                    let free: Vec<_> = places.iter().copied().map(|mut p| {
+                        // one that did not say its room (u64::MAX) has none for this
+                        p.free = if p.free == u64::MAX { 0 } else { p.free.saturating_sub(MOVE_LEAVES) };
+                        p.up &= !taken.contains(&p.box_id) && p.free > size;
+                        p
+                    }).collect();
+                    if moves.is_empty() && free.iter().any(|p| p.up) {
+                        let spread = plan(st.k as u64, st.m as u64, &one, &free, size, &[]);
+                        moves.extend(spread.iter().flat_map(|q| &q.tasks).filter(|t| !here(t.target) && given.insert(on(t.target))));
+                    }
+                }
+                if !moves.is_empty() {
+                    // the receipts stay when a copy and its record go. Only
+                    // they count: what a box lists may be any number
+                    let there = |piece: u64, place: u64| fleet.store(place).is_none() || there.iter().any(|r| (r.holder.piece, r.holder.place) == (piece, place));
+                    let let_go = (0..st.n() as u64).filter_map(|i| Some((i, newest_receipt(fleet, &st, me, &Lease::of(owner.owner, &st, i)?, arbiter)?)))
+                        .filter(|(i, r)| !there(*i, r.place)).fold(0u64, |n, (_, r)| n.saturating_add(r.gen));
+                    // each wait on a clock of its own
+                    if let_go > 0 && quiet.unanswered(Quiet::key(&owner.owner, let_go, &st, u32::MAX), now) < spread_after(let_go) {
+                        report.waiting += moves.len();
+                        moves.clear();
+                    }
+                }
+                tasks.extend(moves);
+            }
         }
         // left to another box: short all the same, and said so
         report.waiting += p.tasks.iter().filter(|t| !tasks.iter().any(|x| x.piece == t.piece)).count();
@@ -1428,6 +1571,7 @@ pub fn run_box_names(
             // Admission precedes all full-piece reads and decode work. Keep
             // one reconstruction for the admitted tasks in this stripe.
             let mut reconstructed = None;
+            let mut told = None;
             let owed = tasks.len();
             let before = report.rebuilt;
             {
@@ -1435,6 +1579,10 @@ pub fn run_box_names(
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
+                    if shuts(t.target) {
+                        report.waiting += 1;
+                        continue;
+                    }
                     let Some(lease) = Lease::of(owner.owner, &st, t.piece) else {
                         continue;
                     };
@@ -1443,15 +1591,40 @@ pub fn run_box_names(
                         report.throttled += 1;
                         continue;
                     }
-                    let receipt = newest_receipt(fleet, &st, me, &lease, arbiter);
                     let listed = listed_gen(&st, t.piece);
+                    // As far as this box knows, never rebuilt before: claimed as
+                    // that. The arbiter counts, and refuses or says so if it
+                    // was: the other boxes are asked only about a piece that was,
+                    // and a lost box's pieces cost the relay nothing more
+                    let own = mine.get(&receipt_name(&st.bundle, st.k, st.m, t.piece)).is_ok();
+                    let first = listed == 0 && !own;
+                    let early = if first { arbiter.claim(&lease, my_place, t.target, 0, now) } else { Claim::Refused };
+                    let claimed = early == Claim::Granted(Some(0));
+                    // the piece is there after all: or the claim keeps the others from it
+                    let give_back = || if early.granted() { arbiter.release(&lease, my_place) };
+                    let receipt = if claimed { None } else { newest_receipt(fleet, &st, me, &lease, arbiter) };
                     // rebuilt by another a moment ago, its record not here yet
                     if let Some(r) = receipt.as_ref().filter(|r| r.gen > listed) {
                         if fleet.store(r.place).is_some_and(|s| header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds) {
                             st.holders.push(Holder { piece: t.piece, place: r.place, gen: r.gen });
                             changed = true;
+                            give_back();
                             continue;
                         }
+                    }
+                    // another holder's list may name a copy that no box told this
+                    // one of. A list is only a hint: the copy has to be there
+                    let there = if claimed { None } else { Some(&*told.get_or_insert_with(|| copies_told(fleet, &st, my_place))) };
+                    let there = there.into_iter().flatten().find(|(piece, place)| {
+                        *piece == t.piece
+                            && !st.holders.iter().any(|h| (h.piece, h.place) == (*piece, *place))
+                            && fleet.store(*place).is_some_and(|s| header_state(s.as_ref(), &st, *piece as u32, 1) == Word::Holds)
+                    });
+                    if let Some((piece, place)) = there {
+                        st.holders.push(Holder { piece: *piece, place: *place, gen: listed });
+                        changed = true;
+                        give_back();
+                        continue;
                     }
                     // rebuilt before and let go since: not again on what was
                     // last heard of a holder, which may be why it was let go.
@@ -1465,15 +1638,18 @@ pub fn run_box_names(
                             let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
                             if holds {
                                 quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                                // the box is back, not this piece alone
+                                frames.said(h.place, true);
                             }
                             holds
                         })
                     });
                     if back {
+                        give_back();
                         continue;
                     }
                     let seen_gen = receipt.map_or(listed, |r| r.gen.max(listed));
-                    if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
+                    if !early.granted() && (first && seen_gen == 0 || !arbiter.claim(&lease, my_place, t.target, seen_gen, now).granted()) {
                         report.lease_refused += 1;
                         continue;
                     }
@@ -1593,6 +1769,7 @@ pub fn run_box_names(
             .collect();
         let alive_pieces: BTreeSet<u64> = heard.iter().map(|h| h.piece).collect();
         let all = st.holders.clone();
+        st.holders.retain(|h| !left.contains(h));
         st.holders.retain(|h| {
             let replaced = alive_pieces.contains(&h.piece)
                 || all.iter().any(|o| o.piece == h.piece && o.gen > h.gen);

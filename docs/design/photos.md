@@ -186,6 +186,40 @@ at the size it is shown. It is met by making loading and drawing fast:
   canvas that keeps its pixels, with a prefetch window that grows with scroll
   speed. A tile not decoded by the time it is on screen is a bug to fix,
   never something to mask.
+  - The scroll bar dragged through a large library is the one exception: one
+    of its pixels is a screen or more, and a screen of tiles, a read and a
+    decode each, takes some 50 ms, so most of a drag showed empty places.
+    While a frame moves more than a screen, only that screen is drawn, its
+    photos small (96 pixels) from one JPEG the device makes of its tiles
+    (`gs`, `commonty_photos_render::sheet`), and tiles scrolled past before
+    they were begun are dropped. The tiles' own pictures take their place
+    when no newer screen waits. Measured by the walk's PhotosBar steps (20,040
+    photos; the share of the screen's photos drawn over the drag's frames, 4
+    cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
+    since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
+    PhotosBarJump fails under 65 %. In a drag the share follows the machine's
+    speed too closely to have a limit; PhotosBarFast fails when more than a
+    tenth of the photos passed are read one by one and not with their screen,
+    or when a picture that came is not drawn by the next frame.
+  - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
+    photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
+    place shows its photo's colours in the frame it comes on screen, before
+    its month is read. The device makes them once from each pack of tiles,
+    behind the window and never while it asks for a picture. A computer reads
+    the packs it never held for this, one at a time; a phone makes them only
+    of what it looked at, so no data is spent on them, and a month never seen
+    there comes as before. Kept sealed on the device (the local record
+    `glances`), never in storage. The same drags: 98 to 100 % of the places
+    filled at every speed, the pictures as before. The PhotosBar steps fail
+    under 90 %.
+  - Threats of the glances, each with a test: a hidden photo's (none is made,
+    one made before is dropped here and from the disk as it is hidden, and
+    the view Hidden is refused); an address kept from before a lock (the
+    opening's token).
+  - Threats of the sheet, each with a test: a hidden photo's tile in one
+    while Hidden is locked (refused whole, by the check every picture has);
+    an address kept from before a lock (the opening's token); a list made
+    long to use up memory (at most 160 tiles).
   - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
     WebKitGTK paints nothing of a GPU canvas taken out of the page and put
     back, which is every tile after the viewer. Only a real GPU shows it.
@@ -229,7 +263,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   video's bytes by ranges from the app's own `photo:` address, mp4box.js
   (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
   fragments as they arrive, nothing re-encoded, and a MediaSource plays
-  them (`app/web/screens/photos/video.js`). A seek reads from the keyframe
+  them (`app/web/shared/video/video.js`). A seek reads from the keyframe
   before it. A video the window cannot play (a codec it lacks, a file that
   is not one) says so and offers the original as a download; it never
   fails silently.
@@ -250,15 +284,27 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the percentage, come as the pointer moves and go once it rests 2
-  seconds; there is none at the first and last photo. The arrow keys and a
+  with the size ("Fit", or the percentage once zoomed). The arrows come as the
+  pointer moves and go once it rests 2 seconds; there is none at the first and
+  last photo. The zoom buttons stay for as long as the photo is zoomed or the
+  pointer is anywhere on it, over whatever is drawn of the photo. Escape
+  leaves the photo from every state, zoomed or not and whatever has the
+  focus; an open menu or question, and a video's full screen, take it first. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
-- Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
+- Zoom: the wheel, or a pinch, around the pointer; + and -; a
   double click goes to 100 % (one of the photo's pixels to one of the
   screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
-  a drag or the plain wheel moves the photo, never past its edges, and
-  nothing goes to another photo.
+  a drag or two fingers on a touchpad move the photo, never past its edges, and
+  nothing goes to another photo. At 100 % the photo lies on the screen's own
+  pixels, none of them mixed from two.
+- A pinch or the wheel zooms the photo wherever it is made over it,
+  its bar and buttons included, and never the app's window. WebKitGTK would
+  magnify the window itself for a touchpad's pinch: `app/tauri/src/pinch.rs`
+  gives it to the page instead, as the wheel with Ctrl. Over a photo that is
+  not zoomed, the wheel turned down goes to its details and turned up comes
+  back from them. One turn of the wheel does one thing: zooming out stops at
+  "Fit" and runs on into the details only after a rest of a quarter second.
 - A zoomed photo shows its original's own pixels. The device decodes the
   original (photos-render, `Deep`), turned upright, and cuts it and halves
   of it into pieces of 512 pixels; the window decodes only those in sight,
@@ -270,7 +316,12 @@ at the size it is shown. It is met by making loading and drawing fast:
   of one goes as Hidden closes and at a lock; a piece of any photo but the
   one zoomed into is refused; a piece outside the photo is an error; no
   piece is kept by the window's cache.
-- Details: date, place, camera, size, albums.
+- Details: when, the camera, its lens and exposure, the size in pixels and
+  bytes, the place and the file's name. The lens and the exposure are read
+  from the original as the details are looked at (`exif::shot`) and kept
+  nowhere. The town near a place comes from the world built into the app
+  (`map::near`), so no place is asked of a box; with none within 50 km the
+  place stands as its coordinates.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.
@@ -304,6 +355,16 @@ at the size it is shown. It is met by making loading and drawing fast:
   is noted per device under the reader's version, and asked again when the
   reader changes.
 
+**The device's record of the library** (entries, tiles' places, stamps: the
+sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
+
+- It is brought up to date with the library let go (`Look`): storage is read
+  and compared, and the result put in its place in a moment. Changed here
+  meanwhile, it looks again. Nothing new, nothing is written.
+- A photo's change writes that entry alone, at once, beside the record
+  (`photos/state-since`), so a photo just hidden is hidden after a sudden
+  stop too. The next whole record takes it in.
+
 ## Map
 
 David (2026-12-09): the map is ours, not a map company's. Protomaps' planet
@@ -330,6 +391,19 @@ way.
   MapLibre's two scripts are held by the page audit (app/core/src/audit.rs,
   VENDORED, David 2026-12-10) to their pinned bytes and to the words their
   review found; the words that reach into a frame stay banned in them.
+- The map is on screen within 300 ms of the first click, when the pointer
+  or the keyboard came to its button before, and 100 ms of the next ones
+  (the walk holds both). Its library and style are loaded, and the planet
+  looked for, once the grid has readied what it shows. The map itself starts
+  out of sight as its button is come to. The land is drawn first and waits
+  for no names. The world built into the app always lies under the planet,
+  so a tile still on its way shows the world and never a gap; a planet found
+  late is laid over what is drawn. Left, the map is kept out of the page
+  with its view for five minutes, its stylesheet off; a lock lets it go and
+  forgets the view. The signed record last read is drawn from at once and a
+  newer one looked for behind it. A chunk's third piece is asked for when
+  a box of its first two has sent nothing within 150 ms, so a silent box
+  holds nothing up and one that is sending is waited for.
 - The map says "© OpenStreetMap" (ODbL) on it, drawn by the page, not by
   MapLibre's attribution control (which writes markup); a tap opens its
   copyright page, the one address the page can ask the app to open.
@@ -353,7 +427,26 @@ way.
 Everything is searched on the device; boxes only hold encrypted indexes.
 
 - Version one: date, place, album, camera, file type, videos and
-  screenshots, from the photos' own details.
+  screenshots, from the photos' own details. Built
+  (`app/photos/src/photos_search.rs`):
+  - The header's search on Photos' screens. What is typed is a view of the
+    timeline, `search/<words>`, drawn by the same grid, so months, the viewer
+    and the way back are the same. The app-wide search says how many there
+    are and opens it.
+  - It reads the library's records, in memory while unlocked. They are the
+    index already, so there is no second one, nothing new on the disk, and
+    no box is asked.
+  - Every word is to hold: a year, a month's name, a day beside a month,
+    `2025-12-24`, the beginning of a word of the town, an album, the camera,
+    the caption or the file's name, a kind, or a file's type. Days are those
+    where the photo was taken. A number of one or two digits is not looked
+    for in a file's name.
+  - The town is the nearest within 50 km that the built-in world names, as in
+    a photo's details, so small towns are not found.
+  - Suggestions finish the word being typed, with how many photos each
+    leaves; the eight with the most.
+  - Never Hidden, open or not, nor Trash (`photos_answer_only_unlocked_and_hidden_ones_ask_again`).
+    Shared albums are not searched.
 - Version two:
   - Faces, automatically: faces are found and grouped into unnamed people
     without anything to do; the member names a group if they want, and the
@@ -367,15 +460,141 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 ## Editing
 
 - Edits never touch the original. An edit is a small recipe applied when the
-  photo is shown; "Revert" always works and an edit costs almost no storage.
+  photo is shown; Reset always works and an edit costs almost no storage.
+- The device draws it (`with_edits`) on what the grid, a sheet and the viewer
+  ask for, by the export's own render: fitted, on the screen's picture; in
+  the grid, on that at half when it is here, else on the tile, so it needs no
+  network; zoomed in, on the original. A part cut out that is larger in the
+  original than in the screen's picture is sharpened from the original
+  without zooming. Nothing drawn is stored. An address names which edits
+  (`<id>.<when saved>`), so no picture kept from before is shown after. The
+  editor's own picture (`s`) and pixels are as taken. A photo whose blur
+  cannot be drawn is not shown rather than shown without it. The glances are of
+  the photo as taken.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
-  arrows and shapes, kept as layers in the recipe.
-- The editor opens on what was saved, and every step can be undone until
-  Save. "Revert to original" is a step too: it undoes every edit where it
-  stands, and saving then takes the recipe off the photo, on every device.
-- Exporting gives the edited photo, or the original if asked.
-- Later: filters, retouching, editing a motion photo's movement.
+  arrows and shapes, kept as layers in the recipe. How solid
+  each mark is, and the last whole edit, are kept beside the entry in a
+  record of their own (`photos/marks/<id>`, the store's marks.rs), found by
+  the mark's content: versions that know no opacity rewrite entries and never
+  open it. A mark without one is solid. Where such a version saved other
+  edits, the editor opens on those, says so, and Undo brings back the ones
+  made here. It goes with the photo; one whose photo another version deleted
+  for good goes at the weekly clean-up. If it cannot be read, the editor says
+  so and does not open the marks as solid.
+- Edits not saved yet are kept on this device, sealed with its other small
+  records and never in storage, half a second after each change (at once
+  while a save runs, and before a lock, a close or a quit), one draft a
+  photo. After a lock that came by itself, or a stop, the editor opens on
+  them with Save waiting, and Undo takes them away. If the saved edits
+  changed since, it opens on those, and Redo brings the draft. Save and
+  Discard end it (not one of something done while that save ran, which
+  neither waits for the save nor goes with it); a photo deleted for good takes its draft along. A drafts
+  file that cannot be read is neither used nor written over; a damaged one
+  is put aside and a new one begins.
+- When another device saved edits to the photo while it was open here, Save
+  asks first: Use mine or Keep theirs. It compares with what is stored at that
+  moment, edits put aside by an earlier join included. The ones not chosen are
+  not lost: the other device's are kept in the marks' record, on every device,
+  until a save by someone who was shown them, and one's own as the draft; Undo
+  or Redo in the editor brings them.
+  Two devices that save without having seen each other show the later, with
+  the other kept the same way.
+- Crop has handles at the frame's corners and sides; the photo is dragged and
+  zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
+  frame. Let go, the frame grows to fill the room in a fifth of a second. A
+  shape (original, square, 4:3, 3:2, 16:9, each on its side too) is held by
+  every handle; it is a way of moving the frame and is not kept in the edit.
+  The size in pixels is the one the export makes. The frame cannot leave the
+  photo, at any angle, so an edit never has empty corners. Turning and
+  mirroring take the crop with them, and straightening keeps its middle on
+  what it was on. The sums are `crop.js`, the hands `cropper.js`.
+- The editor opens on what was saved. Crop also turns by quarters, mirrors, and
+  turns by a free angle of up to 45 degrees either way, by tenths, on a dial with a
+  grid over the photo; the photo is drawn larger so no corner shows, and
+  marks stay on what they mark. It zooms as the viewer does.
+- A mark that the crop or an angle leaves outside keeps its place, after Save
+  too: the record beside the entry has it as it was drawn, so undoing the crop
+  brings it back, and a blur hides again what it hid. Drawing leaves out what
+  is outside. The entry, which versions that know no record read, has only
+  what of each mark is in the picture (`Mark::kept`): none of one wholly
+  outside, lines cut at the edge. Two limits there: text that starts outside
+  is left out though its end would show, and undoing the crop in such a
+  version does not bring back what was cut, a blur included; the whole edit
+  is then one Undo away in this one.
+- The editor's tabs are symbols with their words (Crop, Adjust, Filters, Markup) over
+  the photo, their tools one strip of symbols with tooltips under it, so the
+  photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
+  places whatever the tab. Adjust shows one slider, that of the symbol picked;
+  a dot marks each one that is not at 0.
+- A filter is a name and a strength in the recipe, over the adjustments: a few
+  of the same CSS filter functions, which the render works out alike
+  (`FILTERS` in photos-core's recipe.rs and the page's filters.js, held to
+  each other by a test). The tab shows each on a small picture of this photo
+  as it is turned, cropped and adjusted. A version that knows no filter shows
+  the photo without it, and leaves it out of an entry it writes for any
+  reason, even a favourite; the whole edit beside the entry still has it, so
+  it is not lost (marks.rs, `held`). A filter of a later version shows
+  nothing rather than making the entry unreadable.
+- Every step can be undone and done again until Save. Reset
+  is a step too: it undoes every edit where it stands, and saving then takes
+  the recipe off the photo, on every device.
+- What each way out does to the stored photo, each with a test. **Save** writes
+  the recipe: the photo's entry and the small record beside it, nothing else.
+  **Cancel** writes nothing of the photo; with Discard the draft on this device
+  goes as well. **Reset** (Revert to original) changes only what the editor
+  shows; saved, it takes the recipe off the entry. The original's file is not
+  written by any of them, not even with the same bytes (devices.rs,
+  `save_and_revert_change_the_recipe_and_never_the_original`).
+- Leaving the editor with something not saved asks first, on Cancel,
+  Escape, a phone's back arrow or Android's own back, on another screen, and before a lock, a close or a quit the person asked for:
+  Save, Discard or Keep editing (app/web/leaving.js).
+- The eyedropper takes the colour of the original's own pixel under the
+  pointer as it is seen, the adjustments in it and marks not: the device
+  answers with squares of the photo's pixels at its full size
+  (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
+  pieces. A glass shows the pixels around it and the HEX. It is in Markup's
+  strip (I) and in the colour menu; a press takes that pixel's colour for the
+  marks and copies its HEX.
+- Markup's tools are icons in one slim strip over the photo, each with a key:
+  select, pen, highlighter, arrow, line, rectangle, ellipse, text, blur and
+  eraser. A line is a pen's stroke of two points. The eraser cuts a pen's
+  stroke where it goes and takes any other mark whole. A mark is
+  picked, moved, resized and deleted after it is drawn, and its width (a
+  text's size), colour and opacity changed. Text is typed where it will
+  stand. Words being typed count as a change, for Save and for the question
+  on leaving. The device draws each text once for where and how large it is;
+  until a new drawing is here the last is shown in its place and size, and
+  very large letters are one drawn smaller, so all of them together take
+  64 MB at most. A mark without an opacity is solid, a highlighter 45 %.
+- A blur is a mark on the photo itself, under every other. The render
+  averages the photo in squares about as large as the blur and draws only
+  those, so the pixels cannot be worked back; the editor shows the page's own
+  blur of the same size. Threats, each with a test:
+  - An older version shows what was blurred: the entry keeps a solid cover in
+    its place, which every version draws; the blur itself is in the record
+    beside it.
+  - Straightening or turning moves the blur off what it hid: it grows to hold
+    its turned corners, and is never moved.
+  - Cropping it away loses it, and undoing the crop shows what it hid: it is
+    kept whole beside the entry (above).
+  - A blurred photo is shared whole: an album refers to the original and
+    edits are not in it yet, so adding one is refused until the person says
+    to add it without the blur. A photo whose edits cannot be read counts as
+    blurred.
+  - Someone takes the blur for being everywhere: until shared albums
+    draw edits, saving one says where it is not.
+  - Not covered: a photo blurred after it was shared stays whole in the album.
+- A colour is picked in a menu of the kit's (kit/colour.js): a field of
+  saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
+  HSL. The twelve used last and the ones the person saved and named are one
+  sealed record of the account's, `photos/colours`, so they are on every
+  device; two devices' changes are joined (photos-store, colours.rs).
+- Exporting gives the edited photo, or the original if asked. Download too: a
+  photo with edits opens a menu, as edited first; the device gives the
+  original only where that word came with it, and says so when the edits
+  cannot be read or drawn now, instead of giving the original.
+- Later: retouching, editing a motion photo's movement.
 
 ## Sharing
 
@@ -561,18 +780,42 @@ Built:
   source straight to the boxes and go on by themselves after a restart;
   pictures are fetched when looked at and kept within the recent cache's
   cap; Stored bundles leave storage's cache. Walk steps with targets:
-  PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
+  PhotosManyOpen (20,000 photos: opened from Home, from Trash and back from a
+  photo, every place on the screen with its picture under 100 ms, the grid
+  where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
 - Not yet: links for people without Commonty.
 
 Not yet: everything from the library on.
 
+## Kept on this device
+
+"Keep on this device" is the shared piece (storage.md, Kept on this device);
+Photos only says which stored files a thing is (`app/photos/src/photos_here.rs`,
+`Photos::files_of`).
+
+- What can be kept, by ids that outlive a rename: one photo (`p/<id>`), an album
+  (`a/<album>`), all photos (`timeline`) and the favourites (`favourites`). What
+  is added to an album or a view later comes by itself.
+- A photo is its original, its two pictures for the screen and the packs its
+  tiles are in. So it opens, zooms, is edited and downloads with no box, on a
+  phone too. A pack brings its month's other tiles with it.
+- The viewer has the button. All photos and the favourites are on Photos' own
+  page. An album is kept by the device already; its button comes with the page
+  of an album. A shared album is another account's to give, and not kept yet.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A hidden photo lies on the device, or is named in Settings | it is no file of any album or view, and cannot be kept itself; one kept before is let go of once hidden; the name kept is the day alone | `an_album_follows_and_a_hidden_photo_is_not_kept` |
+| A library not read yet looks empty, and what is kept is thrown out | an error, on which nothing goes | `a_library_not_read_yet_lets_go_of_nothing` |
+| A photo in Trash stays on the disk | it is no file of what is kept until it is back | `all_photos_kept_are_those_added_later_too` |
+
 ## What a device keeps
 
 The rule (David, 2026-12-10): a device keeps no copy of data beyond small
 catalogs and the capped recent cache, unless the person chooses to keep
-something offline (Movies' downloads). Per service, as built:
+something offline (Kept on this device, Movies' downloads). Per service, as built:
 
 ```
 Photos      records (index, entries, albums, the import's list)   small

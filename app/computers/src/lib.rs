@@ -2,6 +2,8 @@
 //! started, stopped, reached, and the images they start from
 pub mod computers;
 pub mod images;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod terminal;
 
 /// What this crate adds to the device
 pub mod prelude {

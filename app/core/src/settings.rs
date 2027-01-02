@@ -27,9 +27,16 @@ pub struct Settings {
     /// on the boxes (the map's tiles and glyphs), in MB, the least recently
     /// used going first; nothing large is kept on a device beyond it
     pub cache_mb: u64,
+    /// what is kept on this device comes over mobile data too (docs/design/
+    /// storage.md, Kept on this device)
+    pub keep_mobile: bool,
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
+    /// this device's notifications turned off or on (docs/design/
+    /// notifications.md): an app ("git") or one kind of an app's
+    /// ("git:review"); one not named is on
+    pub notes: std::collections::BTreeMap<String, bool>,
     /// Developer settings: the services programs may use, each switched on
     /// by the person (docs/design/cli.md). None on a device that had
     /// Developer settings on before the switches: the services it served
@@ -46,6 +53,12 @@ pub struct Settings {
     /// Files as a folder in the system's file manager, to read
     /// (docs/design/files-drive.md)
     pub drive: bool,
+    /// a computer's terminal opens in the app, not in the person's own
+    /// (docs/design/terminal.md)
+    pub terminal_here: bool,
+    /// what the New computer form starts with, once the person chose it
+    /// (Computers settings)
+    pub new_computer: Option<NewComputer>,
     /// Passwords on this device (docs/design/passwords.md): off until the
     /// person turns it on in Settings while it is being built; changed by
     /// the `passwords` command, never by `set`
@@ -56,10 +69,29 @@ pub struct Settings {
     /// Passwords' "Show website icons" (passwords.md, Website icons): on
     /// unless turned off; off, the server fetches and serves no icon
     pub passwords_icons: bool,
+    /// Passwords' "Look for leaked passwords" (passwords.md): off until turned
+    /// on, as it asks an outside service
+    pub passwords_leaks: bool,
     /// Passwords' "Unlock with: Fingerprint, then PIN": the platform's fingerprint first, on
     /// a device that has one; the PIN as ever after it. Set by the `passwords` command
     /// (`fingerprint`), never by `set`
     pub passwords_fingerprint: bool,
+    /// Files' own switch: the apps' folders shown beside the person's files
+    /// (docs/design/files.md, Names); off unless turned on
+    pub files_apps: bool,
+}
+
+/// What the New computer form starts with
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewComputer {
+    pub cpu_millis: u64,
+    pub memory_mb: u64,
+    pub disk_gb: u64,
+    /// an image's id
+    pub image: String,
+    /// on the person's own hardware only
+    pub mine: bool,
 }
 
 /// "Stay open after unlock": 15 minutes, 1 hour, 4 hours, or until Commonty locks (0);
@@ -69,7 +101,7 @@ pub const DEFAULT_PASSWORDS_MINUTES: u32 = 60;
 
 /// The services a program may use, each with its switch, in the order
 /// Developer settings shows them
-pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers"];
+pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers", "passwords"];
 /// What a device with Developer settings on before the switches served
 const AGENT_SERVICES_BEFORE: &[&str] = &["git", "files", "mail", "photos", "computers"];
 
@@ -87,16 +119,22 @@ impl Default for Settings {
             apps: Default::default(),
             home_order: Default::default(),
             cache_mb: DEFAULT_CACHE_MB,
+            keep_mobile: false,
             previews: Default::default(),
+            notes: Default::default(),
             services: None,
             crash_reports: false,
             crash_always: false,
             crash_seen: false,
             drive: false,
+            terminal_here: false,
+            new_computer: None,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
+            passwords_leaks: false,
             passwords_fingerprint: false,
+            files_apps: false,
         }
     }
 }
@@ -104,6 +142,8 @@ impl Default for Settings {
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
 pub const DEFAULT_CACHE_MB: u64 = 200;
 pub const MOST_CACHE_MB: u64 = 100_000;
+// more apps and kinds than there are
+const MOST_NOTES: usize = 1000;
 
 impl Settings {
     /// Whether programs may use `service` (cli.md): Developer settings on,
@@ -114,6 +154,12 @@ impl Settings {
                 Some(on) => on.iter().any(|s| s == service),
                 None => AGENT_SERVICES_BEFORE.contains(&service),
             }
+    }
+
+    /// Whether this device says an app's notes of `kind`
+    pub fn says(&self, app: &str, kind: &str) -> bool {
+        let on = |k: &str| self.notes.get(k).copied().unwrap_or(true);
+        on(app) && on(&format!("{app}:{kind}"))
     }
 
     /// Whether a locked phone says what `service`'s previews say
@@ -155,7 +201,17 @@ impl Settings {
                 }
                 self.cache_mb = mb;
             }
+            "keepMobile" => self.keep_mobile = value.as_bool().ok_or("mobile data is on or off")?,
             "drive" => self.drive = value.as_bool().ok_or("the folder is on or off")?,
+            "terminalHere" => self.terminal_here = value.as_bool().ok_or("the terminal opens in the app or not")?,
+            // the form's own limits: what is asked for is checked again when made
+            "newComputer" => {
+                let n: NewComputer = serde_json::from_value(value.clone()).map_err(|_| "a new computer's size, system and place")?;
+                if !(250..=64_000).contains(&n.cpu_millis) || !(512..=512 * 1024).contains(&n.memory_mb) || !(16..=1024).contains(&n.disk_gb) || n.image.len() > 200 {
+                    return Err("no computer is that size".into());
+                }
+                self.new_computer = Some(n);
+            }
             "space" => {
                 self.space = match value {
                     serde_json::Value::Null => None,
@@ -177,6 +233,8 @@ impl Settings {
             }
             "passwordsFingerprint" => return Err("turned on in Settings, Passwords, on a device with a fingerprint reader".into()),
             "passwordsIcons" => self.passwords_icons = value.as_bool().ok_or("icons are on or off")?,
+            "passwordsLeaks" => self.passwords_leaks = value.as_bool().ok_or("leaked passwords are looked for or not")?,
+            "filesApps" => self.files_apps = value.as_bool().ok_or("the apps' folders are shown or not")?,
             // one service at a time: {"mail": false}
             "previews" => {
                 let m = value.as_object().filter(|m| m.len() == 1).ok_or("one service's previews, on or off")?;
@@ -185,6 +243,21 @@ impl Settings {
                     return Err(format!("{service:?} sends no previews"));
                 }
                 self.previews.insert(service.clone(), on.as_bool().ok_or("previews are on or off")?);
+            }
+            "notes" => {
+                let m = value.as_object().filter(|m| m.len() == 1).ok_or("one app's or kind's notifications, on or off")?;
+                let (key, on) = m.iter().next().ok_or("one app's or kind's notifications, on or off")?;
+                let on = on.as_bool().ok_or("notifications are on or off")?;
+                let word = |w: &str| (1..=32).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_alphanumeric());
+                if !key.split_once(':').map_or_else(|| word(key), |(app, kind)| word(app) && word(kind)) {
+                    return Err("no such notifications".into());
+                }
+                // on is how each is until turned off
+                if on {
+                    self.notes.remove(key);
+                } else if self.notes.len() < MOST_NOTES {
+                    self.notes.insert(key.clone(), false);
+                }
             }
             "crashReports" => {
                 self.crash_reports = value.as_bool().ok_or("crash reports are on or off")?;
@@ -240,6 +313,22 @@ mod tests {
         assert_eq!(Settings::read(b"{}"), Some(Settings::default()));
         let whole = serde_json::to_vec(&s).unwrap();
         assert!((0..whole.len()).all(|n| Settings::read(&whole[..n]).is_none()));
+    }
+
+    #[test]
+    fn a_new_computers_start_is_whole_and_of_a_size_there_is() {
+        let mut s = Settings::default();
+        assert_eq!(s.new_computer, None);
+        let ok = json!({ "cpuMillis": 2500, "memoryMb": 4608, "diskGb": 40, "image": "nixos", "mine": true });
+        s.set("newComputer", &ok).unwrap();
+        for (k, v) in [("cpuMillis", json!(0)), ("memoryMb", json!(1u64 << 40)), ("diskGb", json!(8)), ("mine", json!("yes")), ("more", json!(1))] {
+            let mut bad = ok.clone();
+            bad[k] = v;
+            assert!(s.set("newComputer", &bad).is_err(), "{k}");
+        }
+        let back = Settings::parse(&serde_json::to_vec(&s).unwrap());
+        assert_eq!(serde_json::to_value(back.new_computer).unwrap(), ok);
+        assert_eq!(Settings::parse(br#"{"newComputer":7,"idleMinutes":15}"#).idle_minutes, 15);
     }
 
     // cli.md: switches start off; a device on before them keeps what it served
@@ -315,5 +404,21 @@ mod tests {
         assert!(s.set("previews", &json!({ "git": true })).is_err());
         assert!(s.set("previews", &json!({ "mail": "no" })).is_err());
         assert!(s.set("previews", &json!({ "mail": true, "photos": true })).is_err());
+    }
+
+    #[test]
+    fn an_apps_notifications_and_each_kind_go_off_and_on() {
+        let mut s = Settings::default();
+        assert!(s.says("projects", "assigned"));
+        s.set("notes", &json!({ "projects:assigned": false })).unwrap();
+        assert!(!s.says("projects", "assigned") && s.says("projects", "due") && s.says("git", "assigned"));
+        s.set("notes", &json!({ "projects": false })).unwrap();
+        s.set("notes", &json!({ "projects:assigned": true })).unwrap();
+        assert!(!s.says("projects", "assigned") && !s.says("projects", "due"));
+        s.set("notes", &json!({ "projects": true })).unwrap();
+        assert!(s.says("projects", "assigned") && s.notes.is_empty());
+        for bad in [json!({}), json!({ "a": true, "b": true }), json!({ "projects": 1 }), json!({ "a:b:c": false }), json!({ "../x": false }), json!({ "": false })] {
+            assert!(s.set("notes", &bad).is_err(), "{bad}");
+        }
     }
 }

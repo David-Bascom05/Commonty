@@ -192,6 +192,11 @@ pub trait GitView: Send + Sync {
     fn issues(&self, repo: &str) -> Vec<GitIssue>;
     /// moves on whenever any of the above may have changed
     fn version(&self) -> u64;
+    /// whether the app gives Git's records at all: linking them and following
+    /// what happens there is offered only then
+    fn here(&self) -> bool {
+        true
+    }
 
     fn repo(&self, id: &str) -> Option<Repo> {
         self.repos().into_iter().find(|r| r.id == id)
@@ -228,6 +233,9 @@ impl GitView for NoGit {
     fn version(&self) -> u64 {
         0
     }
+    fn here(&self) -> bool {
+        false
+    }
 }
 
 /// Pages, Files and Photos as this device can open them: a title only for
@@ -237,6 +245,10 @@ pub trait Library: Send + Sync {
     fn file_name(&self, file: &str, photo: bool) -> Option<String>;
     /// what a picker offers: (id, title, kind "page" | "file" | "photo")
     fn offer(&self) -> Vec<(String, String, String)>;
+    /// whether the app gives them at all, as `GitView::here`
+    fn here(&self) -> bool {
+        true
+    }
 }
 
 pub struct NoLibrary;
@@ -250,6 +262,9 @@ impl Library for NoLibrary {
     }
     fn offer(&self) -> Vec<(String, String, String)> {
         vec![]
+    }
+    fn here(&self) -> bool {
+        false
     }
 }
 

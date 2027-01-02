@@ -40,7 +40,7 @@ impl Catalogue for Radio {
         if !ok_id(id) { return Err(Trouble::Missing); }
         let s = self.stations(ask, &format!("{SERVER}/json/stations/byuuid/{id}"))?.into_iter().next().ok_or(Trouble::Missing)?;
         let song = Song { id: s.stream.clone(), title: s.name.clone(), by: s.country.clone(), seconds: None, bytes: 0, mime: format!("audio/{}", s.codec) };
-        Ok(Page { found: found(&s), songs: vec![song] })
+        Ok(Page { found: found(&s), songs: vec![song], near: None })
     }
     fn artist(&self, _: &dyn Ask, _: &str) -> Result<Vec<Found>, Trouble> { Err(Trouble::Missing) }
     fn stream(&self, _: &Page, song: &Song) -> Option<Stream> { Some(Stream::Live { url: song.id.clone() }) }

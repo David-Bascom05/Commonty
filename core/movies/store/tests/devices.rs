@@ -69,7 +69,7 @@ fn world() -> World {
     }
     let (b, m) = &mut devices[0];
     let parsed = parse("Charade (1963).mp4");
-    let a = Adding { name: "Charade (1963).mp4".into(), size: 4, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![("en".into(), "WEBVTT".into())] };
+    let a = Adding { name: "Charade (1963).mp4".into(), size: 4, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![("en".into(), "WEBVTT".into())], unread: vec![] };
     let title = m.title_for(b, a.kind, &a.title, a.year, 100).unwrap();
     let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b"film".to_vec()))) };
     let video = m.add_file(b, &open, a, &title, 100).unwrap();

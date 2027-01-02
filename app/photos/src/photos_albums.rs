@@ -17,11 +17,11 @@ use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Speak;
 use commonty_accounts::{Speaker, Users};
-use commonty_accounts_core::access::{allows, level, rung_level, Access, Rung, Service, Where, Who as AWho};
+use commonty_accounts_core::access::{allows, Access, Rung, Service, Where};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_keys::content::{BoxStore, Content};
 use commonty_accounts_worker::content::Namespace;
-use commonty_app_core::org::{At, Org, Who};
+use commonty_app_core::org::Org;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
 use commonty_photos_store::album::{self, Shared, Video, Which};
@@ -181,24 +181,17 @@ pub trait PhotosAlbumsExt {
 impl PhotosAlbumsExt for Device {
     fn shared_cache_get(&self, name: &str) -> Option<Value> {
         let p = crate::photos::library_of(self).ok()?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.local(&format!("shared/{name}")).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok())
     }
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
     // the organisation's record as checked, and this account
-    fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> {
-        let account = self.account_key()?;
-        let users = self.users()?;
-        let device = self.with_client(|c| Ok(c.device_key()))?;
-        let record = key_of(&ns.record)?;
-        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
-        Ok((chain.access, account, chain.create.whose))
-    }
+    fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> { self.thing_access(ns) }
 
     /// The window's shared-album requests (photos.js, Albums and a shared album).
     fn photos_shared(&self, action: &Value) -> Result<Value, String> {
@@ -244,6 +237,12 @@ impl PhotosAlbumsExt for Device {
                 let ns = parse(&text("album"))?;
                 let ids: Vec<Key> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect()).unwrap_or_default();
                 if action["ids"].as_array().is_none_or(|a| a.is_empty() || a.len() != ids.len() || a.len() > 1000) { return Err("say which photos".into()); }
+                // members see the photo as it was taken, edits not in it yet:
+                // one with something blurred goes only once the person knows
+                if action["do"] == "sharedAdd" && action["whole"] != true {
+                    let blurred = crate::photos::blurred(self, &ids)?;
+                    if blurred > 0 { return Ok(json!({ "blurred": blurred })); }
+                }
                 let before = self.shared_unkept();
                 self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
                 let removed: &[Key] = if action["do"] == "sharedRemove" { &ids } else { &[] };
@@ -252,21 +251,9 @@ impl PhotosAlbumsExt for Device {
             "sharedMembers" => self.shared_members(&parse(&text("album"))?),
             "sharedInvite" | "sharedUninvite" => {
                 let ns = parse(&text("album"))?;
-                let person = text("person");
-                key_of(&person)?;
-                let at = At::Thing("photos".into(), ns.thing.clone());
                 let pin = action["pin"].as_str().map(|p| zeroize::Zeroizing::new(p.to_string()));
-                let change = if action["do"] == "sharedInvite" {
-                    let rung = if text("rung") == "write" { "write" } else { "read" };
-                    Org::Grant { id: ns.record.clone(), who: Who::Person(person), rung: rung.into(), at, pin }
-                } else {
-                    Org::Ungrant { id: ns.record.clone(), who: Who::Person(person), at, pin }
-                };
-                let made = self.org(&change)?;
-                // the grant is made: what cannot be read back is not its failure
-                let mut v = self.shared_members(&ns).unwrap_or_else(|e| json!({ "unkept": e }));
-                if let Some(e) = made["syncError"].as_str() { v["unkept"] = json!(e); }
-                Ok(v)
+                let rung = text("rung");
+                self.thing_share(&ns, &text("person"), (action["do"] == "sharedInvite").then_some(rung.as_str()), pin)
             }
             _ => Err("not a Photos request".into()),
         }
@@ -391,7 +378,7 @@ impl PhotosAlbumsExt for Device {
         let users = self.users()?;
         // what is added must be in the library and shown (never a hidden photo)
         let (items, tiles): (Vec<Item>, HashMap<Key, Vec<u8>>) = {
-            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            let l = lib.read();
             let items: Vec<Item> = if adding {
                 ids.iter().map(|i| l.get(i, false).cloned().ok_or("no such photo")).collect::<Result<_, _>>()?
             } else { Vec::new() };
@@ -400,7 +387,7 @@ impl PhotosAlbumsExt for Device {
         };
         // this account's own photos, as the grant is worked out from them
         let mine: HashMap<Key, Item> = {
-            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            let l = lib.read();
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
@@ -443,32 +430,7 @@ impl PhotosAlbumsExt for Device {
     }
 
     // who sees the album, and who may be added: from the checked record
-    fn shared_members(&self, ns: &Namespace) -> Result<Value, String> {
-        let (a, me, _) = self.shared_access(ns)?;
-        let thing_key = key_of(&ns.thing)?;
-        let at = Where::Thing(Service::Photos, thing_key);
-        let st = self.fresh_state()?;
-        let name_of = |k: &Key| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]));
-        let mut people: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
-        for g in &a.grants {
-            if let AWho::Person(p) = g.who { if !people.contains(&p) { people.push(p); } }
-        }
-        let manage = allows(&a, &me, &at, Rung::Manage);
-        let mut members = Vec::new();
-        let mut others = Vec::new();
-        for k in people {
-            let l = rung_level(&a, &k, &at);
-            let invited = a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == k) && g.at == at);
-            if l >= level(Rung::Read) {
-                members.push(json!({ "key": hex::encode(k), "username": name_of(&k), "me": k == me,
-                    "rung": if l >= level(Rung::Write) { "write" } else { "read" },
-                    "invited": invited, "canRemove": manage && invited && k != me }));
-            } else if manage {
-                others.push(json!({ "key": hex::encode(k), "username": name_of(&k) }));
-            }
-        }
-        Ok(json!({ "members": members, "others": others, "canManage": manage }))
-    }
+    fn shared_members(&self, ns: &Namespace) -> Result<Value, String> { self.thing_people(ns) }
 
     // a tile held here, by its entry and hash (tile_key): in memory, else
     // in Photos' recent cache, within the person's cap
@@ -476,7 +438,7 @@ impl PhotosAlbumsExt for Device {
         let name = format!("photos/sa/t/{album}/{key}");
         if let Some(t) = s.memory(|t: &mut SharedTiles| t.0.get(&name))? { return Some(t.to_vec()); }
         let p = crate::photos::library_of(self).ok()?;
-        let t = p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&name)?;
+        let t = p.read().recent_get(&name)?;
         s.memory(|m: &mut SharedTiles| m.0.put(&name, Arc::new(t.clone())));
         Some(t)
     }
@@ -511,7 +473,7 @@ impl PhotosAlbumsExt for Device {
             "s" | "o" => {
                 let local = format!("photos/sa/{kind}/{album}/{}", hex::encode(id));
                 if kind == "s" {
-                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local)) { return Ok(p); }
+                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().recent_get(&local)) { return Ok(p); }
                 }
                 let (e, boxes) = self.shared_entry(&ns, &id)?;
                 let bytes = album::read(&e, if kind == "s" { Which::Screen } else { Which::Original }, &reader_of(&boxes, &ns, &e.storage))?;
@@ -557,7 +519,7 @@ impl PhotosAlbumsExt for Device {
                 let video = album::video(&e, &reader)?;
                 let local = format!("photos/sa/m/{album}/{}", hex::encode(id));
                 let opening = commonty_photos_store::library::head_len(video.total, u64::from(e.duration_ms));
-                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local))
+                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().recent_get(&local))
                     .filter(|h| h.len() as u64 == opening);
                 let head = match kept {
                     Some(h) => h,
@@ -601,7 +563,7 @@ impl PhotosAlbumsExt for Device {
     // kept in Photos' recent cache, within the person's cap
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]) {
         if let Ok(p) = crate::photos::library_of(self) {
-            p.read().unwrap_or_else(|e| e.into_inner()).recent_put(name, bytes);
+            p.read().recent_put(name, bytes);
         }
     }
 }

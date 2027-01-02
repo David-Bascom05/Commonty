@@ -9,6 +9,7 @@ fn every_parser(b: &[u8]) {
     let _ = exif::read(b);
     let _ = exif::raw_preview(b);
     let _ = exif::read_own(b);
+    let _ = exif::shot(b);
     // a raw's previews from its first bytes, its length said far larger
     for total in [b.len() as u64, u64::MAX] {
         for s in raw::previews(b, total) { assert!(s.at.checked_add(s.len).is_some_and(|e| e <= total) && s.len <= raw::MOST); }

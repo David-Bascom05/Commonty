@@ -81,6 +81,32 @@ let
         nodeDefaults.virtualisation.restrictNetwork = true;
       }
     );
+  # the system fonts the checks have: letters, and emoji, for Chromium ends on
+  # a sign that no font has
+  fonts = pkgs.makeFontsConf {
+    fontDirectories = [
+      pkgs.dejavu_fonts.minimal
+      pkgs.noto-fonts-color-emoji
+    ];
+  };
+  # a check in a real Chromium, "$chromium" in its script. It has a font, and
+  # is told plainly when Chromium finds none. Every such check is made with it
+  # (.github/tests/test_browser_checks.py)
+  inBrowser =
+    name: tools: script:
+    pkgs.runCommand name
+      {
+        nativeBuildInputs = [ pkgs.nodejs ] ++ tools;
+        FONTCONFIG_FILE = fonts;
+      }
+      ''
+        export HOME=$TMPDIR chromium=${pkgs.chromium}/bin/chromium
+        mkdir font
+        cp ${./window/corner.mjs} font/corner.mjs
+        cp ${./window/font.mjs} font/font.mjs
+        node font/font.mjs "$chromium"
+        ${script}
+      '';
   # a box of each architecture must at least evaluate, whichever machine
   # checks; one is only supported once it has run (docs/design/os.md)
   evaluates =
@@ -179,6 +205,16 @@ let
   ]
   ++ pkgs.lib.optional (builtins.pathExists ../fleet/accounts.json) "fleet/accounts.json"
   ++ map (f: "fleet/boxes/${f}") (builtins.attrNames (builtins.readDir ../fleet/boxes));
+
+  # every *.test.mjs in app/web, found and run where it lies beside the scripts
+  # it tests: a new one needs no line here, nor in test_checks_run.py
+  pageTests = pkgs.runCommand "page-tests" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+    cp -r ${../app/web} web
+    find web -name '*.test.mjs' | sort > files
+    [ -s files ]
+    HOME=$TMPDIR xargs -x -n 10000 node --test < files
+    mv files $out
+  '';
 in
 {
   # nothing in the public files ties a box to a person or a place; the deny
@@ -350,68 +386,59 @@ in
 
   # git.commonty.org's page, for an anonymous visitor in a real browser
   # (tests/git/site-test.sh)
-  git-site =
-    pkgs.runCommand "git-site"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-        # a dropdown is measured in a system font, and Chromium ends without one
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  git-site = inBrowser "git-site" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+
+
+  # every page of the app's screens reached, and left to its parent, by the
+  # links that show (tests/ui/crawl.js), and a repository's settings used with a
+  # box that answers late or not at all (tests/ui/settings.js), and its front page
+  # over runs run again and a count still going (tests/ui/front.js), and a pull
+  # request's files with comments on their lines (tests/ui/pull.js), and each tab
+  # of a repository pressed for the first time (tests/ui/tabs.js)
+  # A part that is red lets the others run; every red one is named at the end
+  ui-crawl = inBrowser "ui-crawl" [ pkgs.python3 pkgs.curl ] ''
+    red=""
+    for part in crawl settings front pull tabs; do
+      rm -rf served home
+      bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} "$chromium" $part ${../app/site} >> log || red="$red $part"
+    done
+    cat log
+    [ -z "$red" ] || { echo "ui-crawl: red:$red"; exit 1; }
+    mv log $out
+  '';
 
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
-  photos-video =
-    pkgs.runCommand "photos-video"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        bash ${./photos/video-test.sh} ${./photos} ${../app/web} ${pkgs.chromium}/bin/chromium ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
-        cat log
-        mv log $out
-      '';
+  photos-video = inBrowser "photos-video" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./photos/video-test.sh} ${./photos} ${../app/web} "$chromium" ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
+    cat log
+    mv log $out
+  '';
 
   # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
-  long-lists =
-    pkgs.runCommand "long-lists"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
-        cat log
-        mv log $out
-      '';
+  long-lists = inBrowser "long-lists" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./web/lists-test.sh} ${./web} ${../app/web} "$chromium" ${./photos/serve.py} > log
+    cat log
+    mv log $out
+  '';
+
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker = inBrowser "kit-picker" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./kit/picker.sh} ${./kit} ${../app/web} "$chromium" ${./photos/serve.py} > log || { cat log; exit 1; }
+    mv log $out
+  '';
 
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
-  app-errors =
-    pkgs.runCommand "app-errors"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        bash ${./errors/errors.sh} ${./errors} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
-        mv log $out
-      '';
+  app-errors = inBrowser "app-errors" [ pkgs.python3 pkgs.curl ] ''
+    bash ${./errors/errors.sh} ${./errors} ${../app/web} "$chromium" > log || { cat log; exit 1; }
+    mv log $out
+  '';
 
   # the kit's icons in the app's own engine at whole and fractional scales: no
   # line beside one (tests/kit/icon-lines.sh)
@@ -431,7 +458,7 @@ in
           pkgs.gtk3
           pkgs.webkitgtk_4_1
         ];
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        FONTCONFIG_FILE = fonts;
         # Mesa's EGL in software: there is no /run/opengl-driver in the build
         __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
         LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
@@ -532,6 +559,42 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
+  # AI on a box is off until its owner turns it on in the app: nothing a
+  # release sets starts it (os/services/ai)
+  ai-config =
+    let
+      box = storageOf {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersUrl = "https://users.invalid";
+      } {
+        storage = {
+          region = "us-east";
+          home = "house";
+        };
+        cpus = 24;
+        memory = 32 * 1024 * 1024 * 1024;
+      } null;
+      mark = box.commonty.storage.ai.on;
+      units = [ "commonty-ai" "commonty-ai-files" ];
+      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
+    in
+    assert box.commonty.ai.enable;
+    assert builtins.all (
+      n:
+      let
+        s = box.systemd.services.${n};
+      in
+      s.wantedBy == [ ]
+      && s.requiredBy == [ ]
+      && s.unitConfig.ConditionPathExists == mark
+      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
+    ) units;
+    assert made == [ ];
+    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -709,7 +772,8 @@ in
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
     pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images-pinned.serviceConfig.ExecStart);
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
@@ -738,6 +802,30 @@ in
       if MEMINFO=mem room 4; then exit 1; fi
       systemctl() { return 3; }
       MEMINFO=mem room 40
+      # an image of another revision, or of none noted, is taken away; the
+      # pinned one stays, whatever a release gone back to put there between
+      cat > pinned.sh <<'EOS'
+      ${import ../os/services/compute/pinned.nix}
+      EOS
+      . ./pinned.sh
+      dir=$TMPDIR/images; mkdir $dir; touch v1 v2
+      rev=aaaa
+      if unpinned games; then exit 1; fi
+      ln -s $PWD/v1 $dir/games.qcow2
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
+      [ -e v1 ]
+      ln -s $PWD/v1 $dir/games.qcow2
+      built games
+      if unpinned games; then exit 1; fi
+      [ -e $dir/games.qcow2 ]
+      ln -sfn $PWD/v2 $dir/games.qcow2
+      unpinned games
+      ln -s $PWD/v2 $dir/games.qcow2
+      built games
+      rev=bbbb
+      unpinned games
+      [ ! -L $dir/games.qcow2 ]
       touch $out
     '';
 
@@ -775,9 +863,13 @@ in
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/push.js} mail/push.js
+        cp ${../workers/mail/outside.js} mail/outside.js
+        cp ${../workers/mail/outside.test.mjs} mail/outside.test.mjs
         cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -790,7 +882,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs storage/socket.test.mjs mail/worker.test.mjs mail/outside.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
@@ -807,6 +899,7 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
+        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -831,13 +924,11 @@ in
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
         # commonty.org: built from its pages, the docs and the app's fonts
-        mkdir -p site/workers/site site/docs site/app/web
+        mkdir -p site/workers/site site/docs site/app
         cp -r ${../workers/site}/. site/workers/site/
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
-        cp -r ${../app/web/fonts} site/app/web/fonts
-        mkdir -p site/app/web/screens/docs
-        cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp -r ${../app/web} site/app/web
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -869,6 +960,17 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
+
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
+  # a disk in use saved as it was at one moment, with every filesystem in order
+  backup-running = vm "backup" "running" { timeout = 1200; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -893,6 +995,17 @@ in
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
   pages = pkgs.callPackage ../core/pages/package.nix { runTests = true; };
+  # the live translator: its lines, what is final, what it promises the app
+  # (docs/design/translator-live.md)
+  translate = pkgs.callPackage ../core/translate/package.nix { runTests = true; };
+  # its GPU kernels, right on a software Vulkan driver, and its processor's,
+  # built for Arm and emulated
+  translate-kernels = pkgs.callPackage ../core/translate/native/ggml/package.nix { };
+  translate-kernels-cpu = pkgs.callPackage ../core/translate/native/ggml/package.nix { cpu = true; };
+  # and its libraries for phones; the one that hears people talk has no way to
+  # a network (core/translate/native/offline.sh)
+  translate-android = android.translate;
+  translate-listen = android.listen;
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
@@ -900,6 +1013,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -956,8 +1073,13 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local ${./android/emulator.sh} ${./android/phone.sh} > $out
       '';
+  # and started on an Android TV emulator (tests/android/tv.sh)
+  android-tv-vm = pkgs.runCommand "commonty-android-tv" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/tv.sh} ${android.check}/commonty.apk ${android.tvSdk} ${./android/emulator.sh}
+    touch $out
+  '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator
@@ -974,137 +1096,129 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # calendar: times over every zone, repeats, calendar files, reminders
+  calendar = pkgs.callPackage ../core/calendar/package.nix { runTests = true; };
+  # contacts: vCard files in and out, names in order, likely doubles
+  contacts = pkgs.callPackage ../core/contacts/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
+  # and whole, over two made-up members, the real users Worker and a made-up clock
+  friends-whole = pkgs.callPackage ./friends-whole { };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
   monty-all = pkgs.callPackage ../core/monty/all/package.nix { runTests = true; };
-  # the screens' side of what an app publishes to Monty: control marks, the state hook
-  monty-ui =
-    pkgs.runCommand "monty-ui-test"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        cp ${../app/web/kit/monty.js} monty.js
-        cp ${../app/web/kit/monty.test.mjs} monty.test.mjs
-        HOME=$TMPDIR node --test monty.test.mjs
-        touch $out
-      '';
-  # the panel's model: what a message, an answer and a button do to what the member sees
-  monty-window =
-    pkgs.runCommand "monty-window-test"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        cp ${../app/web/monty/model.js} model.js
-        cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        cp ${../app/web/monty/place.js} place.js
-        cp ${../app/web/monty/place.test.mjs} place.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
-        touch $out
-      '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought
   # back by mouse, keyboard and touch (tests/window/corner.mjs)
-  monty-corner =
-    pkgs.runCommand "monty-corner"
+  monty-corner = inBrowser "monty-corner" [ ] ''
+    node ${./window/corner.mjs} ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        HOME=$TMPDIR node ${./window/corner.mjs} ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
-  photos-window =
-    pkgs.runCommand "photos-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  photos-window = inBrowser "photos-window" [ ] ''
+    node ${./window}/photos.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window = inBrowser "previews-window" [ ] ''
+    mkdir -p window web
+    cp ${./window/corner.mjs} window/corner.mjs
+    cp ${./window/previews.mjs} window/previews.mjs
+    cp -r ${./web/preview} web/preview
+    node window/previews.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window = inBrowser "docs-window" [ ] ''
+    node ${./window}/docs.mjs ${../app/web} ${../docs/guide} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # a tooltip in a real Chromium: only of what is cut off, never the system's
   # own, and in the way of no click (tests/window/tips.mjs)
-  tips-window =
-    pkgs.runCommand "tips-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/tips.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  tips-window = inBrowser "tips-window" [ ] ''
+    node ${./window}/tips.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the app on a TV in a real Chromium, a TV's own engine: let in, gone through
+  # and played by a remote's keys alone (tests/window/tv.mjs)
+  tv-window = inBrowser "tv-window" [ pkgs.ffmpeg-headless ] ''
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:r=12:d=400 -f lavfi -i sine=440:d=400 \
+      -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 150k -g 24 -c:a libopus -b:a 32k -movflags +faststart film.mp4
+    node ${./window}/tv.mjs ${../app/web} "$chromium" film.mp4 > log
+    cat log
+    mv log $out
+  '';
+  # the text editor every app has, the whole of it in a real Chromium (its
+  # parts: pageTests), Markdown in and out (tests/window/editor.mjs)
+  editor-window = inBrowser "editor-window" [ ] ''
+    node ${./window}/editor.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl pkgs.geckodriver ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    FIREFOX=${pkgs.firefox-unwrapped}/bin/firefox timeout 110 node firefox.mjs --quick > part6 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
+  '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
-  # the window's side of W9: where its places are, and the state Settings and Home share
-  monty-w9-ui =
-    pkgs.runCommand "monty-w9-ui-test"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        mkdir -p kit screens
-        cp ${../app/web/kit/monty.js} kit/monty.js
-        cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
-        cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
-        cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
-        cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
-        cp ${../app/web/screens/photos/added.js} screens/added.js
-        cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
-        cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
-        cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
-        cp ${../app/web/screens/pages/edits.js} screens/edits.js
-        cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
-        cp ${../app/web/screens/pages/take.js} screens/take.js
-        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
-        cp ${../app/web/screens/pages/cell.js} screens/cell.js
-        cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
-        cp ${../app/web/screens/pages/kinds.js} screens/kinds.js
-        cp ${../app/web/screens/pages/kinds.test.mjs} screens/kinds.test.mjs
-        cp ${../app/web/screens/pages/links.js} screens/links.js
-        cp ${../app/web/screens/pages/links.test.mjs} screens/links.test.mjs
-        cp ${../app/web/screens/pages/files.js} screens/files.js
-        cp ${../app/web/screens/pages/files.test.mjs} screens/files.test.mjs
-        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
-        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
-        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
-        cp ${../app/web/kit/within.js} screens/within.js
-        cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
-        cp ${../app/web/screens/photos/steps.js} screens/steps.js
-        cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
-        cp ${../app/web/shared/photo/look.js} screens/look.js
-        cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
-        cp ${../app/web/screens/photos/frame.js} screens/frame.js
-        cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
-        cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
-        cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
-        touch $out
-      '';
+  # the tests beside the window's scripts (app/web/**/*.test.mjs), all in one:
+  # pageTests, above. Four names of one build, as nixchecks.py lists them
+  git-ui = pageTests;
+  monty-ui = pageTests;
+  monty-window = pageTests;
+  monty-w9-ui = pageTests;
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
   # yet: nothing blank, cut off or over anything else (tests/window/states)
-  app-states =
-    pkgs.runCommand "app-states"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-        # with no system font at all Chromium loads no font a style names, and
-        # what is in the app's monospaced one (an address) is not drawn
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
-      }
-      ''
-        for app in ${./window}/states/*.mjs; do
-          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
-        done
-        cat log
-        mv log $out
-      '';
+  app-states = inBrowser "app-states" [ ] ''
+    # the script in a message's frame, for Mail's states
+    export MESSAGE_RS=${../app/core/src/message.rs}
+    for app in ${./window}/states/*.mjs; do
+      node "$app" ${../app/web} "$chromium" >> log
+    done
+    cat log
+    mv log $out
+  '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
   # what Projects publishes to Monty: manifest, state, index, phrasings
@@ -1171,6 +1285,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then
@@ -1235,7 +1350,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home
@@ -1298,6 +1413,10 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt on this one: all of it there, cut short too
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 1800; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

@@ -48,6 +48,16 @@ pub fn seen_status() {
         println!("smoke: the page came back after its web process ended");
         std::process::exit(0);
     }
+    // SMOKE_WEB_PROCESS_HANGS: likewise, its process alive but stopped
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("SMOKE_WEB_PROCESS_HANGS").is_some() {
+        if !ENDED.swap(true, Ordering::SeqCst) {
+            println!("smoke: the web process hangs: {}", crate::webprocess::hang_it());
+            return;
+        }
+        println!("smoke: the page came back after its web process hung");
+        std::process::exit(0);
+    }
     // said, not judged: a runner's speed is not the app's
     let ms = BEGAN.get().map(|b| b.elapsed().as_millis()).unwrap_or_default();
     println!("smoke: the page loaded and called status, {ms} ms after the start");

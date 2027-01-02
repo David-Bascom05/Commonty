@@ -31,7 +31,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod here;
 mod record;
+pub mod tv;
+pub use here::Kept;
 
 /// How much of a video plays from this device before the network is
 /// needed, from its start or from where it stopped.
@@ -130,6 +133,12 @@ pub struct Download {
     pub size: u64,
     /// every part is here
     pub done: bool,
+    /// kept as every app's things are now, under this id (`here.rs`): these
+    /// parts go once all of it is there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kept_as: String,
 }
 
 /// A download's part: bytes of the video, sealed alone.
@@ -236,6 +245,8 @@ pub struct Adding {
     pub duration_ms: u64,
     /// subtitles that came with it or in it, as WebVTT: language and text
     pub subtitles: Vec<(String, String)>,
+    /// text tracks it holds that could not be read, each its language and why
+    pub unread: Vec<(String, String)>,
 }
 
 impl Movies {
@@ -475,11 +486,14 @@ impl Movies {
         for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
             if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
             b.put(&subtitle_name(&id, n), text.as_bytes())?;
+            // kept on this device too: a subtitle is read while a sync or a
+            // slow box holds storage, and must not wait for it
+            let _ = self.disk.put(&subtitle_name(&id, n), text.as_bytes());
             subtitles.push((lang.clone(), subtitle_name(&id, n)));
         }
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, trashed: None };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None };
         Self::put_json(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
@@ -553,8 +567,14 @@ impl Movies {
     pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let (lang, name) = v.subtitles.get(n).ok_or("no such subtitle")?;
+        // this device's own copy first (kept at import, or at the first read
+        // here of one that came from another device); storage only after
+        if let Some(text) = self.disk.get(name).filter(|t| t.len() <= commonty_movies_core::subtitles::MOST_FILE) {
+            return Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()));
+        }
         let text = b.get(name)?;
         if text.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("a subtitle too large".into()); }
+        let _ = self.disk.put(name, &text);
         Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()))
     }
 
@@ -735,6 +755,7 @@ impl Movies {
 
     /// The downloads on this device.
     pub fn downloads(&self) -> &BTreeMap<String, Download> { &self.local.downloads }
+    fn downloads_mut(&mut self) -> &mut BTreeMap<String, Download> { &mut self.local.downloads }
 
     /// Begin keeping a video here (its parts come with `download_part`).
     /// `copy`: the phone-friendly copy, when there is one, rather than the
@@ -742,8 +763,8 @@ impl Movies {
     pub fn download_start(&mut self, video: &str, copy: bool, now: i64) -> Result<Download, String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let content = match (&v.copy, copy) { (Some(c), true) => c.clone(), _ => v.content.clone() };
-        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, done: false });
-        if d.content != content { *d = Download { at: now, content, size: v.size, done: false }; }
+        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, ..Default::default() });
+        if d.content != content { *d = Download { at: now, content, size: v.size, ..Default::default() }; }
         let d = d.clone();
         self.save()?;
         Ok(d)
@@ -1027,6 +1048,7 @@ impl Movies {
                 let first = self.local.marked.get(name).copied().unwrap_or(now);
                 if now.saturating_sub(*at) < GRACE || now.saturating_sub(first) < GRACE { continue; }
                 b.delete(name)?;
+                if name.starts_with("movies/s/") { self.disk.remove(name); }
             }
             done.push(name.clone());
         }

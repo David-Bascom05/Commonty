@@ -1,5 +1,6 @@
 # commonty-movies-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod keyframes
 crate: pub mod library
 crate: pub mod meta
 crate: pub mod name
@@ -21,6 +22,7 @@ crate::access: impl Members
 crate::access: pub fn can_delete(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_see(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_write(lib: &Library, who: &str, m: &Members) -> bool
+crate::keyframes: pub fn keyframes(container: &str, f: &dyn At) -> Option<Vec<u64>>
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Film
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Kind :: Show
@@ -72,6 +74,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub title: String
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub tracks: Vec<Track>
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub trashed: Option<i64>
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub unread: Vec<(String, String)>
 crate::library: impl Library
 crate::library: impl Library :: pub fn after<'a>(&'a self, video: &Video) -> Option<&'a Video>
 crate::library: impl Library :: pub fn continuing<'a>(&'a self, records: &Records) -> Vec<Shown<'a>>
@@ -88,6 +91,7 @@ crate::library: impl Library :: pub fn seasons(&self, show: &str) -> Vec<u32>
 crate::library: impl Library :: pub fn shows(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn titles(&self) -> impl Iterator<Item = &Title>
 crate::library: impl Library :: pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn trashed(&self) -> Vec<&Title>
 crate::library: impl Library :: pub fn videos_of<'a>(&'a self, title: &str) -> impl Iterator<Item = &'a Video> + 'a
 crate::library: pub fn is_subtitle(name: &str) -> bool
 crate::library: pub fn is_video(name: &str) -> bool
@@ -215,6 +219,7 @@ crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack ::
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub cues: Vec<Cue>
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub language: String
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub number: u64
+crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub unread: Option<String>
 crate::subtitles: pub const MOST_FILE: usize
 crate::subtitles: pub fn is_image(codec: &str) -> bool
 crate::subtitles: pub fn is_text(codec: &str) -> bool
