@@ -68,10 +68,10 @@ fn secret(jpeg: &[u8]) -> i32 { image::load_from_memory(jpeg).unwrap().into_rgb8
 fn what_is_shared_is_drawn_and_has_nothing_of_what_was_hidden() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
     let (mut p, of) = library(&b, &dir);
-    assert!(drawn(&p, &b, p.get(&of, false).unwrap()).unwrap().is_none(), "without edits its original is shared");
+    assert!(drawn(&p, &b, &commonty_photos_pieces::Bare, p.get(&of, false).unwrap()).unwrap().is_none(), "without edits its original is shared");
     let id = copy(&mut p, &b, &of, T + 5).unwrap();
     let item = p.get(&id, false).unwrap().clone();
-    let d = drawn(&p, &b, &item).unwrap().unwrap();
+    let d = drawn(&p, &b, &commonty_photos_pieces::Bare, &item).unwrap().unwrap();
     let whole = image::load_from_memory(&d.file).unwrap();
     assert_eq!((whole.width(), whole.height()), (280, 200), "full size, cropped");
     for (what, j) in [("file", &d.file), ("grid", &d.pictures.grid), ("grid2x", &d.pictures.grid2x), ("screen", &d.pictures.screen), ("half", &d.pictures.half)] {
@@ -85,12 +85,12 @@ fn what_is_shared_is_drawn_and_has_nothing_of_what_was_hidden() {
     let app = b.world.home(dir.path()).app(commonty_photos_store::facts::APP);
     let write = |text: &str| app.edit(&Table::new("photos.entries", 1), |e| e.put(id[..16].try_into().unwrap(), Kept::new("edits"), text)).unwrap();
     write("not an edit");
-    assert!(drawn(&p, &b, &item).is_err());
+    assert!(drawn(&p, &b, &commonty_photos_pieces::Bare, &item).is_err());
     write(&serde_json::to_string(&recipe()).unwrap());
     let mut later = recipe();
     later.set("cover", Some(Tool { hides: true, ..Tool::new(1, serde_json::json!({})) }));
     p.edit(&b, &id, T + 9, Some(later)).unwrap();
-    assert!(drawn(&p, &b, p.get(&id, false).unwrap()).is_err());
+    assert!(drawn(&p, &b, &commonty_photos_pieces::Bare, p.get(&id, false).unwrap()).is_err());
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn a_save_that_ends_at_any_step_leaves_a_whole_copy_or_none() {
             whole += 1;
             assert_eq!(q.edits(&i.id).unwrap().edits, Some(recipe()), "{steps}");
             for s in [Size::Grid, Size::Grid2x, Size::Half, Size::Screen] { assert!(q.image(&b, s, &i.id, false).is_ok(), "{steps} {s:?}"); }
-            assert!(drawn(&q, &b, i).unwrap().is_some());
+            assert!(drawn(&q, &b, &commonty_photos_pieces::Bare, i).unwrap().is_some());
         }
         if whole > 2 { return; }
         assert!(steps > 3 || q.library().items.len() == 1);
@@ -166,13 +166,13 @@ fn a_copy_outlives_its_original_as_a_file_of_its_own() {
         p.change(&b, &of, T + 6, |l| l.trash(&of, T + 6)).unwrap();
         p.purge(&b, T + 7, true, false).unwrap();
         assert_eq!(p.orphans(), [id]);
-        let want = drawn(&p, &b, p.get(&id, false).unwrap()).unwrap().unwrap().file;
+        let want = drawn(&p, &b, &commonty_photos_pieces::Bare, p.get(&id, false).unwrap()).unwrap().unwrap().file;
         let p = Shared::new(p);
         *b.left.lock().unwrap() = steps;
-        let first = write_out(&p, &b, &id, T + 8);
+        let first = write_out(&p, &b, &commonty_photos_pieces::Bare, &id, T + 8);
         *b.left.lock().unwrap() = None;
         assert!(steps.is_some() || first == Ok(true), "{first:?}");
-        for id in p.read().orphans() { assert_eq!(write_out(&p, &b, &id, T + 9), Ok(true), "{steps:?}"); }
+        for id in p.read().orphans() { assert_eq!(write_out(&p, &b, &commonty_photos_pieces::Bare, &id, T + 9), Ok(true), "{steps:?}"); }
         let lib = p.read();
         let c = lib.get(&id, false).unwrap();
         assert!(c.edits.is_none() && copies::original_of(c).is_none() && c.content != old && (c.width, c.height) == (280, 200), "{steps:?} {c:?}");

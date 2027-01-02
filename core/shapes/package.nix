@@ -3,7 +3,7 @@
 # the store's copy, wherever that repository went
 {
   lib,
-  rustPlatform,
+  callPackage,
   fetchgit,
   applyPatches,
 }:
@@ -42,7 +42,7 @@ let
     postPatch = "sed -i -E '${said "WITHOUT"}' ${said "MATERIALS"}";
   };
 in
-rustPlatform.buildRustPackage {
+(callPackage ./rust.nix { }).buildRustPackage {
   pname = "commonty-shapes";
   version = "0.1.0";
   src = lib.fileset.toSource {

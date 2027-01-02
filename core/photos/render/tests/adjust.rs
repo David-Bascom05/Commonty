@@ -68,6 +68,31 @@ fn de2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
     let (x, y, z) = (dl / sl, dc / (1.0 + 0.045 * c), dh2 / (1.0 + 0.015 * c * t));
     (x * x + y * y + z * z + rt * y * z).sqrt()
 }
+// a photo with no haze keeps what is in its shadows: a grey of 24 was black
+// from Dehaze 10 on
+#[test]
+fn dehaze_takes_no_shadow_to_black_where_there_is_no_haze() {
+    // black to white from left to right, and no haze over it
+    let img = RgbImage::from_fn(256, 64, |x, _| Rgb([x as u8; 3]));
+    let p = Photo::of(&img, (256, 64));
+    for much in [10.0, 50.0, 100.0] {
+        let out = p.draw(&with(&[("dehaze", much)])).unwrap();
+        let at = |x: u32| out.get_pixel(x, 30)[0];
+        assert!(at(24) >= 12 && at(24) < 24, "{much}: {}", at(24));
+        for x in 1..256 { assert!(at(x) >= at(x - 1) && at(x) - at(x - 1) <= 4, "{much}: a step at {x}"); }
+    }
+}
+
+// as Lightroom's toned black and white presets are made
+#[test]
+fn a_photo_in_grey_is_toned_by_the_curves_of_its_colours() {
+    let p = Photo::of(&scene(160, 120), (160, 120));
+    let r = and(with(&[("saturation", -100.0)]), "curves", json!({ "red": [[0, 0], [0.5, 0.6], [1, 1]], "blue": [[0, 0], [0.5, 0.4], [1, 1]] }));
+    let out = p.draw(&r).unwrap();
+    let warm = out.pixels().filter(|p| i32::from(p[0]) > i32::from(p[2]) + 10).count();
+    assert!(warm * 2 > out.pixels().len(), "{warm}");
+}
+
 #[test]
 fn the_measure_itself_is_right() {
     // three of Sharma, Wu and Dalal's published pairs
@@ -277,7 +302,13 @@ fn how_long_a_drag_takes() {
     time("noise, kept", &with(&[("noise", 50.0), ("exposure", 1.0)]));
     let t: Vec<f64> = (1..6).map(|i| { let at = std::time::Instant::now(); std::hint::black_box(photo.draw(&with(&[("noise", i as f32 * 15.0)])).unwrap()); at.elapsed().as_secs_f64() * 1000.0 }).collect();
     println!("noise itself moved: {t:.0?} ms");
+    let auto = |p: &Photo| { let at = std::time::Instant::now(); std::hint::black_box(p.auto(1.0)); at.elapsed().as_secs_f64() * 1000.0 };
+    println!("Auto: {:.1} ms, and the photo taken in first: {:.1} ms", auto(&photo), { let at = std::time::Instant::now(); auto(&Photo::of(&img, (4032, 3024))); at.elapsed().as_secs_f64() * 1000.0 });
     time("curves", &and(Recipe::default(), "curves", curves()));
     time("mixer", &and(Recipe::default(), "mixer", mixer()));
+    let mask = |shape| and(Recipe::default(), "masks", serde_json::json!({ "list": [{ "shape": shape, "tools": { "exposure": { "v": 1, "amount": 1 }, "shadows": { "v": 1, "amount": 40 } } }] }));
+    time("a mask, round", &mask(serde_json::json!({ "kind": "round", "at": [0.5, 0.5], "size": [0.2, 0.2], "soft": 0.5 })));
+    time("a mask, painted", &mask(serde_json::json!({ "kind": "brush", "strokes": [{ "size": 0.1, "soft": 0.5, "at": (0..200).map(|i| [i as f32 / 200.0, (i % 20) as f32 / 20.0]).collect::<Vec<_>>() }] })));
+    time("a mask, by colour", &mask(serde_json::json!({ "kind": "colour", "of": [60, 110, 200], "wide": 0.4 })));
     for (i, r) in strong().iter().enumerate() { time(&format!("strong edit {i}"), r); }
 }

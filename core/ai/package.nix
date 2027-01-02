@@ -28,6 +28,8 @@ let
       COMMONTY_TEST_WHISPER_MODEL = models.whisper;
       COMMONTY_TEST_VAD_MODEL = models.vad;
       COMMONTY_TEST_SAM_MODEL = models.sam;
+      COMMONTY_TEST_OWL_MODEL = models.owl;
+      COMMONTY_TEST_OWL_PIECES = models.owlPieces;
       COMMONTY_TEST_ASR_MODEL = models.asr;
       COMMONTY_TEST_ASR_PROJECTOR = models.asrProjector;
       COMMONTY_TEST_TEXT_FINDS = models.textFinds;
@@ -37,6 +39,9 @@ let
       COMMONTY_TEST_FACE_POINTS = models.facePoints;
       COMMONTY_TEST_SFACE = models.sface;
       COMMONTY_TEST_AURAFACE = models.auraface;
+      COMMONTY_TEST_TEXT_FINDS = models.textFinds;
+      COMMONTY_TEST_TEXT_READS = models.textReads;
+      COMMONTY_TEST_TEXT_LETTERS = models.textLetters;
     });
   # engine/vendor is what upstream's two commits and our patches make, and no file of it was changed by hand
   upstream = name: hash: let v = lib.head (lib.filter (u: u.name == name) vendored); in pkgs.fetchzip {

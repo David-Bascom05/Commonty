@@ -441,6 +441,7 @@ pub fn read_again(device: &Device) {
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
+    crate::photos_words::again(device);
     // what is kept on this device is told by the library, read by now
     device.here_soon();
 }
@@ -454,6 +455,8 @@ pub fn session_token(device: &Device) -> Result<String, String> { opened(device)
 /// The one photo zoomed into now, the library's or a shared album's
 pub(crate) fn zoomed(device: &Device) -> Result<Arc<Zoomed<commonty_photos_render::Deep>>, String> { opened(device).map(|o| o.deep) }
 pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
+pub(crate) fn with_looks(device: &Device, f: impl FnOnce(&Shared, &crate::photos_similar::Looks) -> Result<(), String>) -> Result<(), String> { opened(device).and_then(|o| f(&o.lib, &o.parts.of::<crate::photos_similar::Looks>())) }
+pub(crate) fn words_of(device: &Device) -> Result<Arc<crate::photos_words::Held>, String> { opened(device).map(|o| o.parts.of()) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -540,12 +543,17 @@ fn found(device: &Device, p: &Shared, typed: &str, today: Option<i64>, anew: boo
     if !anew {
         if let Some(ids) = s.memory(|m: &mut photos_search::Last| m.0.as_ref().filter(|l| l.0 == typed).map(|l| l.1.clone())).ok_or("locked")? { return Ok((ids, Vec::new())); }
     }
+    let words = crate::photos_words::open(device);
+    let names = crate::photos_people::names(device);
     let lib = p.read();
+    let words = words.read();
     let (albums, now) = (lib.albums_shown(false), search_now(&lib, today));
     let query = photos_search::Query::of(typed, now);
     let (of, towns) = (photos_search::albums_of(&albums), crate::towns::towns(device));
-    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice))).collect();
-    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums)| query.finds(i, *town, albums) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds(i, Some(&t.name), albums))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
+    let who = |i: &commonty_photos_core::library::Item| names.get(&hex::encode(i.id)).map_or(&[][..], Vec::as_slice);
+    let all: Vec<_> = lib.timeline().into_iter().filter(|i| !i.hidden).map(|i| (i, i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)), of.get(&i.id).map_or(&[][..], Vec::as_slice), who(i))).collect();
+    let read = |i| { let words = &words; move |w: &str| crate::photos_words::says(words, i, w) };
+    let mut entries: Vec<_> = all.iter().filter(|(i, town, albums, who)| query.finds_or(i, *town, albums, who, read(i)) || i.place.as_ref().and_then(|p| towns.nearest(p.lat, p.lon)).is_some_and(|t| query.finds_or(i, Some(&t.name), albums, who, read(i)))).map(|(i, ..)| commonty_photos_core::library::entry(i)).collect();
     entries.sort_by(days::order);
     let ids = Arc::new(entries.iter().map(|e| (days::stands(e), e.id)).collect::<Vec<_>>());
     let suggested = if anew { photos_search::suggest(typed, now, &all) } else { Vec::new() };
@@ -575,8 +583,18 @@ fn entry_of(lib: &Photos, i: &commonty_photos_core::library::Item) -> Value {
     let e = commonty_photos_core::library::entry(i);
     let (_, _, w, h) = i.edits.as_ref().filter(|_| i.media != 1).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": shown_as(i),
-        "sure": e.sure as u8, "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id),
+        "sure": e.sure as u8, "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id), "left": i.trashed.map(|t| days::left(t, lib.trash_days(), commonty_app_device::device::now() as i64)),
         "collage": Some(i).filter(|i| i.media != 1).and_then(store::collages::of) })
+}
+// `under`: so many more that others show for (photos_series.rs)
+fn months_of(months: &[days::Days], under: &std::collections::BTreeMap<u32, u32>) -> Value {
+    json!(months.iter().map(|m| json!({ "month": m.month, "count": m.count, "days": m.days, "under": under.get(&m.month).unwrap_or(&0) })).collect::<Vec<_>>())
+}
+// in the timeline, one that shows for others says for which (photos_series.rs)
+fn in_view(lib: &Photos, v: View, e: &index::Entry) -> Value { showing(entry(lib, e), (v == View::Timeline).then(|| lib.shows_for(&e.id)).flatten().as_deref()) }
+fn showing(mut one: Value, of: Option<&[[u8; 32]]>) -> Value {
+    if let Some(of) = of { one["of"] = json!(of.iter().map(hex::encode).collect::<Vec<_>>()); }
+    one
 }
 // none for one shown as it was taken. An edit with nothing in it is one this
 // version does not read, for none is saved so: it is shown by nothing
@@ -587,10 +605,15 @@ pub(crate) fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> {
 // uncover what is blurred
 pub(crate) fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
     let Some(r) = whole_edit(device, i)? else { return Ok(picture) };
-    commonty_photos_render::edited_of(&picture, &r, (i.width, i.height)).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
+    edited_here(device, &picture, &r, Some((i.width, i.height))).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
 }
 // a photo's own pixels are held by its id; with its edits, by this
 pub(crate) fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
+
+/// An edit drawn with this account's own stickers and fonts (photos-render, `edited_with`)
+pub(crate) fn edited_here(device: &Device, picture: &[u8], r: &commonty_photos_core::recipe::Recipe, whole: Option<(u32, u32)>) -> Result<Vec<u8>, String> {
+    commonty_photos_render::edited_with(picture, r, whole, &commonty_photos_store::stickers::On { b: &Store(device), shelf: device })
+}
 
 /// The edits saved of it. None for one without, and for a video; an error
 /// where a later version saved what this one cannot read
@@ -604,18 +627,18 @@ pub(crate) fn edited_name(name: &str) -> String { format!("{}-edited.jpg", name.
 /// It, for the person's own disk and programs they let in: with the photo's
 /// date, place, camera and caption, as the original has them. What others get
 /// says the date alone (commonty_photos_store::copies::drawn)
-pub(crate) fn edited_file(i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
+pub(crate) fn edited_file(device: &Device, i: &commonty_photos_core::library::Item, original: &[u8], r: &commonty_photos_core::recipe::Recipe) -> Result<Vec<u8>, String> {
     let known = commonty_photos_core::exif::Known { taken: i.taken, offset_minutes: i.offset_minutes, place: i.place.as_ref().map(|p| (p.lat, p.lon)), camera: i.camera.as_deref(), caption: i.caption.as_deref() };
-    Ok(commonty_photos_core::exif::with_details(&commonty_photos_render::edited(original, r)?, &known))
+    Ok(commonty_photos_core::exif::with_details(&edited_here(device, original, r, None)?, &known))
 }
 /// Android's own part of the app takes a file to be saved in one piece, in
 /// the little memory it has
 pub const MOST_ON_A_PHONE: u64 = 100 << 20;
 pub const TOO_LARGE_ON_A_PHONE: &str = "This one is too large to save on a phone. Save it on a computer.";
 // what a download saves of it, and its name: its original with `edits` drawn
-fn as_shown(i: &commonty_photos_core::library::Item, edits: Option<commonty_photos_core::recipe::Recipe>, original: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+fn as_shown(device: &Device, i: &commonty_photos_core::library::Item, edits: Option<commonty_photos_core::recipe::Recipe>, original: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     match edits {
-        Some(r) => Ok((edited_name(&i.name), edited_file(i, &original, &r)?)),
+        Some(r) => Ok((edited_name(&i.name), edited_file(device, i, &original, &r)?)),
         None => Ok((i.name.clone(), original)),
     }
 }
@@ -717,6 +740,7 @@ impl PhotosExt for Device {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
             if let Some(o) = open(&s) { o.deep.clear(); o.compared.clear(); o.parts.hidden_closed(); }
             crate::photos_select::leave(self, None);
+            crate::photos_portrait::leave(self, None);
         }
         Ok(json!({ "ok": true }))
     }
@@ -831,7 +855,7 @@ impl PhotosExt for Device {
         let item = photos(self)?.read().get(&id(action)?, self.hidden_open()).ok_or("no such photo")?.clone();
         let edits = whole_edit(self, &item)?;
         let (_, original) = self.photos_original(action)?;
-        as_shown(&item, edits, original)
+        as_shown(self, &item, edits, original)
     }
 
     /// The name alone, for the question where it goes: at once, before the
@@ -971,12 +995,15 @@ impl PhotosExt for Device {
         if what.starts_with("compare") {
             return crate::photos_compare::asked(self, &p, &opened(self)?.compared, what, action);
         }
+        if matches!(what, "series" | "stand") { return crate::photos_series::asked(self, &p, &parts(self)?.of::<crate::photos_similar::Looks>(), what, action, |l, i| l.get(i, false).map(|x| entry(l, &commonty_photos_core::library::entry(x)))); }
+        if what.starts_with("clean") { return crate::photos_clean::asked(self, &p.read(), &parts(self)?.of::<crate::photos_similar::Looks>(), what, action); }
         if what == "similar" { return Ok(crate::photos_similar::groups(&parts(self)?.of::<crate::photos_similar::Looks>(), &p.read())); }
         if what == "refresh" {
             crate::photos_after::refresh(self, &p)?;
             return Ok(json!({ "ok": true }));
         }
         if what.starts_with("collage") || what.starts_with("sticker") { return crate::photos_collage::asked(self, what, action); }
+        if what == "markCovers" { return crate::photos_markup::covers(self, &p, &id(action)?, &action["recipe"]); }
         let shown = self.hidden_open();
         if what == "ahead" {
             // the photos on screen and near it, to fit to the viewer first
@@ -999,7 +1026,7 @@ impl PhotosExt for Device {
                     let item = p.read().get(&i, shown).cloned().ok_or("no such photo")?;
                     let original = commonty_photos_store::library::read_original(&b, &at)?;
                     match edit.map_or(Ok(None), |_| whole_edit(self, &item))? {
-                        Some(r) => commonty_photos_render::Deep::edited(&original, &r),
+                        Some(r) => commonty_photos_render::Deep::edited_with(&original, &r, &commonty_photos_store::stickers::On { b: &b, shelf: self }),
                         None => commonty_photos_render::Deep::open(&original),
                     }
                 },
@@ -1017,12 +1044,12 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
-        if what == "look" {
+        if matches!(what, "look" | "graph" | "auto") {
             // the editor's picture through its tools, for the address
             // "/<token>/l/<number>/<id>"
             let (i, o) = (id(action)?, opened(self)?);
             let r = recipe(&action["recipe"])?.unwrap_or_default();
-            let n = o.parts.of::<Looks>().draw(&i, &r, || {
+            return o.parts.of::<Looks>().ask(what, &i, &r, action, || {
                     let lib = p.read();
                     let item = lib.get(&i, shown).ok_or("no such photo")?;
                     let whole = (item.width, item.height);
@@ -1030,10 +1057,10 @@ impl PhotosExt for Device {
                     drop(lib);
                     Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(&picture)?, whole))
                 },
-                || p.read().check(&[i], self.hidden_open()).is_ok())?;
-            return Ok(json!({ "n": n }));
+                || p.read().check(&[i], self.hidden_open()).is_ok());
         }
         if let Some(r) = crate::photos_select::window(self, what, action, shown) { return r; }
+        if let Some(r) = crate::photos_portrait::window(self, what, action, shown) { return r; }
         if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
             // the editor's, a record of its own: the library is not held for it
             use commonty_photos_store::colours::{self, Change};
@@ -1055,9 +1082,11 @@ impl PhotosExt for Device {
             return crate::photos_crop::crop(action, &seen);
         }
         if what.starts_with("memor") { return crate::photos_memories::ask(self, action); }
+        if what.starts_with("people") || what.starts_with("person") { return crate::photos_people::ask(self, what, action); }
         if let "switches" | "switch" = what { return crate::photos_switches::ask(self, action); }
         // the looks, this photo through each, and another's colours
         if what == "filters" { return crate::photos_filters::window(self, action, shown); }
+        if what == "like" { return crate::photos_like::window(self, action, shown); }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
             let (i, draft) = {
@@ -1096,6 +1125,11 @@ impl PhotosExt for Device {
             photos_draft::keep(&lib, &i, draft)?;
             return Ok(json!({ "ok": true }));
         }
+        if what == "words" {
+            // the text read in it, each line with its place (photos_words.rs)
+            let i = p.read().get(&id(action)?, shown).ok_or("no such photo")?.clone();
+            return Ok(crate::photos_words::of(self, &i, action["find"].as_str()));
+        }
         if what == "shot" {
             // how it was taken, as its details are looked at: read from the
             // original, on this device or the boxes, the library let go
@@ -1108,11 +1142,14 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let (o, edit) = (opened(self)?, action["edit"].as_i64());
             o.deep.leave(&edit.map_or(i, |e| with_edits_id(&i, e)));
-            if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); }
+            if edit.is_none() { o.parts.of::<Looks>().leave(&i); crate::photos_select::leave(self, Some(&i)); crate::photos_portrait::leave(self, Some(&i)); }
             return Ok(json!({ "ok": true }));
         }
-        if let (Some(typed), "open" | "month") = (action["view"].as_str().and_then(photos_search::typed), what) {
-            let found = found(self, &p, typed, action["today"].as_i64(), what == "open")?;
+        // a search, or a person's photos
+        let of = action["view"].as_str();
+        let somebody = of.and_then(crate::photos_people::viewed);
+        if let (Some(typed), "open" | "month") = (of.and_then(photos_search::typed).or(somebody), what) {
+            let found = if somebody.is_some() { (crate::photos_people::found(self, typed)?, Vec::new()) } else { found(self, &p, typed, action["today"].as_i64(), what == "open")? };
             let lib = p.read();
             // one hidden or put in Trash since is not shown
             let month = |m: u32| found.0.iter().filter(|(of, _)| of.0 == m).filter_map(|(_, i)| lib.get(i, false)).filter(|i| !i.hidden && i.trashed.is_none())
@@ -1144,19 +1181,21 @@ impl PhotosExt for Device {
                 // the newest month's photos, from this device's records alone;
                 // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
-                    let (months, newest) = days::opened(&lib, view(action)?, shown)?;
+                    let first = days::opened(&lib, view(action)?, shown)?;
                     if let Some(read) = lib.library_ahead() { self.behind("photos", |_| read()); }
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": newest.iter().map(|i| entry_of(&lib, i)).collect::<Vec<_>>() }));
+                    let months = first.months;
+                    let of = |i: &commonty_photos_core::library::Item| showing(entry_of(&lib, i), first.shows_for.get(&i.id).map(Vec::as_slice));
+                    let newest = months.first().map(|m| json!({ "month": m.month, "entries": first.newest.iter().map(of).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
-                        "summary": summed(&months), "first": first });
+                        "summary": months_of(&months, &first.under), "first": newest });
                     settle(self, &lib);
                     Ok(answer)
                 }
-                "summary" => Ok(summed(&days::of(&lib, view(action)?, shown).1)),
+                "summary" => { let v = view(action)?; Ok(months_of(&days::of(&lib, v, shown).1, &if v == View::Timeline { lib.under() } else { Default::default() })) }
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    Ok(json!(days::month(&lib, v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
+                    Ok(json!(days::month(&lib, v, month, shown).iter().map(|e| in_view(&lib, v, e)).collect::<Vec<_>>()))
                 }
                 // for Files: every photo of the timeline by a name a person
                 // reads, never a hidden one, whether Hidden is open or not
@@ -1495,7 +1534,7 @@ fn download(s: &Sitting, p: &Shared, ids: &[[u8; 32]], folder: &std::path::Path,
                 // with its edits, as one alone is (photos_download)
                 let saved = whole_edit(s.device(), &item).and_then(|edits| {
                     let bytes = fetch(s.device(), &at)?;
-                    let (name, bytes) = as_shown(&item, edits, bytes)?;
+                    let (name, bytes) = as_shown(s.device(), &item, edits, bytes)?;
                     // stopped or locked while it was fetched: not written
                     if !s.now() || !job().running { return Ok(()); }
                     save_new(folder, &name, &bytes)

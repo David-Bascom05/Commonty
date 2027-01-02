@@ -139,6 +139,67 @@ fn a_photos_moving_half_shows_hides_and_goes_to_trash_with_it() {
     assert_eq!(p.library().items.len(), 1, "it is not left behind alone");
 }
 
+// Otherwise: a photo deleted or put in Trash elsewhere is back, as an import or
+// a pass that had not heard of it wrote it once more
+#[test]
+fn a_change_that_is_no_persons_brings_nothing_back() {
+    for purged in [true, false] {
+        let b = Mem::default();
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut one, mut two) = (device(&b, d1.path()), device(&b, d2.path()));
+        let x = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+        two.refresh(&b).unwrap();
+        one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
+        if purged { one.purge(&b, T + 2, true, false).unwrap(); }
+        // two has not read that, and writes later
+        two.change_own(&b, &x, T + 9, |l| l.caption(&x, Some("from its details".into()))).unwrap();
+        let d3 = tempfile::tempdir().unwrap();
+        let mut new = device(&b, d3.path());
+        for d in [&mut one, &mut two, &mut new] {
+            d.refresh(&b).unwrap();
+            assert_eq!(d.library().get(&x).map(|i| i.trashed), (!purged).then_some(Some(T + 1)), "deleted for good: {purged}");
+        }
+    }
+}
+
+// Otherwise: a photo its person shows is hidden by an import, as if nobody had
+// said anything of it
+#[test]
+fn a_photo_a_person_corrected_or_archived_is_no_longer_as_its_import_left_it() {
+    use commonty_photos_core::facts::Facts;
+    type By = fn(&mut Library, &[u8; 32]) -> Result<(), String>;
+    let changes: [(&str, By); 4] = [
+        ("date", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { taken: was.taken - 86_400, offset_minutes: 120, ..was }) }),
+        ("place", |l, i| { let was = l.get(i).unwrap().clone(); l.set_details(i, &Item { place: Some(commonty_photos_core::library::Place { lat: 1.0, lon: 2.0 }), ..was }) }),
+        ("archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: true, ..f }) }),
+        ("out of the archive", |l, i| { let f = l.get(i).unwrap().facts(); l.set_facts(i, &Facts { archived: false, ..f }) }),
+    ];
+    // what an import fills in later, nobody's word
+    for (what, by) in changes {
+        for first in ["the person", "the import", "one device"] {
+            let b = Mem::default();
+            let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (mut one, mut two) = (device(&b, d1.path()), device(&b, d2.path()));
+            let given = Given { facts: Facts { import: Some("one".into()), archived: what.starts_with("out"), ..Facts::default() }, ..Given::default() };
+            let x = ids(&one.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }], T).unwrap())[0];
+            one.change_own(&b, &x, T + 1, |l| l.caption(&x, Some("from its details".into()))).unwrap();
+            assert!(one.library().get(&x).unwrap().untouched(), "an import's own");
+            two.refresh(&b).unwrap();
+            assert!(two.library().get(&x).unwrap().untouched());
+            match first {
+                "one device" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); one.change_own(&b, &x, T + 3, |l| l.caption(&x, None)).unwrap(); }
+                // at the same time, neither having seen the other's
+                "the person" => { one.change(&b, &x, T + 2, |l| by(l, &x)).unwrap(); two.change_own(&b, &x, T + 9, |l| l.caption(&x, None)).unwrap(); }
+                _ => { two.change_own(&b, &x, T + 2, |l| l.caption(&x, None)).unwrap(); one.change(&b, &x, T + 9, |l| by(l, &x)).unwrap(); }
+            }
+            for d in [&mut one, &mut two] {
+                d.refresh(&b).unwrap();
+                assert!(!d.library().get(&x).unwrap().untouched(), "{what}, {first} first");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     let b = Mem::default();
@@ -673,13 +734,19 @@ fn a_restart_opens_the_library_as_it_was_after_any_change() {
             8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
             _ => who.refresh(&b).unwrap(),
         }
+        // what shows as one, of some of them: in Trash, hidden, archived or under another ones too
+        if i % 9 == 0 {
+            let group = |ids: &[[u8; 32]]| [&ids[0][..], &(ids.len() as u32).to_le_bytes(), &ids.concat()].concat();
+            let n = i as usize / 9 % 3;
+            who.close(commonty_photos_core::closed::Closed::read(&[group(&all[n..n + 2]), group(&all[3..6 - n])].concat()).unwrap()).unwrap();
+        }
         let dir = who.dir.clone();
         b.world.stop(&dir);
         let again = device(&b, &dir);
         // what the records answer before the library is read is what it says
         for view in [View::Timeline, View::Archive, View::Favourites, View::Hidden, View::HiddenTrash, View::Trash] {
             for open in [false, true] {
-                let quick = again.facts.first(view, open).unwrap();
+                let quick = again.facts.first(view, open, || again.closed()).unwrap();
                 assert!(quick == who.first(view, open).unwrap(), "step {i}, {view:?} {open}");
             }
         }
@@ -701,10 +768,10 @@ fn the_first_list_leaves_out_what_does_not_read() {
     let all = ids(&p.add(&b, (0..4).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + [0, 0, 90, 90][i as usize] * core::DAY)).collect(), T).unwrap());
     let app = b.world.home(d.path()).app(facts::APP);
     app.edit(&facts::ENTRIES, |e| for i in &all[1..] { e.put(facts::record(i), facts::FILE, "no file"); }).unwrap();
-    let (months, newest) = b.world.facts(d.path()).first(View::Timeline, false).unwrap();
+    let facts::First { stand: months, newest, .. } = b.world.facts(d.path()).first(View::Timeline, false, Default::default).unwrap();
     assert_eq!((months.len(), months[0].1, newest[0].id), (1, 1, all[0]));
     p.refresh(&b).unwrap();
-    assert_eq!((p.first(View::Timeline, false).unwrap().0, p.unread()), (months, 3));
+    assert_eq!((p.first(View::Timeline, false).unwrap().stand, p.unread()), (months, 3));
 }
 
 // Storage is asked as often for many photos as for few

@@ -55,6 +55,7 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
+| heifer-av1-dec 1.11.0, heifer-av1-enc 1.11.1 | photos-types | AV1, the packing of AVIF photos: reading and writing one picture. Behind photos-types' `open` and `write`; the boxes around it are ours. No unsafe code, no other crate under them. Chosen over rav1d, which a damaged file makes end the whole program, and rav1e (docs/design/photos-types.md). MIT or Apache-2.0; pure Rust, 2 MB of source | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). Written since November 2026 by one person, so each new version is looked at first |
 | jxl-oxide 0.12 | photos-types | JPEG XL photos, and through rawler the DNGs packed as it: reading one. Behind photos-types' `open`, no type of it outside; its light by eye (XYB) is made colours here, as the library cuts a packed photo to sRGB first. Its memory has a limit. Chosen over libjxl (C++, which would need the sandbox). MIT or Apache-2.0; pure Rust, 2 MB of source with its parts | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). It does not write |
 | png | pdf, photos-types (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached); Photos: what a PNG says of its colours, which image does not pass on, and writing 8 and 16 bits with a profile | **Keep**: already in the tree through image; at 0.18 |
 | flate2 | git, photos-store, pdf, sheets, words | zlib/deflate | **Keep**: compression |
@@ -79,7 +80,7 @@ dependency, (t) target-specific.
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
 | moxcms 0.8 | photos-types | colour profiles (ICC): parsing one from a photo, the tables some hold, and writing ours. Behind photos-types' `Photo` and `write`, no type of it outside; curves and matrices are worked out here. BSD-3-Clause or Apache-2.0; 1.9 MB of source, in the tree through image already, pure Rust | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types) |
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
-| objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
+| objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication, objc2-core-foundation, objc2-core-graphics, objc2-image-io | app, app-keystore, photos-types (t macOS, iOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
 | opus 0.3 | music-play | libopus: decoding Opus files and small copies, encoding the small copy at import | **Keep**: approved by David for Music (2026-12-20); the reference codec. MIT/Apache-2.0, over `audiopus_sys` (ISC), which links the system's libopus through pkg-config (nixpkgs' `libopus`, `libopus-dev` in CI) and builds its bundled libopus (BSD-3-Clause) with CMake where there is none, as on Android's NDK. Chosen over 0.4, whose `opusic-sys` always builds its bundled copy |
@@ -127,7 +128,7 @@ dependency, (t) target-specific.
 | voprf 0.5 | accounts-worker | anonymous allowance tokens and stamps (docs/design/people.md): RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
 | weezl | pdf (also via image/gif) | LZW, which PDFs use | **Keep**: decoder of untrusted data, bounded by the caller's output limit; at 0.1 |
-| windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
+| windows, windows-sys, windows-future | agent, app*, ci-executor, photos-types, storage (t Windows) | Windows bindings | **Keep**: platform binding |
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
@@ -246,6 +247,17 @@ this table when it lands.
   (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
   photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
   nothing of its container is parsed, as `sam.table` says where each number lies.
+- PP-OCRv6 small, the weights that read text in pictures (PaddlePaddle,
+  Apache-2.0 for code and weights, 31 MB): not in the repository, fetched by
+  commit and hash (`core/ai/models.nix`) and run on the same ggml by
+  `src/net.rs`, with no runtime added ([measured](../design/photos-text.md)).
+  The engine's test of it reads a picture with `png` (MIT or Apache-2.0),
+  which was in the tree already.
+- OWLv2 base (ensemble), Google's model that finds what words name in a photo
+  (code and weights Apache-2.0, 620 MB, and its list of word pieces, OpenAI's for
+  CLIP, MIT, 0.5 MB): run the same way (`native/shim_owl.cpp`, `src/owl.rs`,
+  `owl.table`), Google's own files by their hashes. Taught with public picture and
+  caption sets from the web; Google's card says it is meant for research.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

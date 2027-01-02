@@ -104,11 +104,13 @@ fn a_photos_own_colour_profile_is_kept_to() {
 }
 
 #[test]
-fn a_tiff_and_a_jpeg_xl_are_drawn_upright() {
+fn other_types_are_drawn_upright() {
     for (name, file, size) in [
         ("a TIFF turned by its tag", &include_bytes!("../../types/tests/files/lzw.tif")[..], (32, 48)),
         ("a large-file TIFF", include_bytes!("../../types/tests/files/big.tif"), (48, 32)),
         ("JPEG XL", include_bytes!("../../types/tests/files/lossless.jxl"), (48, 32)),
+        ("an AVIF turned by its box", include_bytes!("../../types/tests/files/alpha.avif"), (32, 48)),
+        ("an AVIF of tiles", include_bytes!("../../types/tests/files/grid.avif"), (256, 128)),
     ] {
         let r = make(file).unwrap();
         assert_eq!((r.width, r.height), size, "{name}");

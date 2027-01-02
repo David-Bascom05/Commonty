@@ -33,7 +33,8 @@ pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, Str
 }
 
 /// A photo's file opened, or why this device cannot: JPEG, PNG, WebP, the
-/// first picture of a GIF or a TIFF, JPEG XL, and a camera's raw file
+/// first picture of a GIF or a TIFF, JPEG XL, AVIF, HEIC where the system
+/// decodes it, and a camera's raw file
 /// developed. See-through parts are laid on white.
 pub fn open(file: &[u8]) -> Result<Photo, String> {
     let format = match kept::sniff(file) {
@@ -42,6 +43,8 @@ pub fn open(file: &[u8]) -> Result<Photo, String> {
         Kind::Webp => ImageFormat::WebP,
         Kind::Gif => ImageFormat::Gif,
         Kind::Tiff => return guarded(|| crate::tiff::decoded(file)),
+        Kind::Avif => return guarded(|| crate::avif::decoded(file)),
+        Kind::Heic => return guarded(|| crate::heic::decoded(file)),
         Kind::Jxl => return guarded(|| crate::jxl::decoded(file)),
         k if raw::is_raw(k) => return crate::raw::developed(file, k),
         _ => return Err("not a picture this device draws".into()),

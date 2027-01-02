@@ -14,6 +14,8 @@ pub struct Collages;
 impl Part for Collages {
     fn stays(&self, b: &dyn Blobs, lib: &Library, leaving: &[Id]) -> Result<Stays, String> {
         let leaving: BTreeMap<Id, &Item> = leaving.iter().filter_map(|i| Some((*i, lib.get(i)?))).collect();
+        // what was cut out of a Hidden one stays Hidden
+        crate::stickers::leaving(b, &leaving.values().filter(|i| i.hidden).map(|i| hex::encode(i.id)).collect::<Vec<_>>())?;
         // collages with a picture that is not Hidden
         let shown: BTreeSet<&str> = lib.items.values().filter(|i| !i.hidden).filter_map(|i| of(i)).collect();
         let mut stays = Stays::default();
@@ -81,7 +83,9 @@ fn keep(b: &dyn Blobs, shown_there: bool, i: &Item, t: &mut Tile) -> Result<(), 
         (s, None) => (s, false),
     };
     let bare = b.get(&screen_name(&i.id))?;
-    let picture = match &edit { Some(r) => commonty_photos_render::edited(&bare, r)?, None => bare };
+    // (words in a font that did not come with the app are in the app's own here)
+    let on = crate::stickers::On { b, shelf: &commonty_photos_pieces::Bare };
+    let picture = match &edit { Some(r) => commonty_photos_render::edited_with(&bare, r, None, &on)?, None => bare };
     let size = commonty_photos_collage::read(&picture, u32::MAX)?;
     if another { (t.w, t.h, t.focus, t.view) = (size.width(), size.height(), (0.5, 0.5), None); t.faces.clear(); }
     let name = blake3::hash(&picture).to_hex().to_string();

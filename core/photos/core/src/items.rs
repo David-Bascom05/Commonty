@@ -38,6 +38,7 @@ impl Items {
         Arc::make_mut(&mut self.0[part(id)]).remove(id).map(Arc::unwrap_or_clone)
     }
     pub fn values(&self) -> impl Iterator<Item = &Item> { self.0.iter().flat_map(|p| p.values()).map(|i| &**i) }
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Item> { self.0.iter_mut().flat_map(|p| Arc::make_mut(p).values_mut()).map(Arc::make_mut) }
     pub fn len(&self) -> usize { self.0.iter().map(|p| p.len()).sum() }
     pub fn is_empty(&self) -> bool { self.0.iter().all(|p| p.is_empty()) }
 }

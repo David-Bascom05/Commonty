@@ -50,7 +50,7 @@ pub(crate) fn drawn(device: &Device, id: &Id, size: (u32, u32)) -> Result<show::
     let (lib, b) = (library_of(device)?, Store(device));
     let item = lib.read().get(id, false).cloned().ok_or(GONE)?;
     let picture = match crate::photos::whole_edit(device, &item)? {
-        Some(edits) => crate::photos::edited_file(&item, &device.photos_original(&json!({ "id": hex::encode(id) }))?.1, &edits)?,
+        Some(edits) => crate::photos::edited_file(device, &item, &device.photos_original(&json!({ "id": hex::encode(id) }))?.1, &edits)?,
         None => lib.read().image(&b, Size::Screen, id, false)?,
     };
     show::slide(&picture, size.0, size.1)

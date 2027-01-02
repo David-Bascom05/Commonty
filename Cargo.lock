@@ -1573,6 +1573,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
  "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "image",
  "libc",
@@ -2233,6 +2234,8 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai-faces",
+ "commonty-ai-reading",
  "commonty-ai-runtime",
  "commonty-app-authn",
  "commonty-app-core",
@@ -2245,10 +2248,13 @@ dependencies = [
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-look",
+ "commonty-photos-people",
  "commonty-photos-pieces",
+ "commonty-photos-portrait",
  "commonty-photos-render",
  "commonty-photos-select",
  "commonty-photos-store",
+ "commonty-photos-testing",
  "commonty-records-store",
  "commonty-shared-notify",
  "commonty-shared-take",
@@ -3345,6 +3351,7 @@ dependencies = [
  "base64 0.22.1",
  "commonty-fonts",
  "commonty-photos-core",
+ "commonty-photos-pieces",
  "commonty-photos-remove",
  "commonty-photos-select",
  "commonty-photos-testing",
@@ -3374,15 +3381,18 @@ dependencies = [
 name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-keys",
  "commonty-accounts-testing",
  "commonty-accounts-worker",
+ "commonty-ai-reading",
  "commonty-photos-codecs",
  "commonty-photos-collage",
  "commonty-photos-core",
+ "commonty-photos-people",
  "commonty-photos-pieces",
  "commonty-photos-render",
  "commonty-records",
@@ -3414,13 +3424,20 @@ name = "commonty-photos-types"
 version = "0.1.0"
 dependencies = [
  "commonty-photos-core",
+ "commonty-storage-ffmpeg",
+ "heifer-av1-dec",
+ "heifer-av1-enc",
  "image",
  "jpeg-encoder",
  "jxl-oxide",
  "moxcms",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-image-io",
  "png",
  "rawler",
  "tiff",
+ "windows",
 ]
 
 [[package]]
@@ -6825,6 +6842,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "heifer-av1-dec"
+version = "1.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a49bd81d688dbe52a1bdf6d9782c8d6acac058b46fbefb1dbf71fecb7603732"
+
+[[package]]
+name = "heifer-av1-enc"
+version = "1.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4a5cdb7728e5ccbee42140c75d2e3bd54dc830ff55a90986cd3a2d98561603d"
+dependencies = [
+ "heifer-av1-dec",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9699,6 +9731,16 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

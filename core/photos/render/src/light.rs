@@ -71,9 +71,6 @@ pub(crate) struct Screen(Curve);
 impl Default for Screen { fn default() -> Self { Self(curve()) } }
 impl Screen {
     #[inline(always)]
-    pub fn show(&self, px: &[[f32; 3]], out: &mut [[u8; 3]]) { for (q, p) in out.iter_mut().zip(px) { *q = through(&TO_SCREEN, *p).map(|v| self.0.level(v)); } }
-    /// The same of a row's piece.
-    #[inline(always)]
     pub fn row(&self, px: &mut crate::adjust::Piece, out: &mut [[u8; 3]]) {
         crate::adjust::all(px, |p| through(&TO_SCREEN, p));
         for (i, o) in out.iter_mut().enumerate() { *o = [self.0.level(px[0][i]), self.0.level(px[1][i]), self.0.level(px[2][i])]; }
@@ -107,7 +104,13 @@ impl Picture {
     pub fn shown(&self) -> RgbImage {
         let (s, w) = (Screen::default(), self.width as usize);
         let mut out = vec![[0u8; 3]; self.px.len()];
-        rows(&mut out, w, |y, part| { let n = part.len(); s.show(&self.px[y * w..][..n], part); });
+        rows(&mut out, w, |y, part| {
+            let mut px = [[0.0; crate::adjust::PIECE]; 3];
+            for (out, p) in part.chunks_mut(crate::adjust::PIECE).zip(self.px[y * w..].chunks(crate::adjust::PIECE)) {
+                for (i, p) in p.iter().enumerate().take(out.len()) { [px[0][i], px[1][i], px[2][i]] = *p; }
+                s.row(&mut px, out);
+            }
+        });
         RgbImage::from_raw(self.width, self.height, out.into_flattened()).unwrap_or_default()
     }
 

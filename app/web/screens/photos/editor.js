@@ -26,8 +26,6 @@ import { looked } from "./looked.js";
 const EDGE = 16;
 const ROUND = 36; // and round the crop's frame: its handles, and what is left out
 const PER_DEGREE = 20; // the angle dial's pixels to a degree
-// what Adjust adjusts: each a symbol
-const ADJUSTS = [["Brightness", "brightness"], ["Contrast", "contrast"], ["Warmth", "warmth"], ["Saturation", "saturation"]];
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
 
@@ -48,6 +46,10 @@ export const photoEdit = {
     open.settle().then((ahead) => { if (ahead) then(); });
     return true;
   },
+  // `p.handed`: a recipe that is not the photo's own, such as a photo's in a
+  // collage. { recipe, give, back }: `give(recipe)` takes the new one (null for
+  // none), when it is saved and before a lock; `back()` goes where it came
+  // from. Nothing of the photo's own edits is read, changed or kept then
   render(p) {
     nowIn(hiddenView(p.view));
     let recipe = plain(), saved = plain(), history = steps(recipe);
@@ -63,7 +65,16 @@ export const photoEdit = {
     const frame = el("div", { className: "ph-ed-frame" }, all, blurred, el("div", { className: "ph-ed-grid" }));
     const canvas = el("canvas", { className: "ph-mark" });
     const waits = el("div", { className: "ph-ed-waits", role: "status" });
-    const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits);
+    // held: the photo as it was taken, where it stands
+    let comparingNow = false;
+    const comparing = (on) => { if (comparingNow === on) return; comparingNow = on; compare.ariaPressed = String(on); draw(); };
+    const compare = iconButton("Hold to compare", "compare", null, { className: "ph-compare" });
+    compare.ariaPressed = "false";
+    for (const t of ["pointerdown", "dblclick", "wheel"]) compare.addEventListener(t, (e) => { e.stopPropagation(); if (t === "pointerdown" && e.button === 0) { compare.setPointerCapture(e.pointerId); comparing(true); } });
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) compare.addEventListener(t, () => comparing(false));
+    for (const t of ["keydown", "keyup"]) compare.addEventListener(t, (e) => { if (e.key !== " " && e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); comparing(t === "keydown"); });
+    compare.addEventListener("contextmenu", (e) => e.preventDefault());
+    const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits, compare);
     const strip = el("div", { className: "ph-ed-strip" });
 
     const ed = {
@@ -75,6 +86,8 @@ export const photoEdit = {
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
+      // its tab shows other tools
+      again: () => controls(),
       // the strip under it has another height: the photo is fitted to what is left
       room: () => fit(),
       // its colours changed: the photo stays where it is looked at
@@ -90,11 +103,16 @@ export const photoEdit = {
       // one of the edit's tools as it is set (photos-core, TOOLS), and set anew:
       // none of it with null. The device draws it; `done` makes it a step
       tool: (name) => recipe.tools?.[name] ?? null,
-      use(name, settings, v = 1) {
-        const tools = { ...recipe.tools };
-        if (settings) tools[name] = { v, ...settings }; else delete tools[name];
+      use(name, settings, v = 1) { ed.useAll({ [name]: settings && { v, ...settings } }); },
+      // more than one at once, each whole with its version
+      useAll(more) {
+        const tools = { ...recipe.tools, ...more };
+        for (const n of Object.keys(more)) if (!more[n]) delete tools[n];
         ed.set({ tools });
       },
+      // what the device lays over the photo while it is asked (photos_look.rs,
+      // Over): { lost: true }, { mask: n }, or null
+      over: null,
     };
     // the crop's frame as it is moved, before the photo is fitted to it anew
     let held = null, going = 0;
@@ -142,7 +160,7 @@ export const photoEdit = {
     const own = Object.fromEntries(TABS.filter((t) => t.open).map((t) => [t.name, t.open(ed)]));
     // the photo through its tools, in the place of the one as taken
     let taken = null;
-    const drawn = looked((seen) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen } }).then((l) => lookUrl(p.id, l.n)),
+    const drawn = looked((seen, laid) => invoke("photos", { action: { do: "look", id: p.id, recipe: seen, ...laid } }).then((l) => lookUrl(p.id, l.n)),
       (img) => { if (over) return; picture.replaceChildren(img ?? taken, pieces); draw(); }, (e) => fail(e));
 
     // the strip's own place, so it never covers the photo as it is fitted
@@ -170,7 +188,7 @@ export const photoEdit = {
     }
     function draw() {
       if (!src || over) return;
-      drawn.want(seenEdit(recipe));
+      drawn.want(comparingNow ? null : seenEdit(recipe), comparingNow ? null : ed.over);
       const b = ed.box, k = b.w / left(src, recipe).w;
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
@@ -178,8 +196,10 @@ export const photoEdit = {
       const c = recipe.crop ?? whole;
       all.style.cssText = `left:${(-c.x / c.w) * b.w}px;top:${(-c.y / c.h) * b.h}px;width:${b.w / c.w}px;height:${b.h / c.h}px`;
       picture.style.transform = css(src, { ...recipe, crop: null }, k);
-      const filter = lookOf(recipe);
+      const filter = comparingNow ? "" : lookOf(recipe);
       picture.style.filter = filter;
+      const { turns, flip, straighten, crop, trim } = recipe;
+      compare.hidden = part === "Crop" || same(recipe, { ...plain(), turns, flip, straighten, crop, trim });
       marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
       persp.draw();
       picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
@@ -191,6 +211,8 @@ export const photoEdit = {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, pw, ph);
       const on = { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio };
+      blurred.hidden = comparingNow;
+      if (comparingNow) return;
       marks.draw(g, on);
       own[part]?.draw?.(g, on);
     }
@@ -266,19 +288,6 @@ export const photoEdit = {
       show();
       return el("div", { className: "ph-angle" }, el("span", { text: "Straighten" }), dial, number, el("span", { className: "ph-degrees", text: "°" }));
     }
-    // one adjustment at a time: its symbol, then its slider beside them all. A
-    // dot under a symbol says it is not at 0
-    let adjusting = "brightness";
-    function adjusts() {
-      const picks = ADJUSTS.map(([label, key]) => Object.assign(act(label, key, () => { adjusting = key; controls(); }), { value: key }));
-      const dots = () => { for (const b of picks) { b.ariaPressed = String(b.value === adjusting); b.classList.toggle("set", recipe[b.value] !== 0); } };
-      const [label] = ADJUSTS.find(([, key]) => key === adjusting), s = slider(label, adjusting);
-      s.addEventListener("input", dots);
-      dots();
-      return [...picks, el("i", { className: "ph-ed-line" }), s];
-    }
-    const slider = (label, key) => el("c-slider", { label, min: -100, max: 100, from: 0, reset: 0, value: Math.round(recipe[key] * 100),
-      oninput: (e) => { recipe = { ...recipe, [key]: e.detail / 100 }; draw(); }, onchange: () => ed.done() });
     function controls() {
       stage.classList.toggle("marking", part === "Markup");
       stage.classList.toggle("cutting", part === "Crop");
@@ -290,8 +299,7 @@ export const photoEdit = {
           act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ ...mirroredPerspective(recipe), flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), act("Straighten by itself", "level", () => persp.auto("straighten")), persp.button, el("i", { className: "ph-ed-line" }), cut.tools);
         cut.show();
         persp.show();
-      } else if (part === "Adjust") strip.replaceChildren(...adjusts());
-      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
+      } else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, invoke)); }
       else if (own[part]) { if (src) strip.replaceChildren(...own[part].tools()); }
       else strip.replaceChildren(marks.tools);
       fit();
@@ -302,12 +310,12 @@ export const photoEdit = {
     const to = (way) => { stepped(); marks.let(); const r = history[way](); if (!r) return; recipe = r; paint(); controls(); buttons(); };
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
     const reset = act("Reset", "reset", () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); });
-    const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
+    const save = el("c-button", { label: p.handed ? "Done" : "Save", size: "tiny", onclick: () => done() });
     const another = act("Save as another", "copy", () => done(true));
     // (edits on their way to be saved are as good as saved)
     // a copy in no album is changed itself; one in an album stays there as it
     // is, and what is made of it is one more
-    const itself = () => copied && !albums.length;
+    const itself = () => Boolean(p.handed) || copied && !albums.length;
     // (a copy of nothing is none: with its edits gone there is nothing to save)
     const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, sending ?? saved)) && (itself() || !copied || marks.typed() || sendable(recipe) !== null);
     function buttons() {
@@ -315,7 +323,7 @@ export const photoEdit = {
       redo.disabled = !history.canRedo;
       reset.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
-      another.hidden = !copied || !sendable(recipe);
+      another.hidden = Boolean(p.handed) || !copied || !sendable(recipe);
       tell(invoke, fail);
       drafted();
     }
@@ -332,6 +340,7 @@ export const photoEdit = {
     const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: keptMarks(r.markup, r.crop) });
     function drafted() {
       clearTimeout(due);
+      if (p.handed) return;
       // while a save runs, at once: the app may stop before the save is done
       if (sending) draft();
       else due = src ? setTimeout(draft, 500) : null;
@@ -350,7 +359,7 @@ export const photoEdit = {
     }
     // (a copy may not be where the photo it was made of was opened)
     const there = () => at === p.id || (p.from?.album && into.includes(p.from.album));
-    const back = () => go("photo", there() ? { id: at, view: p.view, month: p.month, from: p.from } : { id: at, view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
+    const back = () => p.handed ? p.handed.back() : go("photo", there() ? { id: at, view: p.view, month: p.month, from: p.from } : { id: at, view: p.view === "hidden" ? "hidden" : "timeline", month: p.month });
     // a phone's back arrow
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was
@@ -365,6 +374,12 @@ export const photoEdit = {
     async function doKeep(to = [], more = false) {
       stepped();
       marks.let();
+      if (p.handed) {
+        p.handed.give(sendable(recipe));
+        saved = recipe;
+        buttons();
+        return true;
+      }
       save.disabled = true;
       // (and lines on their way to the device)
       if (persp.rest()) { await persp.rest(); if (over) return false; }
@@ -441,7 +456,7 @@ export const photoEdit = {
       if (unsaved()) draft(); // done since: kept already, or now
       forgetMonths();
       // hidden here is not hidden there
-      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. Shared albums still show the whole photo, without the blur.", "long");
+      if (sent.markup.some((m) => m.kind === "blur" || m.kind === "cover")) toast("Saved. Shared albums still show the whole photo, with what is hidden here.", "long");
       else toast("Saved");
       return true;
     }
@@ -449,7 +464,7 @@ export const photoEdit = {
     // still at it, so the editor stays
     const done = async (more = false) => {
       stepped();
-      const to = more || !itself() ? await where(more ? another : save) : [];
+      const to = !p.handed && (more || !itself()) ? await where(more ? another : save) : [];
       if (to && await newest(to, more) && !over && !saving && !unsaved()) back();
     };
     // the albums a new copy goes into, asked where the photo is in one; none
@@ -472,7 +487,7 @@ export const photoEdit = {
     const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
-      flush() { draft(); return drafts; },
+      flush() { if (p.handed) { if (src && unsaved()) p.handed.give(sendable(recipe)); } else draft(); return drafts; },
       async settle() {
         stepped();
         if (!unsaved()) return true;
@@ -541,7 +556,7 @@ export const photoEdit = {
     };
 
     // the photo and what was saved of its edits, both from this device
-    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
+    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), p.handed ? { edits: p.handed.recipe } : invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
       if (over) return;
       if (!img) { ed.waits("This photo has no picture on this device yet"); return; }
       const shape = { w: img.naturalWidth, h: img.naturalHeight };

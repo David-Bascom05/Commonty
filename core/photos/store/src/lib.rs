@@ -14,6 +14,8 @@
 //!   photos/giving/<library>, photos/given/<library>/<n>  what goes into a family library by itself (giving.rs)
 //!   photos/looks           the person's own looks (looks.rs)
 //!   photos/collages/...    collages, and pictures of photos gone (library/collages.rs)
+//!   photos/words/<month>   the text read in that month's photos (words.rs)
+//!   photos/people/, photos/faces/  who is in them (people.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/h/<id>          the same at half the size
@@ -27,6 +29,7 @@ extern crate self as commonty_photos_store;
 
 pub mod album;
 pub use commonty_storage_media::cache;
+mod closed;
 pub mod colours;
 pub mod copies;
 pub mod drawn;
@@ -41,6 +44,7 @@ pub mod memories;
 pub mod news;
 mod packs;
 pub mod parts;
+pub mod people;
 pub mod pmtiles;
 pub mod shared;
 pub mod stickers;
@@ -48,6 +52,7 @@ pub mod switches;
 pub mod talk;
 mod turns;
 pub mod tv;
+pub mod words;
 
 pub use library::{Added, Blobs, Given, Photos};
 pub use shared::Shared;

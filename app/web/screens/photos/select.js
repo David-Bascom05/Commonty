@@ -12,13 +12,13 @@ import { adopt } from "../../kit/style.js";
 import { el } from "../../kit/dom.js";
 import { fail } from "../../app.js";
 import { month, hiddenView, again } from "./photos.js";
-import { stays } from "./archive.js";
+import { every, stays } from "./leaves.js";
+import { share, shares } from "./share.js";
 import { chooseAlbum, addTo, dropStrip, edgeScroll } from "./pick.js";
 import { many } from "./many.js";
 import { onPhone } from "./phone.js";
 import { SURE } from "./said.js";
 import { actsFor, fits, said } from "./acts.js";
-import "./partacts.js";
 
 adopt("photos-select", `
 /* as high as the head it stands in for: the grid stays where it is */
@@ -42,7 +42,9 @@ adopt("photos-select", `
 @media (max-width: 720px) {
   .ph-many { margin-right: 0; }
   .ph-many-acts { position: fixed; inset: auto 0 0; z-index: 20; justify-content: space-around; gap: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--navy); }
-  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  /* in the place of the sections, which are out of reach meanwhile */
+  .ph-page:has(.ph-many:not([hidden])) .ph-nav { visibility: hidden; }
+  .ph-page:has(.ph-many:not([hidden])) .ph-box { margin-bottom: 4px; } /* the page ends above the sections' bar, 4 px lower than this one */
 }
 `);
 
@@ -63,7 +65,8 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
   head.after(bar);
 
-  const ids = () => [...chosen.keys()];
+  // (a closed series is all of its photos)
+  const ids = () => every([...chosen.values()]);
   // done to all of them, and the selecting ends with it
   const does = async (what, more = {}) => { if (!busy && chosen.size) await put(what, more); };
   const put = async (what, more) => {
@@ -72,11 +75,12 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     draw();
     // those that are not in this view any more are gone with the press
     let gone;
+    const taken = () => { gone?.done(); again(); };
     if (!stays(what, v, more.on)) {
       try { gone = await leave([...chosen.values()]); } catch (e) { busy = false; fail(e); draw(); return; }
       start(false);
     }
-    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: () => { gone?.done(); again(); }, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
+    const did = await many(what, these, { ...more, undoing: () => gone?.back(), undone: taken, still: taken, told: (n) => { if (n) count.textContent = `${n.toLocaleString()} of ${these.length.toLocaleString()}`; } });
     busy = false;
     gone?.done();
     if (!gone) start(false); else draw();
@@ -87,7 +91,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   const act = (label, icon, onclick, keys) => el("c-iconbutton", { label, icon, size: "large", keys, onclick });
   // what the other parts of Photos add (acts.js): buttons of their own, and More
   async function added(a) {
-    if (busy || !fits(a, chosen.size)) return;
+    if (busy || !fits(a, ids().length)) return;
     busy = true;
     draw();
     let done = false;
@@ -102,7 +106,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     if (!rest.length && !less.length) return buttons;
     const more = act("More", "more", async () => {
       const { menu } = await import("../../kit/menu.js"), of = [...chosen.values()];
-      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, of.length), onpick: () => added(a) }))], { label: "More" });
+      menu(more, [...less, ...rest.map((a) => ({ label: said(a.title, of), icon: said(a.icon, of), disabled: !fits(a, ids().length), onpick: () => added(a) }))], { label: "More" });
     });
     return [...buttons, more];
   }
@@ -114,7 +118,9 @@ export function selecting({ scroller, head, view, months, save, leave }) {
     const trash = act("Move to Trash", "trash", () => does("trash"), "Delete");
     if (hiddenView(v)) return [...saves, el("c-button", { label: "Unhide", icon: "lock", size: "small", onclick: () => does("hide", { on: false }) }), ...others(), trash];
     const narrow = innerWidth <= 720; // no room for them all
-    return [el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: () => chooseAlbum(ids(), () => start(false)) }),
+    const add = () => chooseAlbum(ids(), () => start(false)), these = () => ({ ids: ids(), entries: [...chosen.values()] });
+    return [narrow ? act("Add to album", "plus", add) : el("c-button", { label: "Add to album", icon: "plus", size: "small", onclick: add }),
+      ...(shares(these()) ? [act("Share", "invite", () => share(these(), () => start(false)))] : []),
       act("Favourite", "heart", () => does("favourite", { on: !loved() })), ...saves, ...(narrow ? others([{ label: "Hide", icon: "lock", onpick: () => does("hide") }]) : [act("Hide", "lock", () => does("hide")), ...others()]), trash];
   }
 
@@ -155,9 +161,10 @@ export function selecting({ scroller, head, view, months, save, leave }) {
   function draw() {
     for (const t of tiles()) mark(t);
     markDays();
-    if (!busy) count.textContent = `${chosen.size.toLocaleString()} selected`;
+    const n = ids().length;
+    if (!busy) count.textContent = `${n.toLocaleString()} selected`;
     for (const b of acts.children) {
-      b.disabled = busy || (b.act ? !fits(b.act, chosen.size) : !chosen.size);
+      b.disabled = busy || (b.act ? !fits(b.act, n) : !chosen.size);
       if (b.act) { b.label = said(b.act.title, [...chosen.values()]); b.icon = said(b.act.icon, [...chosen.values()]); }
     }
     const heart = [...acts.children].find((b) => b.icon === "heart" || b.icon === "heart-full");
@@ -247,7 +254,7 @@ export function selecting({ scroller, head, view, months, save, leave }) {
       // from a ring, or from one not picked while selecting: a run
       if (press.ring || (on && !chosen.has(press.from.entry.id))) { if (!on) start(true); paints(!chosen.has(press.from.entry.id)); }
       else {
-        press.carry = on ? ids() : [press.from.entry.id];
+        press.carry = on ? ids() : every([press.from.entry]);
         strip = dropStrip();
         swallow = true;
       }

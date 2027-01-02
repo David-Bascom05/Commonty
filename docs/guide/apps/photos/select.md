@@ -18,4 +18,8 @@ Press Escape to stop.
 
 Click **Add to album**, **Favourite**, **Download**, **Hide** or **Move to Trash**. In **Trash** you can **Restore**, in **Hidden** you can **Unhide**.
 
+To give them all a look, click **More**, then **Look**. Pick one, set its **Strength** and save. Each is saved as a copy, and **Undo** moves those copies to Trash. [Edit a photo](edit-a-photo.md) says more of looks.
+
+To give other photos the light and colour of one you edited, select it, click **More**, then **Copy edit**. Select the others, click **More**, then **Paste edit**. Its crop, masks and markup stay behind. Each is saved as a copy here too.
+
 Click **Undo** in the message to take it back. It takes back only what was just done.

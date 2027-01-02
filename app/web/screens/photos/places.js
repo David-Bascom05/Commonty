@@ -1,7 +1,7 @@
 // Correcting where photos were taken, one or many (docs/design/photos.md,
 // Dates and places: the spec): a town looked for, or a press on the map. One
 // entry, from anywhere:
-//   correctPlaces(ids, { done })
+//   correctPlaces(ids, { done }): whether anything was changed, once it is closed
 // Loaded by its first use
 "use strict";
 
@@ -32,7 +32,7 @@ const said = (p) => (p ? p.near ?? `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}` : 
 export async function correctPlaces(ids, { done = null } = {}) {
   let first;
   // nothing moved: as they are now
-  try { first = await ask("datesPlan", ids, { shift: 0 }); } catch (e) { fail(e); return; }
+  try { first = await ask("datesPlan", ids, { shift: 0 }); } catch (e) { fail(e); return false; }
   const many = ids.length > 1, was = first.first.wasPlace ?? first.last.wasPlace;
   let picked = null, asked = 0, looked = 0, soon = 0, map = null, gone = false;
 
@@ -75,7 +75,7 @@ export async function correctPlaces(ids, { done = null } = {}) {
   };
   const set = async (change, words) => {
     go.disabled = true;
-    try { await correct(ids, change, words, { done, close: () => p.close() }); } catch (e) { fail(e); go.disabled = !picked; }
+    try { await correct(ids, change, words, { done, close: (any) => { made = any; p.close(); } }); } catch (e) { fail(e); go.disabled = !picked; }
   };
   field.addEventListener("input", look);
   field.addEventListener("keydown", (e) => {
@@ -86,7 +86,9 @@ export async function correctPlaces(ids, { done = null } = {}) {
     const way = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...list.querySelectorAll("button")];
     if (way) { e.preventDefault(); (all[all.indexOf(document.activeElement) + way] ?? field).focus(); }
   });
-  const p = popup({ title: many ? `Place of ${counted(ids.length)}` : "Place", onclose: () => { gone = true; asked++; looked++; clearTimeout(soon); map?.leave(); },
+  let over, made = false;
+  const closed = new Promise((r) => { over = r; });
+  const p = popup({ title: many ? `Place of ${counted(ids.length)}` : "Place", onclose: () => { gone = true; asked++; looked++; clearTimeout(soon); map?.leave(); over(made); },
     body: el("div", { className: "ph-places" }, el("div", { className: "ph-places-look" }, field, list),
       el("div", { className: "ph-map-wrap" }, box, el("div", { className: "ph-map-zoom" }, zoom("Zoom in", "+", 1), zoom("Zoom out", "−", -1)), osm), at),
     foot: [none, el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => p.close() }), go].filter(Boolean) });
@@ -96,4 +98,5 @@ export async function correctPlaces(ids, { done = null } = {}) {
     map = m;
     if (picked) m.show(picked);
   }, fail);
+  return closed;
 }

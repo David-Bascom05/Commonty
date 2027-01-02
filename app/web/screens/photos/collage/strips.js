@@ -21,7 +21,7 @@ function small(img, action, alive) {
   drawing = drawing.then(async () => {
     if (!alive()) return;
     const d = await ask({ do: "collagePreview", ...action, width: Math.round(64 * Math.min(2, devicePixelRatio)) });
-    img.src = `data:image/jpeg;base64,${d.jpeg}`;
+    Object.assign(img, { src: `data:image/jpeg;base64,${d.jpeg}` });
   }).catch(() => { img.parentNode?.classList.add("lost"); });
 }
 

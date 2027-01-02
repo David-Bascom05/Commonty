@@ -38,6 +38,11 @@ export function day(e) {
   }
 }
 export const zone = (min) => `${min < 0 ? "-" : "+"}${String(Math.floor(Math.abs(min) / 60)).padStart(2, "0")}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
+// the same in little room, over the photo itself: "Mon, Nov 24, 2025, 16:12"
+export function brief(e) {
+  if (!Number.isFinite(e?.taken)) return "";
+  return e.sure ? day(e) : written(local(e), { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
 // and the time, with its zone where the clocks here showed another
 export function full(e) {
   if (!Number.isFinite(e.taken)) return "";

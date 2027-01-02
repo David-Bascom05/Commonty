@@ -14,7 +14,9 @@ const APP = `(() => {
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
   const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", width: 4000, height: 3000, media: 0, duration: 0 }] };
-  const answers = { sharedTalk: { likes: [], liked: false, lines: [], say: false }, sharedTalkCounts: {}, sharedNews: { on: true }, sharedFresh: { first: false, photos: [], comments: [], marks: [] }, sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
+  const answers = { sharedTalk: { likes: [], liked: false, lines: [], say: false }, sharedTalkCounts: {}, sharedNews: { on: true }, sharedFresh: { first: false, photos: [], comments: [], marks: [] }, sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [], stage: "Done", total: 20000, done: 20000, failed: 1, waiting: 0, takeout: ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"],
+    outcome: { files: 20413, came: 19870, already: 210, copies: 300, elsewhere: 2, trash: 20, partner: 10, albums: 41, missing: ["takeout-20260102T030405Z-002.zip"], broken: [["takeout-20260102T030405Z-003.zip", "it ends before its list of files"]],
+      noFile: 1, noFileNames: ["IMG_20190704_183000_a_rather_long_name_as_phones_write_them.JPG"], bare: 12, lockedShown: 1, failed: 1, failures: [["VID_20200101_000000.MP4", "the file is empty"]], left: 0, again: true } }, deep: { width: 4000, height: 3000 } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
@@ -46,8 +48,9 @@ const SEEN = `(() => {
   const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => { const r = t.getBoundingClientRect(), y = Math.max(r.y, box.y), bottom = Math.min(r.bottom, box.bottom); return [t, { x: r.x, y, width: r.width, height: bottom - y, bottom }]; })
     .filter(([, r]) => r.height > 0)
     .filter(([t, r]) => { const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && t.contains(at); });
-  const menu = [...document.querySelectorAll(".ph-nav button")], one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
-  return { top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
+  const menu = [...document.querySelectorAll(".ph-nav button")].filter((b) => b.checkVisibility()), one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
+  const foot = menu.length > 0 && menu.every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.bottom > innerHeight - 20 && r.x >= 0 && r.right <= innerWidth; });
+  return { foot, top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
 })()`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -155,8 +158,9 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
     hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
-    hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
-    if (width <= 720) hold(seen.menu > 5 && seen.rows === 1, `${where}: the menu takes ${seen.rows} rows`);
+    // on a phone Favourites and Trash are under the bar's More
+    if (width > 720 || view === "timeline") hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
+    if (width <= 720) hold(seen.menu === 4 && seen.rows === 1 && seen.foot, `${where}: the bar at the foot has ${seen.menu} in ${seen.rows} rows, at the foot: ${seen.foot}`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${view}-${width}.png`), await p.shot()); }
     if (!seen.n) continue;
     await p.run("document.querySelector('.ph-scroll').scrollTop = 6000");
@@ -179,7 +183,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
   await p.close();
 }
-// the last album scrolls clear of Monty's corner: the page is as high as what
+// the last album scrolls clear of Monty's corner, or of a phone's bar: the page is as high as what
 // is on it, never squeezed into the window with its cards over its own end
 for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
   const p = await page(b, { width, height, script: APP });
@@ -193,9 +197,11 @@ for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
     grid.replaceChildren(...Array.from({ length: 9 }, (_, i) => { const c = document.createElement("button"); c.className = "ph-album"; c.innerHTML = '<span class="ph-cover"></span><span class="name">Album ' + i + "</span>"; return c; }));
     const view = document.querySelector("#view");
     view.scrollTop = view.scrollHeight;
-    return [grid.getBoundingClientRect().bottom, innerHeight - 84];
+    // Monty's corner, or on a phone the bar at the foot, which has him under More
+    const bar = document.querySelector("c-sidenav.foot"), low = bar && getComputedStyle(bar).position === "fixed";
+    return [grid.getBoundingClientRect().bottom, low ? bar.getBoundingClientRect().top : innerHeight - 84];
   })()`);
-  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, Monty begins at ${clear}`);
+  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, what lies over the page begins at ${clear}`);
   await p.close();
 }
 // narrow, then wide: at rest, and zoomed before the picture for the new size
@@ -227,6 +233,24 @@ for (const zoomed of [false, true]) {
   const at = await p.run(fills);
   hold(at > 0.99 && at < 1.01, `${what}: fitted, the photo fills ${Math.round(at * 100)}% of the window`);
   if (pictures) await writeFile(join(pictures, `refit-${zoomed}.png`), await p.shot());
+  await p.close();
+}
+// The Import page, all it can say of the last import on it: nothing is wider
+// than what it is in, and what can be pressed is whole
+for (const [width, height] of [[390, 800], [800, 600], [1000, 700], [1500, 900]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoImport", {});
+  await p.until("document.querySelector('.ph-outcome:not([hidden]) li')", "the last import");
+  await p.rest();
+  const out = await p.run(`[...document.querySelectorAll(".ph-cards.import button, .ph-cards.import input, .ph-cards.import li, .ph-cards.import .ph-line > *")].filter((e) => e.offsetWidth).flatMap((e) => {
+    const r = e.getBoundingClientRect(), card = e.closest(".ph-card").getBoundingClientRect();
+    return r.left < card.left || r.right > card.right - 1 || r.width < 20 ? [(e.textContent || e.type) + ": " + Math.round(r.left) + " to " + Math.round(r.right) + " in " + Math.round(card.left) + " to " + Math.round(card.right)] : [];
+  }).concat([...document.querySelectorAll(".ph-page, .ph-page *"), document.documentElement].filter((e) => !e.matches(".ph-nav, .ph-nav *, .ph-picked, input") && e.clientWidth && (e.scrollWidth > e.clientWidth + 1 || (e.matches("button") && e.scrollHeight > e.clientHeight + 1))).map((e) => (e.className || e.tagName) + " holds " + e.scrollWidth + " by " + e.scrollHeight + " in " + e.clientWidth + " by " + e.clientHeight))
+    .concat([...document.querySelectorAll(".ph-cards.import c-toggle")].filter((t) => !t.parentElement.innerText.trim()).map((t) => "a switch with no words"))`);
+  hold(out.length === 0, `Import at ${width}x${height}: ${out.join("; ")}`);
+  if (pictures) await writeFile(join(pictures, `import-${width}.png`), await p.shot());
   await p.close();
 }
 await b.close();

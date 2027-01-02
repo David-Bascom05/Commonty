@@ -7,6 +7,7 @@ mod drafts;
 #[cfg(all(test, unix))]
 mod e2e_mail;
 mod fetchers;
+mod find;
 mod lists;
 pub mod mail;
 mod mail_here;
@@ -55,6 +56,9 @@ impl commonty_app_device::hooks::Service for Mail {
     }
     fn kept_files(&self, device: &commonty_app_device::device::Device, id: &str) -> Result<Option<Vec<String>>, String> {
         mail_here::kept_files(device, id)
+    }
+    fn finder(&self) -> Option<&'static dyn commonty_app_device::find::Finder> {
+        Some(&find::Finds)
     }
     fn texts(&self, device: &commonty_app_device::device::Device, wanted: Option<&std::collections::HashSet<String>>, take: &mut dyn FnMut(commonty_app_device::hooks::Said<'_>) -> bool) -> Result<(), String> {
         said::texts(device, wanted, take)

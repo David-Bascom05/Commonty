@@ -43,18 +43,17 @@ pub struct Facts {
     pub with: Option<With>,
     /// what its source kept of it (its date among them) did not come with it
     pub bare: bool,
-    pub import: Option<Import>,
+    /// the export it was brought in from, by its name ("" where it has none)
+    pub import: Option<String>,
+    /// a person changed it since. Only ever said, by any change that is not an
+    /// import's or a pass's own, so two devices' changes never undo it
+    pub touched: bool,
     /// what was said of when and where it was taken, and what its file says
     pub dates: Dates,
     /// the photo this is an edited copy of: an entry of its own, that shows
     /// on top of that one. Kept as saved copies keep it (`copyOf`)
     pub copy_of: Option<[u8; 32]>,
 }
-
-/// The export it was brought in from, and whether anybody has changed it since:
-/// nobody has while `at` is the number of its edits, as `Item::changed` has it
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Import { pub export: String, pub at: i64 }
 
 /// The longest a video is that is taken for a photo's moving half
 pub const MOST_MOTION_MS: u32 = 10_000;
@@ -74,32 +73,20 @@ impl Item {
     /// The names of those on it, nothing copied: a search asks it of every photo
     pub fn people(&self) -> impl Iterator<Item = &str> { self.other.get("people").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) }
 
-    fn import(&self) -> Option<Import> {
-        let i = self.other.get("import")?;
-        Some(Import { export: i["export"].as_str()?.into(), at: i["at"].as_i64()? })
-    }
+    /// Whether it is as an import left it: no person has changed it since. (An
+    /// edited copy made of an imported photo is a person's.)
+    pub fn untouched(&self) -> bool { self.other.contains_key("import") && !self.other.contains_key("touched") && self.edits.is_none() }
 
-    /// Whether it is as an import left it: no person has changed it since.
-    pub fn untouched(&self) -> bool { self.import().is_some_and(|i| i.at == self.changed) }
-
-    /// Said anew after a change that was no person's.
-    pub fn still_untouched(&mut self) {
-        if let Some(i) = self.import() { self.set_facts(&Facts { import: Some(Import { at: self.changed, ..i }), ..self.facts() }); }
-    }
-
-    /// A person changed it.
-    pub fn touched(&mut self) {
-        if let Some(i) = self.import() { self.set_facts(&Facts { import: Some(Import { at: -1, ..i }), ..self.facts() }); }
-    }
+    /// A person changed it: of one that came by an import, that is kept.
+    pub fn touch(&mut self) { if self.other.contains_key("import") { self.other.insert("touched".into(), json!(true)); } }
 
     /// Of its facts the dates alone: a timeline asks it of every photo
     pub fn dates(&self) -> Dates { self.other.get("dates").and_then(|d| Dates::deserialize(d).ok()).unwrap_or_default() }
 
-    /// Its date and place are shown by them from then on
+    /// Its date and place are shown by them from then on. What a later version
+    /// wrote in a form not known here stays where there is nothing to say
     pub fn set_dates(&mut self, d: &Dates) {
-        // what a later version wrote, and this one does not read, stays
-        let read = |v: &Value| Dates::deserialize(v).is_ok();
-        if d.is_empty() { if self.other.get("dates").is_some_and(read) { self.other.remove("dates"); } } else { self.other.insert("dates".into(), json!(d)); }
+        if d.is_empty() { if self.other.get("dates").is_some_and(|w| Dates::deserialize(w).is_ok()) { self.other.remove("dates"); } } else { self.other.insert("dates".into(), json!(d)); }
         dates::settle(self);
     }
 
@@ -122,7 +109,8 @@ impl Item {
             archived: self.other.get("archived") == Some(&Value::Bool(true)),
             with: with(self),
             bare: self.other.get("bare") == Some(&Value::Bool(true)),
-            import: self.import(),
+            import: self.other.get("import").and_then(Value::as_str).map(str::to_string),
+            touched: self.other.contains_key("touched"),
             dates: self.dates(),
             copy_of: self.other.get("copyOf").and_then(Value::as_str).and_then(fingerprint::parse),
         }
@@ -133,7 +121,8 @@ impl Item {
         put("people", (!f.people.is_empty()).then(|| json!(f.people)));
         put("archived", f.archived.then_some(json!(true)));
         put("bare", f.bare.then_some(json!(true)));
-        put("import", f.import.as_ref().map(|i| json!({ "export": i.export, "at": i.at })));
+        put("import", f.import.as_ref().map(|i| json!(i)));
+        put("touched", f.touched.then_some(json!(true)));
         put("copyOf", f.copy_of.map(|o| json!(hex::encode(o))));
         put("with", f.with.map(|w| json!({ "of": hex::encode(w.of), "as": match w.part { As::Motion => "motion" } })));
         self.set_dates(&f.dates);
@@ -173,7 +162,7 @@ mod tests {
         let mut i = item(1, 5);
         i.other.insert("later".into(), json!([1]));
         assert_eq!(i.facts(), Facts::default());
-        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, import: Some(Import { export: "one".into(), at: 5 }), dates: Dates { file_only: true, ..Default::default() }, copy_of: Some([3; 32]) };
+        let f = Facts { people: vec!["Ana".into()], archived: true, with: Some(With { of: [2; 32], part: As::Motion }), bare: true, import: Some("one".into()), touched: true, dates: Dates { file_only: true, ..Default::default() }, copy_of: Some([3; 32]) };
         i.set_facts(&f);
         // as the editor's saved copies have it
         assert_eq!(i.other["copyOf"], json!(hex::encode([3; 32])));

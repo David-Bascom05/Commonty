@@ -64,18 +64,21 @@ fn a_library_opens_and_changes_at_once_however_large() {
         let dir = b.world.dir();
         let all = filled(n, &b.world, &dir);
         b.world.sync(&dir);
+        // one in five shows for the next one too
+        let pairs: Vec<u8> = all.chunks_exact(5).flat_map(|i| [&i[0].id[..], &2u32.to_le_bytes(), &i[0].id, &i[1].id].concat()).collect();
+        Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap().close(commonty_photos_core::closed::Closed::read(&pairs).unwrap()).unwrap();
         let opened = median((0..5).map(|_| {
             b.world.stop(&dir);
             let t = Instant::now();
             let p = Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap();
             // (as the app does: behind it, while the list is made)
             let packs = p.packs_ahead().map(std::thread::spawn);
-            let (shown, first) = p.first(View::Timeline, false).unwrap();
+            let facts::First { stand: shown, newest: first, under, .. } = p.first(View::Timeline, false).unwrap();
             // and which have a tile, as the window is told
             assert!(first.iter().all(|i| p.has_tile(&i.id)));
             let took = t.elapsed();
             if let Some(read) = packs { read.join().unwrap(); }
-            assert!(first.len() == shown.iter().filter(|s| s.0.0 == shown[0].0.0).map(|s| s.1 as usize).sum::<usize>() && !first.is_empty() && shown.iter().map(|s| s.1).sum::<u32>() >= n - n / 10 - 1);
+            assert!(first.len() == shown.iter().filter(|s| s.0.0 == shown[0].0.0).map(|s| s.1 as usize).sum::<usize>() && !first.is_empty() && !under.is_empty() && shown.iter().map(|s| s.1).chain(under.into_values()).sum::<u32>() >= n - n / 10 - 1);
             took
         }).collect());
         let p = crate::Shared::new(Photos::open(&dir, [3; 32], [9; 32], b.world.facts(&dir)).unwrap());

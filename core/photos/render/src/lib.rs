@@ -8,6 +8,7 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::DynamicImage;
 
 pub mod adjust;
+pub mod masks;
 pub mod ask;
 mod crop;
 mod deep;
@@ -17,18 +18,22 @@ mod looked;
 mod seen;
 mod over;
 mod remove;
-pub mod light;
 mod filters;
+mod sharper;
+pub mod light;
 pub mod lines;
 pub mod matching;
 pub mod portrait;
+mod cutout;
+pub mod put;
 pub mod show;
+pub use cutout::{sticker, MOST_SIDE as MOST_STICKER};
 pub mod stages;
 mod text;
 pub mod warp;
 pub use deep::Deep;
 pub use background::{cutout, stays};
-pub use edit::{drawn, edited, edited_of, source};
+pub use edit::{drawn, drawn_with, edited, edited_of, edited_with, source};
 pub use filters::looks_sheet;
 pub use image::RgbImage;
 pub use looked::Looked;
@@ -98,7 +103,7 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl => {
+        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
             let photo = commonty_photos_types::open(original)?;
             let (w, h) = photo.size();
             renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)

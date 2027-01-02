@@ -38,6 +38,18 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// One app's answer to the one search (docs/design/search.md), and the apps
+/// that can be asked. Each is asked by itself: a slow one holds up no other
+#[tauri::command(async)]
+pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String> {
+    device.in_one_sitting(|| commonty_app_device::find::find(&device, asked))
+}
+
+#[tauri::command(async)]
+pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String> {
+    device.in_one_sitting(|| Ok(commonty_app_device::find::apps(&device)))
+}
+
 /// A file of this device shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
@@ -760,9 +772,9 @@ pub fn agent(
         Do::TurnOff => {
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, edit, albums, level } => {
+        Do::Answer { id, allow, write, edit, albums, people, level } => {
             // for Photos, how much the person chose: read unless they said add or edit
-            let grant = write.map(|write| commonty_agent::proto::Grant { write, edit: edit == Some(true), albums: albums.clone() });
+            let grant = write.map(|write| commonty_agent::proto::Grant { write, edit: edit == Some(true), albums: albums.clone(), people });
             // a login that asks for the PIN (extension.md): the Allow is the PIN
             let proved = allow && agent.proof(id);
             if proved {

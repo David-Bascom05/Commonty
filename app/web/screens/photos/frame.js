@@ -5,6 +5,8 @@
 // its size { w, h }), or of what the edit leaves.
 "use strict";
 
+import { isPut, putCarried } from "./put.js";
+
 const whole = { x: 0, y: 0, w: 1, h: 1 };
 // the size turned by the quarter turns, before the crop
 export const turned = (src, r) => (r.turns % 2 ? { w: src.h, h: src.w } : { w: src.w, h: src.h });
@@ -156,14 +158,15 @@ export function carried(marks, src, from, to) {
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   };
   return marks.map((m) => {
+    if (isPut(m)) { const k = grow(m.at); return putCarried(m, p(m.at), (v) => wide(v, k), from, to); }
     const n = { ...m };
     if (m.points) { const c = m.points.length; n.width = wide(m.width, grow({ x: m.points.reduce((s, q) => s + q.x / c, 0), y: m.points.reduce((s, q) => s + q.y / c, 0) })); n.points = m.points.map(p); }
     if (m.from) { n.width = wide(m.width, grow({ x: (m.from.x + m.to.x) / 2, y: (m.from.y + m.to.y) / 2 })); n.from = p(m.from); n.to = p(m.to); }
     if (m.at) { n.size = wide(m.size, grow(m.at)); n.at = p(m.at); }
-    if (m.rect && m.kind === "blur") {
+    if (m.rect && (m.kind === "blur" || m.kind === "cover")) {
       // as strong as where it has to be strongest, and over all it hid
       const k = Math.max(...corners(m.rect).map(grow));
-      n.size = wide(m.size, k);
+      if (m.size) n.size = wide(m.size, k);
       n.rect = plain ? boxed(m.rect, k) : covering(m.rect);
     } else if (m.rect) { const k = grow(middle(m.rect)); n.width = wide(m.width, k); n.rect = boxed(m.rect, k); }
     return n;
@@ -176,6 +179,7 @@ export function carried(marks, src, from, to) {
 export function keptMarks(marks, crop) {
   const most = 0.5 / (crop?.w ?? 1);
   return marks.map((m) => {
+    if (isPut(m)) return m;
     if (m.kind === "blur") return { ...m, size: Math.min(most, Math.max(0.005, m.size)) };
     return { ...m, ...(m.width ? { width: Math.min(most, m.width) } : {}), ...(m.size ? { size: Math.min(most, m.size) } : {}) };
   });

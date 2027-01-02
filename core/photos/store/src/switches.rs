@@ -32,9 +32,10 @@ pub const SWITCHES: &[Switch] = &[
     part("memories", "bestOf", "Best of a month and a year", true),
     part("memories", "thenAndNow", "Then and now", true),
     line("looks", "Search by what is in photos", false),
+    line("people", "People", true),
     line("live", "Live Photos play by themselves", false),
     line("dates", "Check dates", false),
-    line("similar", "Similar photos as one", false),
+    line("similar", "Similar photos as one", true),
 ];
 fn known(key: &str) -> Option<&'static Switch> { SWITCHES.iter().find(|s| s.key == key) }
 

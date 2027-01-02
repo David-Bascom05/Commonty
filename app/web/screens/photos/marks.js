@@ -4,6 +4,8 @@
 // words are is asked of `wide(mark)`, in fractions of the picture's width.
 "use strict";
 
+import { isPut, putBounds, onPut, putMoved, putTaken, corners as putCorners } from "./put.js";
+
 const unit = (v) => Math.min(1, Math.max(0, v));
 const box = (points) => {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
@@ -11,10 +13,11 @@ const box = (points) => {
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 };
 // a mark this version can draw: one of a later kind is kept, and left alone
-export const known = (m) => ["pen", "arrow", "text", "blur", "rect", "ellipse"].includes(m.kind);
+export const known = (m) => ["pen", "arrow", "text", "blur", "rect", "ellipse", "words", "sticker", "cover"].includes(m.kind);
 // a line is a pen's stroke of two points, as is an arrow with its ends to hold
 export const isLine = (m) => m.kind === "pen" && m.points.length === 2;
 export function bounds(m, size, wide) {
+  if (isPut(m)) return putBounds(m, size);
   if (m.kind === "pen") return box(m.points);
   if (m.kind === "arrow") return box([m.from, m.to]);
   if (m.kind === "text") { const h = (m.size * size.w) / size.h; return { x: m.at.x, y: m.at.y - h * 0.78, w: wide(m), h }; }
@@ -29,13 +32,14 @@ function apart(p, a, b) {
 // picture's own measure: `near` a fraction of its width)
 export function on(m, p, size, near, wide) {
   if (!known(m)) return false;
+  if (isPut(m)) return onPut(m, p, size, near);
   const s = (q) => ({ x: q.x, y: (q.y * size.h) / size.w });
   const at = s(p), reach = (m.width ?? 0) / 2 + near;
   if (m.kind === "pen") return m.points.some((q, i) => apart(at, s(m.points[Math.max(0, i - 1)]), s(q)) <= reach);
   if (m.kind === "arrow") return apart(at, s(m.from), s(m.to)) <= reach;
   const b = bounds(m, size, wide), a = s(b), h = (b.h * size.h) / size.w;
   if (m.kind === "text") return at.x >= a.x - near && at.x <= a.x + b.w + near && at.y >= a.y - near && at.y <= a.y + h + near;
-  if (m.kind === "blur") return at.x >= a.x - near && at.x <= a.x + b.w + near && at.y >= a.y - near && at.y <= a.y + h + near;
+  if (m.kind === "blur" || m.kind === "cover") return at.x >= a.x - near && at.x <= a.x + b.w + near && at.y >= a.y - near && at.y <= a.y + h + near;
   if (m.kind === "rect") {
     const c = [[a.x, a.y], [a.x + b.w, a.y], [a.x + b.w, a.y + h], [a.x, a.y + h]].map(([x, y]) => ({ x, y }));
     return c.some((q, i) => apart(at, q, c[(i + 1) % 4]) <= reach);
@@ -61,6 +65,7 @@ const through = (m, f) => {
 };
 // moved whole: at an edge it stops, its shape kept
 export function moved(m, dx, dy, size, wide) {
+  if (isPut(m)) return putMoved(m, dx, dy);
   const b = m.kind === "text" ? { x: m.at.x, y: m.at.y, w: 0, h: 0 } : bounds(m, size, wide);
   const [x, y] = [Math.min(1 - b.x - b.w, Math.max(-b.x, dx)), Math.min(1 - b.y - b.h, Math.max(-b.y, dy))];
   return through(m, (q) => ({ x: q.x + x, y: q.y + y }));
@@ -69,6 +74,7 @@ export function moved(m, dx, dy, size, wide) {
 export function handles(m, size, wide) {
   if (m.kind === "arrow") return { from: m.from, to: m.to };
   if (isLine(m)) return { from: m.points[0], to: m.points[1] };
+  if (isPut(m)) return { se: putCorners(m, size)[2] };
   const b = bounds(m, size, wide), [r, u] = [b.x + b.w, b.y + b.h];
   const corners = { nw: { x: b.x, y: b.y }, ne: { x: r, y: b.y }, se: { x: r, y: u }, sw: { x: b.x, y: u } };
   if (m.kind === "text") return { se: corners.se };
@@ -76,6 +82,7 @@ export function handles(m, size, wide) {
 }
 // its handle `name` taken to `p`; `even` keeps a shape's proportions
 export function resized(m, name, p, size, wide, even = false) {
+  if (isPut(m)) return putTaken(m, p, size, even);
   if (m.kind === "arrow" || isLine(m)) {
     const ends = handles(m, size, wide), to = even ? level(ends[name === "to" ? "from" : "to"], p, size) : { x: unit(p.x), y: unit(p.y) };
     return m.kind === "arrow" ? { ...m, [name]: to } : { ...m, points: name === "from" ? [to, ends.to] : [ends.from, to] };
@@ -115,6 +122,7 @@ export function erased(marks, p, q, wide_, size, wide) {
   const [a, b] = [s(p), s(q)], r = wide_ / 2;
   let touched = false;
   const out = marks.flatMap((m) => {
+    if (m.locked) return [m];
     if (m.kind !== "pen") {
       // every place the eraser was, no farther apart than half of it
       const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(r / 2, 1e-3)));

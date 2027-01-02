@@ -472,6 +472,7 @@ impl agent_kept::Keep for AppKeep<'_> {
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
                 Ok(persons_files(c)
@@ -596,6 +597,7 @@ fn tell_browsers(on: bool) {
 
 fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
+        Request::Find { .. } => commonty_app_device::find::for_program(device, req, None).map(Reply::Json),
         Request::MailList { unread, sent, spam, label, text, limit } => {
             let filter = MailFilter { unread, sent, spam, label, text, ..Default::default() };
             // a program asks once: new mail is taken in first, if it can be
@@ -698,7 +700,7 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "site": q.site(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "people": photos && device.photos_has_people(),
                     "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing

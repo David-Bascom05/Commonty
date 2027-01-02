@@ -198,6 +198,8 @@ pub struct Photos {
     fp_key: [u8; 32],
     locals: Arc<Locals>,
     pub(crate) facts: Facts,
+    // what shows as one in the timeline (closed.rs)
+    pub(crate) closed: crate::closed::Held,
     lib: Shared<Later<facts::Read>>,
     packs: Shared<Later<Packs>>,
     // counts what is written down (`Note`), over every copy: one of a change
@@ -570,7 +572,7 @@ impl Photos {
         let from = disk.clone();
         let packs = Later::of(move || from.get(PACKS).and_then(|b| Packs::decode(&b)).unwrap_or_default());
         Ok(Photos { recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), turns: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }),
-            lib, facts, packs, notes: Arc::default(), written: Arc::default(), letting: Arc::default(), parts: parts::all(), unread: BTreeSet::new(), disk })
+            closed: Arc::default(), lib, facts, packs, notes: Arc::default(), written: Arc::default(), letting: Arc::default(), parts: parts::all(), unread: BTreeSet::new(), disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -822,8 +824,7 @@ impl Photos {
         let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let mut item = Item { place: item.place.clone().filter(on_earth), ..item };
-            item.still_untouched();
+            let item = Item { place: item.place.clone().filter(on_earth), ..item };
             if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
                 out.push(Some(Added::Failed(format!("{name}: {e}"))));
                 continue;
@@ -1350,22 +1351,24 @@ impl Photos {
     // while Hidden is open, and the Hidden views only then.
     fn shown(&self, i: &Item, open: bool) -> bool { open || !(i.hidden || self.lib.lead(i).is_some_and(|l| l.hidden)) }
     fn visible(&self, view: View, open: bool) -> impl Iterator<Item = &Item> {
-        let closed = matches!(view, View::Hidden | View::HiddenTrash) && !open;
-        self.lib.items.values().filter(move |i| !closed && view.holds(i.hidden, i.favourite, i.trashed.is_some(), i.archived()) && self.shown(i, open) && self.lib.lead(i).is_none())
+        let shut = matches!(view, View::Hidden | View::HiddenTrash) && !open;
+        let of_view = move |i: &Item| !shut && view.holds(i.hidden, i.favourite, i.trashed.is_some(), i.archived()) && self.shown(i, open) && self.lib.lead(i).is_none();
+        let as_one = (view == View::Timeline).then(|| self.closed()).filter(|c| !c.is_empty());
+        self.lib.items.values().filter(move |i| of_view(i) && as_one.as_ref().is_none_or(|c| crate::closed::alone(c, &i.id, |top| self.lib.get(top).is_some_and(of_view))))
     }
 
     /// The first screen: how many photos stand under each heading and day, in
     /// the grid's order, and the newest month's photos. Answered
     /// from the records alone while the library is not read yet, which the app
     /// then has read behind it (`library_ahead`)
-    pub fn first(&self, view: View, open: bool) -> Result<(Vec<facts::Stand>, Vec<Item>), String> {
-        if !self.lib.ready() {
-            let first = self.facts.first(view, open)?;
-            return Ok(first);
-        }
+    pub fn first(&self, view: View, open: bool) -> Result<facts::First, String> {
+        if !self.lib.ready() { return self.facts.first(view, open, || self.closed()); }
         let stand = facts::stands(self.listed(view, open).into_iter().filter_map(|(_, id)| self.lib.get(&id)).map(facts::stands_at));
         let newest = stand.first().map_or(Vec::new(), |((m, _), _)| self.month(view, *m, open));
-        Ok((stand, newest.iter().filter_map(|e| self.lib.get(&e.id).cloned()).collect()))
+        let newest: Vec<Item> = newest.iter().filter_map(|e| self.lib.get(&e.id).cloned()).collect();
+        let grouped = view == View::Timeline && !stand.is_empty();
+        let shows_for = newest.iter().filter(|_| grouped).filter_map(|i| Some((i.id, self.shows_for(&i.id)?))).collect();
+        Ok(facts::First { under: if grouped { self.under() } else { BTreeMap::new() }, stand, newest, shows_for })
     }
 
     /// Newest month first
@@ -1433,7 +1436,7 @@ impl Photos {
     pub fn change(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(id, false, f) }
 
     /// The same where it is no person's doing (an import, a file read again):
-    /// what nobody had changed is still so (`Item::untouched`).
+    /// it does not count as a person's change (`Item::untouched`).
     pub fn change_own(&mut self, _b: &dyn Blobs, id: &[u8; 32], _now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> { self.change_by(id, true, f) }
 
     fn change_by(&mut self, id: &[u8; 32], own: bool, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1441,7 +1444,7 @@ impl Photos {
         let wrote = f(&mut self.lib).and_then(|()| {
             let mut mine = self.lib.get(id).cloned().ok_or("no such photo")?;
             mine.place = mine.place.filter(on_earth);
-            if !own && before.untouched() && mine != before { mine.touched(); }
+            if !own && mine != before { mine.touch(); }
             self.facts.change(&before, &mine)
         });
         // not written, it is as it was

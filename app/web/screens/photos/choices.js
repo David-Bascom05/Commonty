@@ -4,11 +4,12 @@
 // differs. No page in here.
 "use strict";
 
-// `groups`: [{ ids, best }], `best` the one thought best, if one is. `shows`:
+// `groups`: [{ ids, best, go }], `best` the one thought best, if one is, `go`
+// those marked to go beforehand, if any are. `shows`:
 // how many stand side by side. A photo is kept, goes, or has no mark yet; one
 // without is kept.
 export function choosing(groups, shows = 2) {
-  const marks = groups.map(() => new Map()); // id -> "keep" | "go"
+  const marks = groups.map((g) => new Map((g.go ?? []).map((id) => [id, "go"]))); // id -> "keep" | "go"
   let at = 0, slots = [], focus = 0, over = false, back = [];
   const here = () => groups[at];
   const open = () => here().ids.filter((id) => !marks[at].has(id));
@@ -74,9 +75,15 @@ export function choosing(groups, shows = 2) {
       back.push(was);
       marks[n].set(id, marks[n].get(id) === "go" ? "keep" : "go");
     },
+    // all photos of these groups go, or none does: one step
+    turnAll(which, go) {
+      back.push({ at, slots: [...slots], focus, over, marks: new Map(marks[at]), more: which.map((n) => [n, new Map(marks[n])]) });
+      for (const n of which) for (const id of groups[n].ids) marks[n].set(id, go ? "go" : "keep");
+    },
     undo() {
       const was = back.pop();
       if (!was) return false;
+      for (const [n, m] of was.more ?? []) marks[n] = m;
       marks[was.of ?? was.at] = was.marks;
       ({ at, slots, focus, over } = was);
       // as many as are shown now, whatever was then
@@ -128,12 +135,72 @@ export function choosing(groups, shows = 2) {
 }
 
 // What an approval of these groups says to the device: every photo of each as
-// it was shown, `facts` by id. One whose photos were not shown is not in it
-export function approval(choices, groups, facts, which = choices.decided()) {
-  return which.filter((n) => groups[n].ids.every((id) => facts.get(id)?.stamp)).map((n) => {
-    const go = choices.going(n), { ids } = groups[n];
-    return { all: ids.map((id) => [id, facts.get(id).stamp]), go, ...(go.length === ids.length ? { none: true } : {}) };
+// it was shown, `facts` by id, and which group it is (`of`). One whose photos
+// were not shown is not in it. Photos that are only looked through together
+// (`loose`) are each one for itself: none goes for another. `give`: the kept
+// one gets what it lacks
+export function approval(choices, groups, facts, which = choices.decided(), give = false) {
+  return which.filter((n) => groups[n].ids.every((id) => facts.get(id)?.stamp)).flatMap((n) => {
+    const go = choices.going(n), { ids } = groups[n], shown = (id) => [id, facts.get(id).stamp];
+    if (groups[n].loose) return go.map((id) => ({ of: n, all: [shown(id)], go: [id], none: true }));
+    const to = give && go.length && groups[n].clean !== false ? keeper(choices, groups, n) : undefined;
+    return [{ of: n, all: ids.map(shown), go, ...(go.length === ids.length ? { none: true } : {}), ...(to ? { give: to } : {}) }];
   });
+}
+// the one kept that stands for its group: the best, or the first
+function keeper(choices, groups, n) {
+  const { ids, best } = groups[n], kept = ids.filter((id) => choices.mark(id, n) !== "go");
+  return kept.includes(best) ? best : kept[0];
+}
+
+// What those kept would get of those that go: how many places, captions and
+// albums. By the device's own rule (core/photos/core/src/clean.rs)
+export function offered(choices, groups, facts, which) {
+  const out = { places: 0, captions: 0, albums: 0 };
+  for (const n of which) {
+    const to = facts.get(groups[n].loose ? undefined : keeper(choices, groups, n));
+    if (!to) continue;
+    const go = choices.going(n).map((id) => facts.get(id)).filter(Boolean);
+    if (!to.place && go.some((f) => f.place)) out.places++;
+    if (!to.caption && go.some((f) => f.caption)) out.captions++;
+    out.albums += new Set(go.flatMap((f) => f.albums ?? []).filter((a) => !to.albums?.includes(a))).size;
+  }
+  return out;
+}
+
+// The space that comes free with these: an original that other photos show as
+// well stays until the last of them goes (`over`: which, and how many show it)
+export function freed(ids, facts) {
+  const over = new Map();
+  let all = 0;
+  for (const id of new Set(ids)) {
+    const f = facts.get(id);
+    if (!f) continue;
+    if (!f.over) { all += f.bytes; continue; }
+    const [which, many] = f.over, n = (over.get(which) ?? 0) + 1;
+    over.set(which, n);
+    if (n === many) all += f.bytes;
+  }
+  return all;
+}
+
+// What the device says of a kind, as groups to go through: those it is less
+// sure of after the others, and what is looked through in pieces a page can
+// draw. One with none thought best is the person's own to say, and is in no
+// approval before they did. What the person said of a group before (`was`) is carried over
+const PIECE = 60;
+export function arranged(sets, loose, was = new Map()) {
+  const key = (ids) => ids.join();
+  if (loose) return sets.flatMap((s, set) => Array.from({ length: Math.ceil(s.ids.length / PIECE) }, (_, i) => {
+    const ids = s.ids.slice(i * PIECE, (i + 1) * PIECE), had = new Set(ids);
+    return { ids, loose: true, least: 1, set, first: i === 0, in: true, go: was.size ? ids.filter((id) => was.get(id)) : s.go.filter((id) => had.has(id)) };
+  }));
+  return [...sets.filter((s) => s.sure), ...sets.filter((s) => !s.sure)].map((s) => ({ ids: s.ids, best: s.best, sure: s.sure, in: s.sure && Boolean(s.best), go: s.go, ...was.get(key(s.ids)) }));
+}
+// what is carried over of groups gone through so far
+export function said(groups, choices) {
+  if (groups[0]?.loose) return new Map(groups.flatMap((g, n) => g.ids.map((id) => [id, choices.mark(id, n) === "go"])));
+  return new Map(groups.map((g, n) => [g.ids.join(), { in: g.in, go: choices.going(n) }]));
 }
 
 // The facts of photos side by side that are not the same for all of them:

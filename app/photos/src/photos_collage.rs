@@ -61,20 +61,24 @@ impl<'a> From<'a> {
     // has as much, as it is edited there
     fn drawn(&self, t: &Tile, long: u32) -> Result<RgbImage, String> {
         let (i, b, edit) = (self.seen(t)?, Store(self.d), t.edit.as_ref());
-        if let Some(k) = &t.kept { return with(&collages::picture(&b, k)?, edit, long); }
+        if let Some(k) = &t.kept { return self.with(&collages::picture(&b, k)?, edit, None, long); }
         let i = i.ok_or("no such photo")?;
         // what is cut away was drawn too: as much more of the whole is read
         let (_, _, cw, ch) = edit.map_or((0, 0, t.w, t.h), |e| e.frame(i.width, i.height));
         let whole = (u64::from(long) * u64::from(i.width.max(i.height)) / u64::from(cw.max(ch).max(1))) as u32;
         if whole > pack::Size::Screen.pixels() && i.media != 1 {
             // one whose file this device cannot draw is drawn from its picture
-            match read_original(&b, &self.lib.original_at(&i.id, self.open)?).and_then(|o| commonty_photos_render::edited(&o, edit.unwrap_or(&Recipe::default()))).and_then(|j| collage::read(&j, u32::MAX)) {
+            match read_original(&b, &self.lib.original_at(&i.id, self.open)?).and_then(|o| commonty_photos_render::drawn_with(&o, edit.unwrap_or(&Recipe::default()), None, self)) {
                 Ok(img) => return Ok(collage::smaller(img, long.saturating_mul(2))),
                 Err(e) => eprintln!("photos: a collage takes a photo's screen picture: {e}"),
             }
         }
         let size = if whole <= pack::Size::Half.pixels() { pack::Size::Half } else { pack::Size::Screen };
-        with(&self.shared.image(&b, size, &i.id, self.open)?, edit, long)
+        self.with(&self.shared.image(&b, size, &i.id, self.open)?, edit, Some((i.width, i.height)), long)
+    }
+    // a picture of it with its edit; `whole`: the size of what the picture is a smaller one of
+    fn with(&self, jpeg: &[u8], edit: Option<&Recipe>, whole: Option<(u32, u32)>, long: u32) -> Result<RgbImage, String> {
+        match edit { Some(r) => commonty_photos_render::drawn_with(jpeg, r, whole, self).map(|i| collage::smaller(i, long.saturating_mul(2))), None => collage::read(jpeg, long.saturating_mul(2)) }
     }
 
     fn small(&self, t: &Tile) -> Result<Arc<RgbImage>, String> {
@@ -128,10 +132,6 @@ fn only(t: &Tile) -> Collage {
 }
 fn tile_of(photo: &str) -> Tile {
     Tile { id: "t".into(), photo: photo.into(), edit: None, w: 1, h: 1, focus: (0.5, 0.5), faces: Vec::new(), score: 1.0, color: None, view: None, placed: false, at: None, z: 0.0, locked: false, frame: None, kept: None, other: Default::default() }
-}
-
-fn with(jpeg: &[u8], edit: Option<&Recipe>, long: u32) -> Result<RgbImage, String> {
-    match edit { Some(r) => commonty_photos_render::edited(jpeg, r).and_then(|j| collage::read(&j, long.saturating_mul(2))), None => collage::read(jpeg, long.saturating_mul(2)) }
 }
 
 impl Shelf for From<'_> { fn read(&self, id: &str, file: &str) -> Option<Arc<[u8]>> { self.d.read(id, file) } }
@@ -364,20 +364,26 @@ pub fn asked(d: &Device, what: &str, a: &Value) -> Result<Value, String> {
             let width = a["width"].as_u64().filter(|n| (8..=1024).contains(n)).ok_or("no such size")? as u32;
             picture(&collage::draw(&c, page, width, false, &from)?)
         }
-        "stickers" => Ok(own(&b)),
+        "stickers" => Ok(own(d, open)),
+        "stickerCut" => crate::photos_cutout::window(d, a, open),
         "stickerKeep" => {
             let png = B64.decode(a["picture"].as_str().unwrap_or_default()).map_err(|_| "no picture")?;
             Ok(json!(stickers::keep(&b, &png)?))
         }
-        "stickerForget" => { stickers::forget(&b, a["id"].as_str().ok_or("say which")?)?; Ok(own(&b)) }
-        "stickerStyle" => { stickers::keep_style(&b, a["name"].as_str().unwrap_or_default(), &given::<Words>(&a["words"], "a style")?)?; Ok(own(&b)) }
+        "stickerForget" => { stickers::forget(&b, a["id"].as_str().ok_or("say which")?)?; Ok(own(d, open)) }
+        "stickerStyle" => { stickers::keep_style(&b, a["name"].as_str().unwrap_or_default(), &given::<Words>(&a["words"], "a style")?)?; Ok(own(d, open)) }
         _ => Err("no such thing to do".into()),
     }
 }
 
 /// The stickers that come with the app, and the person's own, with their text styles.
-pub fn own(b: &dyn Blobs) -> Value {
-    let k = stickers::read(b);
+/// One cut out of a photo that is Hidden is there only while Hidden is open.
+pub fn own(d: &Device, open: bool) -> Value {
+    let mut k = stickers::read(&Store(d));
+    match library_of(d) {
+        Ok(p) => { let lib = p.read(); k.stickers.retain(|s| open || !crate::photos_cutout::hidden(&lib, s)); }
+        Err(_) => k.stickers.clear(),
+    }
     json!({ "sets": sets().iter().map(|s| json!({ "name": s.name, "set": s.set })).collect::<Vec<_>>(), "own": k.stickers, "styles": k.styles })
 }
 

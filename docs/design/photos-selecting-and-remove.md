@@ -7,14 +7,26 @@ says what is built, what was measured and what is left.
 
 - `core/photos/select`: what a selection is and every way to make one. `Finder`
   is what a model stands behind; `Plain` needs none and goes by colour.
-- `core/photos/look`: SAM 2.1 tiny as a `Finder`, run by `core/ai/engine`.
+  `letters` is for a line of text: of its four corners it makes a mask of the
+  letters alone, so that little has to be made up behind them. It is not joined
+  to a screen or command yet: where the lines are comes from Photos' reader of
+  text. OWLv2 was tried for that and finds blocks, not lines: with them a board's
+  frame and a bat went too.
+- `core/photos/look`: two models as one `Finder`, run by `core/ai/engine`. SAM 2.1
+  tiny knows where a thing ends. OWLv2 base knows where what words name is, a box
+  each, for words and the ready ones (`words.rs`).
 - `core/photos/remove`: `spot` finds dust or a wire at a tap, `fill` makes up what
   was behind a selection, `shadow` finds the
   shadow a thing throws, `Gone` is that as an edit keeps it, `behind` changes what
   is behind a subject and `alone` gives the subject by itself.
+  `clear` makes a blurred photo clearer: it measures how wide edges are spread and
+  puts the light back (Richardson 1972, Lucy 1974), never lighter or darker than the
+  photo is right beside it, and not where there is only noise. So no face is made up.
 - `core/photos/render/src/remove.rs`: the tool `remove` of the edit, its stage and
   what `photos.edit` takes. What is taken out reaches a little past the
   selection's edge, so that no outline stays.
+- `core/photos/render/src/sharper.rs`: the tool `sharper`; how blurred the photo is is
+  measured once and kept in the edit.
 - `core/photos/render/src/background.rs`: the tool `background` of the edit, and the
   cut-out.
 - `app/photos/src/photos_select.rs`: the selections of this sitting, for the window
@@ -47,7 +59,17 @@ says what is built, what was measured and what is left.
   is refused, as it would stand outside Hidden.
 - The model is fetched once the person asks for it in the tab, and opened only
   when its bytes match the hash in the code. Without it, and on phones, things
-  are told apart by colour, and words are refused and not guessed.
+  are told apart by colour, and words are refused and not guessed. The model
+  for words is four times as large and fetched by itself, from *Find*.
+- Words and the ready ones are shown selected and counted, and change nothing.
+  A tap takes one find off or puts it back. Several names go with commas.
+  The model knows English only. Words written in the photo are never read:
+  a find is named by what was asked.
+- People are asked for by four names at once (person, man, woman, child).
+  *People behind* are those less than 0.6 as high as the largest whose feet are
+  not lower in the photo; whatever is in front is then cut out of them. The
+  subject is the people in front, else the animals, else the thing that is
+  large, near the middle and surely a thing. Both are rules, not a model.
 - An edit keeps where each pixel was copied from, never a picture: 3 to 17 KB for
   a thing. An app that cannot draw the tool does not show the photo.
 
@@ -63,6 +85,8 @@ On 4 cores of a server, photos 640 wide from COCO and LVIS under CC BY.
 | Reading a photo, once | 2.7 s alone, 4 to 5 s beside other work |
 | A tap after that, mask and all | 80 to 98 ms |
 | A box | 2.4 s |
+| Reading a photo for words, once, 768 wide | 2.0 to 4.6 s |
+| Words after that | 0.05 to 0.1 s for a find, 1.2 s for 19 people |
 | Taking out a person | 0.3 s |
 | A spot | 10 to 19 ms |
 | Looking for a shadow | 3 to 40 ms |
@@ -74,12 +98,36 @@ shadow or the shade under it, in 2 something else dark (a bench by a backpack,
 the trees behind a bird). Some shadows were missed, mostly on rough ground. How
 many was not counted.
 
+Words, on things outlined by people (LVIS, and COCO for people): of 319 things
+81 % were found, 62 % of the finds were right, and a word that names nothing in
+the photo found something in 4 % of 268 cases. Of 82 people 79 % were found, 81 %
+of the finds were right. For 50 words the whole selection was 0.68 alike on
+average, 0.9 or more in 22 %. Given the right box, the outline is 0.9 or more
+alike in 55 % of 324 things and 0.75 or more in 89 %. At 960 wide words are as good
+(0.69) and take twice as long; at 640 they are worse (0.63). Grounding DINO tiny
+(0.57) and SigLIP 2 over SAM's pieces (0.32) were tried and are worse. One person
+may be found as two halves: the selection is right and the count one too high.
+The ready ones were looked at on 12 photos, not measured; the sky and people
+behind too.
+
 The spec's bar for selecting (nine of ten) is not met by this model. It was not
 measured by kind (people, hair, cars, wires, signs, pets).
 
+**Sharper** was measured on eight openly licensed photos, blurred by 1.5 to 4 pixels,
+with and without noise: how wide the blur is was found to within a fifth or so from
+2.5 pixels up, and what came out was 0.6 to 4 dB nearer to the photo as it was. Of the
+same photos unblurred seven were left alone; the eighth is a little soft by itself.
+At 1.5 pixels one of the eight was taken for clear. A photo of 12 megapixels takes
+1.1 to 1.9 s on four cores. Blur from a moving hand is not mended, and small photos
+are not made larger.
+
+No model that sharpens passed: the weights of Real-ESRGAN are BSD-3, but they were
+trained on DIV2K, which is for research only; SwinIR and Swin2SR name the same kind of
+sets. So nothing is made up, and a better tool can come as the tool's version 2.
+
 ## Left
 
-Reflections; the ready ones and words; people behind; text;
-sharper; another photo behind from the tab; a depth model; a model for large places, here and on the person's
+Reflections; text, once the reader says where its lines are; words in other languages than English; a quicker box;
+sharpening by a model; another photo behind from the tab; a depth model; a model for large places, here and on the person's
 computer; the note in an export's details; Monty. Large fills on grass are
 flatter than the grass round them.

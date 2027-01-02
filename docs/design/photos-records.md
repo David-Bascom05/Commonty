@@ -41,7 +41,7 @@ code of Photos' own.
 | `taken`, `caption`, `favourite`, `hidden`, `where` | newest | the date and its offset; the words; yes or no; a place put right |
 | `own`, `right`, `date`, `stands` | newest | what the file said before the first correction; "this date is right"; the date and the place a person said |
 | `said` | set | every date and place that was ever said: of two said apart the newer shows and the other is still here |
-| `people`, `archived`, `with`, `bare`, `import`, `copyOf`, `approved`, `series`, `collage` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
+| `people`, `archived`, `with`, `bare`, `import`, `touched`, `copyOf`, `approved`, `series`, `collage` | newest | the facts later parts of Photos know (`Item::other`), each by itself |
 | `in` | set | `library` and `kept`: see below |
 | `trashed` | newest | when it went to Trash; means something only while it is there |
 | `edits` | kept | the whole recipe. Two devices' edits at once are both there: the one shown is the same on every device, the other is offered, and a save takes the place of exactly those its maker was shown |
@@ -89,8 +89,8 @@ A device that did not know of it may write `file` meanwhile; that is not looked 
 in no view while its photo is there, and shows by itself once that is gone.
 
 **An import's photo is untouched** while no person changed it: a person's change of any
-part writes that into `import`, and an import's own changes do not, so both made apart
-leave it changed.
+part writes `touched`, edits too, and an import's own changes do not. Nothing ever takes it
+off, so both made apart leave it changed.
 
 A value this version cannot read, an entry without `file`, a later version number: the
 photo is shown as far as it reads, is not changed, and counts as needed everywhere
@@ -204,10 +204,11 @@ over the originals. Only a pass that came to its end counts as the day's.
 | A favourite on the device | 5 ms | one record written; the library in memory is in 256 parts, and a change copies one |
 | A favourite sent | 512 bytes | one field of one record |
 
-Measured at 100,000 photos on a 4-core server: first list 26 ms, a favourite 1.2 ms and
-275 bytes. The first list reads no photo's `file` but those of the month it shows: an entry
-a newer app wrote, which does not read here, counts in an older month until the library is
-read a moment later.
+Measured at 100,000 photos on a 4-core server, one photo in five with another under it:
+first list 37 ms, a favourite 1.2 ms and 275 bytes. What shows as one in the timeline
+(photos-similar.md) is in it too, from what this device last worked out. The first list
+reads no photo's `file` but those of the month it shows: an entry a newer app wrote, which
+does not read here, counts in an older month until the library is read a moment later.
 
 Records by itself, 100,000 records, measured: an edit 0.6 ms, a small change sent 258
 bytes, its first list 2 ms.

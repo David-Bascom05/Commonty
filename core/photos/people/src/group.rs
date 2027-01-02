@@ -23,12 +23,33 @@ impl Limits {
 }
 
 const JOINS: f32 = 0.35;
+
+/// So many pairs are needed to measure by; until then only what would be one person for any model is
+const PAIRS: usize = 300;
+const UNKNOWN: Limits = Limits { surely: 0.7, maybe: 0.6 };
+
+/// The limits of a model whose maker did not say them, by the person's own photos: two faces in one photo are two
+/// people, and how alike those are, in the middle and how far spread, says from where on two are one. `photos`: the
+/// numbers of each photo's clear faces
+pub fn measured<'a>(photos: impl Iterator<Item = Vec<&'a [f32]>>) -> Limits {
+    let mut like: Vec<f32> = photos.flat_map(|p| (0..p.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| dot(p[i], p[j])).collect::<Vec<_>>()).take(200_000).collect();
+    if like.len() < PAIRS {
+        return UNKNOWN;
+    }
+    let middle = |v: &mut [f32]| *v.select_nth_unstable_by(v.len() / 2, f32::total_cmp).1;
+    let mid = middle(&mut like);
+    // from the middle, so that a mirror, or a picture of somebody in the picture, counts for little
+    like.iter_mut().for_each(|l| *l = (*l - mid).abs());
+    let far = middle(&mut like) * 1.4826;
+    let (maybe, surely) = (mid + 2.3 * far, mid + 3.5 * far);
+    Limits { maybe: maybe.clamp(0.05, 0.9), surely: surely.clamp(0.1, 0.95) }
+}
 /// A face less clear than this begins no group and teaches none anything
 const CLEAR: f32 = 0.3;
 /// Years between two groups after which a likeness that is not sure is a question
 const GAP: i64 = 5;
 /// Clothes this alike are the same, and another person's this alike leave it open
-const DRESSED: f32 = 0.92;
+pub(crate) const DRESSED: f32 = 0.92;
 /// The most questions
 const MOST: usize = 200;
 

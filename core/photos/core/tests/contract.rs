@@ -207,7 +207,7 @@ fn an_edit_keeps_what_this_version_does_not_know() {
     use commonty_photos_core::recipe::{Mark, Recipe};
     let text = r##"{"turns":1,"brightness":0.1,"lens":{"k":[0.1234567891234,2.0]},
         "tools":{"exposure":{"v":1,"amount":0.5},"glow":{"v":3,"how":{"far":0.30000000000000004}}},
-        "markup":[{"kind":"sticker","at":{"x":0.5,"y":0.25},"set":"cats"},
+        "markup":[{"kind":"stamp","at":{"x":0.5,"y":0.25},"set":"cats"},
                   {"kind":"text","at":{"x":0.1,"y":0.2},"text":"hi","color":"#ffffff","size":0.05,"font":"Serif"},
                   {"kind":"rect","rect":{"x":0.1,"y":0.2,"w":0.3,"h":0.4},"color":"#ff0000","width":0.01}]}"##;
     let r: Recipe = serde_json::from_str(text).unwrap();
@@ -215,12 +215,12 @@ fn an_edit_keeps_what_this_version_does_not_know() {
     let out = serde_json::to_value(&r).unwrap();
     assert_eq!(out["lens"], serde_json::json!({ "k": [0.123456789, 2] }));
     assert_eq!(out["tools"]["glow"], serde_json::json!({ "v": 3, "how": { "far": 0.3 } }));
-    assert_eq!(out["markup"][0], serde_json::json!({ "kind": "sticker", "at": { "x": 0.5, "y": 0.25 }, "set": "cats" }));
+    assert_eq!(out["markup"][0], serde_json::json!({ "kind": "stamp", "at": { "x": 0.5, "y": 0.25 }, "set": "cats" }));
     assert_eq!(out["markup"][1]["font"], "Serif");
     assert!(matches!(r.markup[2], Mark::Rect { .. }));
     let mut newer = r.newer();
     newer.sort();
-    assert_eq!(newer, ["glow", "lens", "sticker", "text"]);
+    assert_eq!(newer, ["glow", "lens", "stamp", "text"]);
     // what is written is read as the same edit, and an entry keeps it too
     let again: Recipe = serde_json::from_str(&out.to_string()).unwrap();
     assert_eq!(again, r);
@@ -248,10 +248,40 @@ fn a_tool_is_held_to_its_limits_and_one_not_known_only_to_its_size() {
 #[test]
 fn what_is_hidden_in_a_newer_way_counts_as_hidden() {
     use commonty_photos_core::recipe::Recipe;
-    for (text, uncovers) in [(r#"{"tools":{"cover":{"v":1,"hides":true}}}"#, true), (r#"{"markup":[{"kind":"cover","hides":true}]}"#, true),
+    for (text, uncovers) in [(r#"{"tools":{"cover":{"v":1,"hides":true}}}"#, true), (r#"{"markup":[{"kind":"veil","hides":true}]}"#, true),
+        (r#"{"markup":[{"kind":"cover","rect":{"x":0,"y":0,"w":1,"h":1}}]}"#, false), (r#"{"markup":[{"kind":"blur","rect":{"x":0,"y":0,"w":1,"h":1},"size":0.02,"locked":true}]}"#, false),
         (r#"{"markup":[{"kind":"blur","rect":{"x":0,"y":0,"w":1,"h":1},"size":0.02}]}"#, false)] {
         let r: Recipe = serde_json::from_str(text).unwrap();
         r.check().unwrap();
         assert_eq!((r.blurs(), r.uncovers()), (true, uncovers), "{text}");
+    }
+}
+
+// words, stickers and covers (photos.md, Markup: the spec)
+#[test]
+fn what_is_put_on_a_photo_is_kept_as_it_came_and_one_that_does_not_read_is_refused() {
+    use commonty_photos_core::recipe::{Mark, Recipe};
+    let with = |m: serde_json::Value| serde_json::from_value::<Recipe>(serde_json::json!({ "markup": [m] }));
+    let words = serde_json::json!({ "id": "a", "kind": "words", "at": { "x": 0.5, "y": 0.4, "turn": 10 }, "text": "Hi", "size": 0.1, "font": "anton", "locked": true });
+    let r = with(words.clone()).unwrap();
+    r.check().unwrap();
+    assert!(matches!(r.markup[0], Mark::Put(_)) && r.newer().is_empty() && !r.blurs() && !r.uncovers());
+    assert_eq!(serde_json::to_value(&r).unwrap()["markup"][0], words);
+    assert_eq!(r.clone().solid(), r);
+    // an ordinary mark held where it is is no newer one
+    let held = with(serde_json::json!({ "kind": "rect", "rect": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2 }, "color": "#ff0000", "width": 0.01, "locked": true })).unwrap();
+    assert!(held.newer().is_empty() && serde_json::to_value(&held).unwrap()["markup"][0]["locked"] == true);
+    // a cover hides, and an entry has it as versions that know none draw it
+    let cover = with(serde_json::json!({ "kind": "cover", "rect": { "x": 0.25, "y": 0.5, "w": 0.5, "h": 0.25 } })).unwrap();
+    assert!(cover.blurs() && !cover.uncovers());
+    let solid = cover.solid();
+    assert!(solid.markup.len() == 1 && matches!(solid.markup[0], Mark::Pen { .. } | Mark::Rect { .. }), "{solid:?}");
+    assert_eq!(solid, with(serde_json::json!({ "kind": "blur", "rect": { "x": 0.25, "y": 0.5, "w": 0.5, "h": 0.25 }, "size": 0.01 })).unwrap().solid());
+    for bad in [serde_json::json!({ "kind": "words", "text": "no place" }), serde_json::json!({ "kind": "cover" }), serde_json::json!({ "kind": "cover", "rect": { "x": 0, "y": 0, "w": 1, "h": 1 }, "color": 3 })] {
+        assert!(with(bad.clone()).is_err(), "{bad}");
+    }
+    for bad in [serde_json::json!({ "kind": "cover", "rect": { "x": 0, "y": 0, "w": 1, "h": 1 }, "color": "red" }), serde_json::json!({ "kind": "cover", "rect": { "x": 0, "y": 0, "w": -1, "h": 1 } }),
+        serde_json::json!({ "kind": "words", "at": { "x": 1e9, "y": 0 } }), serde_json::json!({ "kind": "sticker", "at": { "x": 0, "y": 0 }, "of": "x".repeat(20 << 10) })] {
+        assert!(with(bad.clone()).is_ok_and(|r| r.check().is_err()), "{}", &bad.to_string()[..60]);
     }
 }

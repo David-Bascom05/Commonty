@@ -236,7 +236,9 @@ export function go(name, params = {}, sure = false) {
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
   const header = $("header");
-  header.hidden = screen.frame !== "app";
+  // `whole`: the window is the screen's alone, as an open photo has it
+  header.hidden = screen.frame !== "app" || Boolean(screen.whole);
+  document.documentElement.classList.toggle("whole", Boolean(screen.whole));
   if (screen.frame === "app") {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
@@ -499,27 +501,27 @@ async function agentChanged() {
   if (q?.id !== asked?.id) renderAsk(q);
 }
 // Read, and add or edit with it; the whole library, or only the albums ticked
-function photoScope(albums) {
-  const box = (of, text) => el("label", {}, el("input", of), el("span", { text }));
+function photoScope(albums, people) {
   const choice = (name, options) => el("div", { className: "ask-choice", role: "radiogroup" },
-    ...options.map(([value, label], i) => box({ type: "radio", name, value, checked: i === 0 }, label)));
+    ...options.map(([value, label], i) => el("label", {}, el("input", { type: "radio", name, value, checked: i === 0 }), el("span", { text: label }))));
   const how = choice("photos-how", [["read", "Read"], ["write", "Read and add"]]);
   // a permission of its own beside either (photos.md, photos.edit)
-  const edits = box({ type: "checkbox" }, "Edit photos");
+  const edits = el("c-check", { label: "Edit photos" });
   const where = choice("photos-where", [["all", "Whole library"], ["albums", "These albums"]]);
   const list = el("div", { className: "ask-albums", hidden: true },
-    ...albums.map((a) => box({ type: "checkbox", value: a.id }, `${a.name} (${a.count})`)));
+    ...albums.map((a) => el("label", {}, el("input", { type: "checkbox", value: a.id }), el("span", { text: `${a.name} (${a.count})` }))));
   where.addEventListener("change", () => { list.hidden = where.querySelector("input:checked").value !== "albums"; });
   if (!albums.length) where.querySelector("input[value=albums]").disabled = true;
-  const node = el("div", { className: "ask-scope" }, how, el("div", { className: "ask-choice" }, edits), where, list);
+  const names = people ? el("c-check", { label: "Names of people" }) : null;
+  const node = el("div", { className: "ask-scope" }, how, edits, where, list, names);
   return {
     node,
     value() {
-      const write = how.querySelector("input:checked").value === "write", edit = edits.firstChild.checked;
-      if (where.querySelector("input:checked").value === "all") return { write, edit };
+      const write = how.querySelector("input:checked").value === "write", edit = edits.checked, people = Boolean(names?.checked);
+      if (where.querySelector("input:checked").value === "all") return { write, edit, people };
       const picked = [...list.querySelectorAll("input:checked")].map((x) => x.value);
       if (!picked.length) { toast("Tick the albums it may use", "error"); return null; }
-      return { write, edit, albums: picked };
+      return { write, edit, albums: picked, people };
     },
   };
 }
@@ -535,7 +537,7 @@ function renderAsk(q) {
   $("agent-ask")?.remove();
   if (!q) return;
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
-  const scope = q.photos ? photoScope(q.albums ?? []) : null;
+  const scope = q.photos ? photoScope(q.albums ?? [], q.people) : null;
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;

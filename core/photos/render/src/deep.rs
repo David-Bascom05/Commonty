@@ -28,7 +28,9 @@ impl Deep {
 
     /// The same with its edits drawn, so that zoomed in it is the photo seen
     /// fitted.
-    pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> { Ok(Self::of(crate::edit::drawn(original, recipe, None)?)) }
+    pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Deep, String> { Self::edited_with(original, recipe, &commonty_photos_pieces::Bare) }
+    /// The same with what is `kept` on this device (edit.rs, `edited_with`).
+    pub fn edited_with(original: &[u8], recipe: &Recipe, kept: &dyn commonty_photos_pieces::Kept) -> Result<Deep, String> { Ok(Self::of(crate::edit::drawn_with(original, recipe, None, kept)?)) }
 
     fn of(whole: RgbImage) -> Deep {
         let mut levels = vec![whole];

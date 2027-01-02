@@ -23,9 +23,11 @@ const stands = {
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const ARCHIVED = 16; export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
+  "photos/people.js": `export const peopleIn = () => null;`,
   "photos/search.js": `export const searched = {};`,
   "photos/news.js": `export const card = () => null;`,
   "web/here.js": `export const stateOf = () => ({ state: "", pct: 0 }); export const watch = () => () => {}; export const read = async () => {};`,
+  "photos/grow.js": `export const tileAt = () => null, opens = () => {}, closes = () => {};`,
   "photos/phone.js": `export const onPhone = () => false;`,
   "collage/start.js": `export const ofAlbum = (id, name, entries) => globalThis.page.went.push(["photoCollage", { id, name, ids: entries.map((e) => e.id) }]);`,
   "photos/show.js": `export const slideshow = () => {};`,
@@ -37,7 +39,7 @@ const stands = {
 register(`data:text/javascript,${encodeURIComponent(`
   const stands = ${JSON.stringify(stands)};
   export async function resolve(spec, context, next) {
-    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one)\\.js$/.test(context.parentURL)) {
+    if (context.parentURL && /\\/screens\\/photos\\/(albums|pick|viewer|many|one|share)\\.js$/.test(context.parentURL)) {
       const whole = new URL(spec, context.parentURL).pathname;
       const key = Object.keys(stands).find((k) => whole.endsWith("/" + k));
       if (key) return { url: "data:text/javascript," + encodeURIComponent(stands[key]), shortCircuit: true };
@@ -186,7 +188,7 @@ test("a photo opened from an album stays in it: the arrows and Back", async () =
   assert.equal(shown(), "1");
   page.viewer.step(-1);
   assert.equal(shown(), "1", "nothing before its first");
-  page.viewer.actions.find((b) => b.ariaLabel === "Back").onclick();
+  page.viewer.close();
   assert.deepEqual(page.went.at(-1), ["photoAlbum", { album: "a", at: 0 }]);
 });
 

@@ -1,40 +1,51 @@
-//! Finding things in a photo with a model on this device (docs/design/
-//! photos.md, Selecting): `Model` is what photos-select calls a `Finder`. It
-//! knows where a thing ends and not what it is, so words and the ready ones
-//! are not its to answer.
+//! Finding things in a photo with models on this device (docs/design/
+//! photos.md, Selecting): `Model` is what photos-select calls a `Finder`. One
+//! model knows where a thing ends; the other what it is, for words and the
+//! ready ones, and may be missing (words.rs).
 use commonty_ai_engine::sam::{Answer, Sam, Say, Seen, MASK, SIDE};
 use commonty_photos_core::recipe::Point;
 use commonty_photos_select::{Ask, Finder, Found, Mask, Picture, Reading, Why};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
+pub mod words;
 pub use commonty_ai_engine::sam::{SHA256, SIZE, URL};
+use words::{Looked, Small, Words};
 
-pub struct Model(Sam);
+/// Opens the model of words; None while it is not here.
+pub type Opens = Box<dyn Fn() -> Option<Words> + Send + Sync>;
+
+pub struct Model(Arc<Both>);
+pub(crate) struct Both { sam: Sam, open: Opens, words: OnceLock<Option<Words>> }
 
 impl Model {
-    /// `path`: the model's file, whose hash the caller has checked.
-    pub fn open(path: &Path, threads: usize) -> Result<Model, Why> { Sam::open(path, threads).map(Model).map_err(failed) }
+    /// `path`: the model's file, whose hash the caller has checked. `words` is
+    /// asked once, when the first photo needs it.
+    pub fn open(path: &Path, threads: usize, words: Opens) -> Result<Model, Why> {
+        Ok(Model(Arc::new(Both { sam: Sam::open(path, threads).map_err(failed)?, open: words, words: OnceLock::new() })))
+    }
 }
 
 fn failed(e: commonty_ai_engine::Error) -> Why { Why::Failed(e.to_string()) }
 
-struct Read { seen: Seen, w: u32, h: u32 }
+// what the second model reads is looked at when it is first asked
+pub(crate) struct Read { model: Arc<Both>, seen: Seen, w: u32, h: u32, small: Small, looked: OnceLock<Result<Looked, Why>> }
 
 impl Finder for Model {
     fn read(&self, p: &Picture) -> Result<Box<dyn Reading>, Why> {
-        let seen = self.0.look(&square(p)).map_err(failed)?;
-        Ok(Box::new(Read { seen, w: p.w, h: p.h }))
+        let seen = self.0.sam.look(&pressed(p, SIDE, SIDE)).map_err(failed)?;
+        Ok(Box::new(Read { model: self.0.clone(), seen, w: p.w, h: p.h, small: words::small(p), looked: OnceLock::new() }))
     }
 }
 
-// The picture pressed into the model's square, in sRGB: each of its pixels the
-// mean, falling off to the sides, of what it stands for.
-fn square(p: &Picture) -> Vec<[f32; 3]> {
+// The picture pressed into so many pixels, in sRGB: each of them the mean,
+// falling off to the sides, of what it stands for.
+pub(crate) fn pressed(p: &Picture, to_w: usize, to_h: usize) -> Vec<[f32; 3]> {
     let screen = |v: f32| { let v = v.clamp(0.0, 1.0); if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 } };
-    let parts = |n: u32| -> Vec<(usize, Vec<f32>)> {
-        let k = n as f32 / SIDE as f32;
+    let parts = |n: u32, to: usize| -> Vec<(usize, Vec<f32>)> {
+        let k = n as f32 / to as f32;
         let wide = k.max(1.0);
-        (0..SIDE).map(|i| {
+        (0..to).map(|i| {
             let mid = (i as f32 + 0.5) * k;
             let (a, b) = (((mid - wide).floor().max(0.0)) as usize, ((mid + wide).ceil() as usize).min(n as usize));
             let much: Vec<f32> = (a..b).map(|x| (1.0 - ((x as f32 + 0.5 - mid) / wide).abs()).max(0.0)).collect();
@@ -43,18 +54,18 @@ fn square(p: &Picture) -> Vec<[f32; 3]> {
         }).collect()
     };
     let w = p.w as usize;
-    let (across, down) = (parts(p.w), parts(p.h));
-    let mut rows = vec![[0f32; 3]; SIDE * p.h as usize];
-    for (row, out) in p.rgb.chunks_exact(w).zip(rows.as_chunks_mut::<SIDE>().0) {
+    let (across, down) = (parts(p.w, to_w), parts(p.h, to_h));
+    let mut rows = vec![[0f32; 3]; to_w * p.h as usize];
+    for (row, out) in p.rgb.chunks_exact(w).zip(rows.chunks_exact_mut(to_w)) {
         let row: Vec<[f32; 3]> = row.iter().map(|c| c.map(screen)).collect();
         for (o, (from, much)) in out.iter_mut().zip(&across) {
             for (m, c) in much.iter().zip(&row[*from..]) { for k in 0..3 { o[k] += m * c[k]; } }
         }
     }
-    let mut all = vec![[0f32; 3]; SIDE * SIDE];
-    for (out, (from, much)) in all.as_chunks_mut::<SIDE>().0.iter_mut().zip(&down) {
+    let mut all = vec![[0f32; 3]; to_w * to_h];
+    for (out, (from, much)) in all.chunks_exact_mut(to_w).zip(&down) {
         for (i, m) in much.iter().enumerate() {
-            for (o, c) in out.iter_mut().zip(&rows[(from + i) * SIDE..]) { for k in 0..3 { o[k] += m * c[k]; } }
+            for (o, c) in out.iter_mut().zip(&rows[(from + i) * to_w..]) { for k in 0..3 { o[k] += m * c[k]; } }
         }
     }
     all
@@ -78,6 +89,11 @@ const SURE: f32 = 0.8;
 const PLACES: usize = 6;
 
 impl Read {
+    pub(crate) fn looked(&self) -> Result<(&Words, &Looked), Why> {
+        let words = self.model.words.get_or_init(|| (self.model.open)()).as_ref().ok_or(Why::NeedsModel)?;
+        Ok((words, self.looked.get_or_init(|| Looked::new(words, &self.small)).as_ref().map_err(Clone::clone)?))
+    }
+
     // as large as the photo that was read, its edge where the answer says 0
     fn found(&self, a: &Answer) -> Result<Found, Why> {
         let (w, h) = (self.w as usize, self.h as usize);
@@ -151,11 +167,14 @@ impl Reading for Read {
             Ask::Point(p) => self.point(p)?,
             Ask::Circle(line) => self.circle(line)?,
             Ask::Box(r) => self.boxed(r)?,
-            Ask::Ready(_) | Ask::Words(_) => return Err(Why::NeedsModel),
+            Ask::Ready(r) => return self.ready(r),
+            Ask::Words(w) => return self.words(w),
             Ask::Outline(_) | Ask::Brush { .. } => return Err(Why::Bad("selection")),
         };
         all.iter().map(|a| self.found(a)).collect()
     }
+
+    fn ahead(&self) { let _ = self.looked(); }
 
     fn mend(&self, now: &Mask, places: &[(Point, bool)]) -> Result<Option<Mask>, Why> {
         if now.size() != (self.w, self.h) { return Err(Why::Bad("mask's size")); }

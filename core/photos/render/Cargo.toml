@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 commonty-photos-core = { path = "../core" }
 commonty-fonts = { path = "../../fonts" }
+commonty-photos-pieces = { path = "../pieces" }
 commonty-photos-remove = { path = "../remove" }
 commonty-photos-select = { path = "../select" }
 commonty-photos-types = { path = "../types" }

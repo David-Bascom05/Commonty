@@ -180,9 +180,10 @@ mod tests {
     fn a_flag_and_how_sure_the_date_is_never_read_as_each_other() {
         let all: Vec<Entry> = (0..7u8).flat_map(|s| [0, ARCHIVED, FAVOURITE | SCREENSHOT | HAS_PLACE | EDITED | ARCHIVED].map(|flags| (s, flags)))
             .enumerate().map(|(i, (s, flags))| Entry { flags, sure: Sure::from(s), ..e(i as u8, 1_796_200_000) }).collect();
-        let mut read: Vec<Entry> = build(&all).1.iter().flat_map(|(_, s)| read_shard(s).unwrap()).collect();
-        read.sort_by_key(|e| e.id);
-        assert_eq!(read, all);
+        // (they stand in the order of days, over more than one heading)
+        let mut back: Vec<_> = build(&all).1.iter().flat_map(|s| read_shard(&s.1).unwrap()).collect();
+        back.sort_by_key(|e| e.id);
+        assert_eq!(back, all);
     }
 
     #[test]

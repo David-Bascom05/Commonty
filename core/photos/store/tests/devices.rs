@@ -600,7 +600,7 @@ fn facts_set_apart_are_both_there_and_one_not_known_is_refused() {
     let mut w = world();
     let id = w.id;
     let known = [("people", json!(["Ana"])), ("archived", json!(true)), ("with", json!({ "of": hex::encode(w.other), "as": "motion" })), ("bare", json!(true)),
-        ("import", json!({ "export": "x", "at": 5 })), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "right": true }))];
+        ("import", json!("x")), ("touched", json!(true)), ("copyOf", json!(hex::encode(w.other))), ("approved", json!({ "at": 1, "for": [] })), ("dates", json!({ "right": true }))];
     for (n, (name, v)) in known.iter().enumerate() { fact(&mut w, n % 2, &id, name, Some(v.clone())).unwrap(); }
     w.change(0, T, |l, id| l.favourite(id, true)).unwrap();
     w.sync();
@@ -809,10 +809,11 @@ fn an_undone_date_is_undone_on_every_device() {
 // device: an import that runs again on another one does not know better
 #[test]
 fn what_a_person_changed_of_an_import_is_changed_on_every_device() {
-    use commonty_photos_core::facts::{Facts, Import};
+    use commonty_photos_core::facts::Facts;
     let mut w = world();
     let id = w.id;
-    w.change(0, T, |l, id| { let f = Facts { import: Some(Import { export: "x".into(), at: 0 }), ..l.get(id).unwrap().facts() }; l.set_facts(id, &f) }).unwrap();
+    let (b, p) = &mut w.devices[0];
+    p.change_own(b, &id, T, |l| { let f = Facts { import: Some("x".into()), ..l.get(&id).unwrap().facts() }; l.set_facts(&id, &f) }).unwrap();
     w.sync();
     w.both(|l| assert!(l.get(&id).unwrap().untouched()));
     let (b, p) = &mut w.devices[1];
@@ -824,4 +825,20 @@ fn what_a_person_changed_of_an_import_is_changed_on_every_device() {
     p.change_own(b, &id, T, |l| l.favourite(&id, true)).unwrap();
     w.sync();
     w.both(|l| { let i = l.get(&id).unwrap(); assert!(!i.untouched() && i.favourite && i.hidden && i.caption.is_some()); });
+}
+
+// Otherwise: an import hides again a photo its person edited, once the edits
+// were taken off
+#[test]
+fn an_import_edited_and_put_back_is_one_a_person_changed() {
+    use commonty_photos_core::facts::Facts;
+    let mut w = world();
+    let id = w.id;
+    let (b, p) = &mut w.devices[0];
+    p.change_own(b, &id, T, |l| { let f = Facts { import: Some("x".into()), ..l.get(&id).unwrap().facts() }; l.set_facts(&id, &f) }).unwrap();
+    p.edit(b, &id, T, Some(commonty_photos_core::recipe::Recipe { turns: 1, ..Default::default() })).unwrap();
+    p.edit(b, &id, T, None).unwrap();
+    assert!(p.library().get(&id).unwrap().edits.is_none() && !p.library().get(&id).unwrap().untouched());
+    w.sync();
+    w.both(|l| assert!(!l.get(&id).unwrap().untouched()));
 }

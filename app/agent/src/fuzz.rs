@@ -139,11 +139,14 @@ const REQUESTS: &[&str] = &[
     r#"{"do":"photos.looks"}"#,
     r#"{"do":"photos.looks","change":{"delete":{"look":"Sun"}}}"#,
     r#"{"do":"photos.edit","id":"0000000000000000000000000000000000000000000000000000000000000000","adjust":{"exposure":1}}"#,
+    r##"{"do":"photos.cutout","id":"0000000000000000000000000000000000000000000000000000000000000000","selection":"00000000000000000000000000000000","outline":"#FFFFFF"}"##,
     r#"{"do":"photos.select","id":"0000000000000000000000000000000000000000000000000000000000000000","point":{"x":0.5,"y":0.5}}"#,
     r#"{"do":"photos.video","from":"2026-06-01","to":"2026-08-31","title":"Summer","size":0}"#,
     r#"{"do":"photos.memories","from":"2026-06-01","to":"2026-08-31"}"#,
     r#"{"do":"photos.collages","of":"00000000000000000000000000000000","as":"png","page":1}"#,
     r#"{"do":"photos.collage","ids":["0000000000000000000000000000000000000000000000000000000000000000"],"template":"birthday","size":"a4"}"#,
+    r#"{"do":"photos.faces","id":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+    r#"{"do":"find","app":"photos","words":"dog","chips":[{"kind":"year","value":"2024"}],"limit":5}"#,
     r#"{"do":"photos.trash","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"photos.restore","ids":["0000000000000000000000000000000000000000000000000000000000000000"]}"#,
     r#"{"do":"photos.favourite","ids":["0000000000000000000000000000000000000000000000000000000000000000"],"on":true}"#,
@@ -154,8 +157,10 @@ const REQUESTS: &[&str] = &[
 ];
 
 fn service_of(request: &str) -> &str {
-    let start = request.find(r#""do":""#).unwrap() + 6;
-    request[start..].split('.').next().unwrap()
+    // a search names its service as its app
+    let (name, end) = if request.contains(r#""do":"find""#) { (r#""app":""#, '"') } else { (r#""do":""#, '.') };
+    let start = request.find(name).unwrap() + name.len();
+    request[start..].split(end).next().unwrap()
 }
 
 fn frame(kind: u8, bytes: &[u8]) -> Vec<u8> {

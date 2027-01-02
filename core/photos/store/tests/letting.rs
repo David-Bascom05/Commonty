@@ -494,7 +494,7 @@ fn a_copy_keeps_its_originals_bytes_until_it_has_its_own() {
     assert_eq!(daily(&one, &b, T, 60).0, 0, "the copy is drawn from it");
     two.refresh(&b).unwrap();
     let (shared, now) = (commonty_photos_store::Shared::new(one.p.clone()), T + 60 * DAY);
-    assert_eq!(commonty_photos_store::copies::write_out_all(&shared, &b, now), 1);
+    assert_eq!(commonty_photos_store::copies::write_out_all(&shared, &b, &commonty_photos_pieces::Bare, now), 1);
     // away, the other device reads the date in the file it still has
     two.p.change_own(&b, &copy, now, |l| l.redate(&copy, Some((T - 5 * DAY, None))).map(drop)).unwrap();
     for p in [&mut one, &mut two] { p.refresh(&b).unwrap(); }

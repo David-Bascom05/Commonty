@@ -171,9 +171,43 @@ copied from a photo.
   lines by place, fuller places, eyes and teeth, a tap on a spot, the concealer
   brush, the brush that holds a place, and what Auto sets.
 
-Not yet: the tab, `photos.faces`, `photos.edit` and the command line; brows, lips,
-hair, makeup; shape; video. Hairs on arms and legs, and mended makeup, come with
-hair and makeup.
+- **The tab** (`app/web/screens/photos/portrait.js`): who is in the photo by their
+  faces, or everyone; a group, one of its sliders, left or right where there are two;
+  Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
+  a face picks it.
+- **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
+
+Not yet: brows, lips, hair, makeup; shape; video. Hairs on arms and legs, and
+mended makeup, come with hair and makeup. A person's own settings saved and used
+on other photos come with the makeup looks, as one list.
+
+## Finding, in the app
+
+`app/photos/src/photos_portrait.rs`. The models are fetched once (31 MB), by a press
+in the tab. Nobody is looked for until the tab, `photos.faces` or `photos.edit`
+asks. What was found is in memory for the last two photos asked about: it goes as
+the editor leaves the photo, as Hidden closes and as the app locks. It is stored
+only inside an edit that is saved. An edit keeps whom it has: they are not looked
+for again, on any device.
+
+## For agents
+
+```
+photos.faces { id } -> { people: [{ person, face: { x, y, w, h }, body: { x, y, w, h } }] }
+photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, skin?: { smooth: 30 }, eyes?: { under: { left: 20 } },
+               spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }] }, { hold: [{ r, at }] }] }
+```
+
+People are numbered from the left. Places are fractions of the photo as taken;
+`r` of its width. What is not named stays; a slider at 0 or null is taken off; a
+list takes the place of the one there. The answer has what each person is set to,
+without what was found of them. On the command line each group is an option, as
+names repeat between groups (`--eyes light=20`); `--smooth 30` is the skin's.
+
+Each threat's test: what was found is stored only in the photo's own records and
+goes with it, and Hidden photos are looked at by no program and by the editor only
+while Hidden is open (`app/photos/src/e2e_portrait.rs`); a model with other bytes is
+not kept (`photos_portrait.rs`) and not read (`core/photos/portrait/tests/models.rs`).
 
 ## How it is drawn
 

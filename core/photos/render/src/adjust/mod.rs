@@ -2,7 +2,8 @@
 //! time and in one pass: haze, temperature, tint and exposure as light; then
 //! the surroundings' light by Highlights and Shadows, and what stands out of
 //! it by Clarity; then the whole photo's by Contrast, Whites, Blacks and the
-//! curves; then colour, in Ottosson's OKLab: the mixer, Vibrance, Saturation.
+//! curve of light; then colour, in Ottosson's OKLab: the mixer, Vibrance,
+//! Saturation; and last the curves of red, green and blue.
 //! Nothing is cut off. What is asked of a place's surroundings or of the
 //! photo as a whole is measured on the whole photo at one size (`See::small`).
 pub mod around;
@@ -183,7 +184,7 @@ impl Colour {
 /// Haze between the camera and what it saw, which adds light of its own
 /// colour and takes away of the rest: one amount for the whole photo, as one
 /// for each place makes light edges round what is near.
-struct Haze { air: [f32; 3], times: f32 }
+struct Haze { air: [f32; 3], times: f32, more: f32 }
 impl Haze {
     fn of(small: &Picture, much: f32) -> Self {
         // the haze's own light: the mean of the twentieth with the most light
@@ -195,13 +196,26 @@ impl Haze {
         let mut air = [0f32; 3];
         for i in by.iter().take(few) { for (a, p) in air.iter_mut().zip(small.px[*i as usize]) { *a += p / few as f32; } }
         let air = air.map(|v| v.max(0.05));
-        if much < 0.0 { return Self { air, times: 1.0 + 0.6 * much }; }
+        if much < 0.0 { return Self { air, times: 1.0 + 0.6 * much, more: 0.0 }; }
         // what is darkest in the photo would be black without it
         let mut part: Vec<f32> = small.px.iter().map(|p| (0..3).map(|k| p[k] / air[k]).fold(f32::INFINITY, f32::min).clamp(0.0, 1.0)).collect();
         let at = part.len() / 50;
         let veil = if part.is_empty() { 0.0 } else { *part.select_nth_unstable_by(at, f32::total_cmp).1 };
-        // (a little where there is none: it is asked for)
-        Self { air, times: 1.0 / (1.0 - much * veil.clamp(0.12, 0.8)) }
+        // a little where there is none, as it is asked for: `more`, which takes
+        // no dark place to black
+        const LEAST: f32 = 0.12;
+        Self { air, times: 1.0 / (1.0 - much * veil.min(0.8)), more: much * (LEAST - veil).max(0.0) / (1.0 - much * LEAST) }
+    }
+    #[inline(always)]
+    fn row(&self, px: &mut Piece) {
+        for (c, air) in px.iter_mut().zip(self.air) { for v in c { *v = (*v - air) * self.times + air; } }
+        if self.more <= 0.0 { return; }
+        let a = self.more;
+        // of what is near black no more than half
+        for (c, air) in px.iter_mut().zip(self.air) { for v in c {
+            let x = *v / air;
+            *v *= 1.0 - a * (1.0 - x) / (x.max(0.0) + 2.0 * a) * if x < 0.0 { 0.0 } else { 1.0 };
+        } }
     }
 }
 
@@ -241,7 +255,9 @@ impl Shares {
 /// The surroundings measured last, and of what: most sliders do not change
 /// them, so they are not measured again while one of those is moved.
 #[derive(Default)]
-pub struct Kept(Mutex<Option<([f32; 4], Arc<(Around, f64)>)>>);
+pub struct Kept(Mutex<Option<Measured>>);
+// by which settings, and what it was
+type Measured = ([f32; 4], Arc<(Around, f64)>);
 impl Kept {
     fn or(&self, of: [f32; 4], measure: impl FnOnce() -> (Around, f64)) -> Arc<(Around, f64)> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -303,9 +319,7 @@ impl Adjust {
     /// the two numbers of its surroundings at each place.
     #[inline(always)]
     fn line(&self, around: &[Row; 2], px: &mut Piece) {
-        if let Some(h) = &self.haze {
-            for (c, air) in px.iter_mut().zip(h.air) { for v in c { *v = (*v - air) * h.times + air; } }
-        }
+        if let Some(h) = &self.haze { h.row(px); }
         if let Some(m) = &self.white { all(px, |p| through(m, p)); }
         if self.around.is_some() {
             let mut l = light_of(px);
@@ -333,10 +347,11 @@ impl Adjust {
             }
             for c in px.iter_mut() { for ((v, k), rest) in c.iter_mut().zip(&k).zip(&rest) { *v = *v * k + rest; } }
         }
+        if let Some(c) = &self.colour { c.row(px); }
+        // (after the colour, so that a photo in grey can be toned)
         if let Some(t) = &self.each {
             for (c, t) in px.iter_mut().zip(t) { let to = t.row(c); for (v, to) in c.iter_mut().zip(&to) { *v = to + v.min(0.0); } }
         }
-        if let Some(c) = &self.colour { c.row(px); }
     }
 
     fn places(&self, w: usize, h: usize) -> Places {
@@ -364,6 +379,32 @@ impl Adjust {
         let (w, h) = (p.width as usize, p.height as usize);
         let at = self.places(w, h);
         rows(&mut p.px, w, |y, part| self.pieces(&at, w, y, part, |_, px| px.first().copied(), |px, out| for (i, o) in out.iter_mut().enumerate() { *o = [px[0][i], px[1][i], px[2][i]]; }));
+    }
+
+    /// The same where a mask is, by how much it is there: `much` has it for
+    /// so many pixels from one on.
+    pub fn over(&self, p: &mut Picture, much: impl Fn(usize, &mut [f32]) + Sync) {
+        let (w, h) = (p.width as usize, p.height as usize);
+        let at = self.places(w, h);
+        rows(&mut p.px, w, |y, part| {
+            let (mut px, mut around, mut k, mut row) = ([[0.0; PIECE]; 3], [[0.0; PIECE]; 2], [0.0; PIECE], Vec::new());
+            for (i, line) in part.chunks_exact_mut(w).enumerate() {
+                row.clear();
+                for (j, out) in line.chunks_mut(PIECE).enumerate() {
+                    let k = &mut k[..out.len()];
+                    much((y + i) * w + j * PIECE, k);
+                    // (most of a photo is outside most masks)
+                    if k.iter().all(|k| *k <= 0.0) { continue; }
+                    for (x, p) in out.iter().enumerate() { [px[0][x], px[1][x], px[2][x]] = *p; }
+                    if let Some(n) = &self.around {
+                        if row.is_empty() { at.row(&n.0, y + i, &mut row); }
+                        at.piece(&row, j * PIECE, &mut around);
+                    }
+                    self.line(&around, &mut px);
+                    for (i, (o, k)) in out.iter_mut().zip(&*k).enumerate() { for c in 0..3 { o[c] += (px[c][i] - o[c]) * k; } }
+                }
+            }
+        });
     }
 
     /// `p` drawn straight to what a screen shows, without a copy of it between.
@@ -421,7 +462,11 @@ mod tests {
         let lum = |p: [f64; 3]| 0.262_700_2 * p[0] + 0.677_998_07 * p[1] + 0.059_301_715 * p[2];
         let d = |v: f32| f64::from(v);
         let mut p = p;
-        if let Some(h) = &a.haze { p = [0, 1, 2].map(|k| (p[k] - d(h.air[k])) * d(h.times) + d(h.air[k])); }
+        if let Some(h) = &a.haze { 
+            p = [0, 1, 2].map(|k| (p[k] - d(h.air[k])) * d(h.times) + d(h.air[k]));
+            let a = d(h.more);
+            if a > 0.0 { p = [0, 1, 2].map(|k| { let x = p[k] / d(h.air[k]); if x < 0.0 { p[k] } else { p[k] * (1.0 - a * (1.0 - x) / (x + 2.0 * a)) } }); }
+        }
         p = by(&white(s.temperature, s.tint), p).map(|v| v * d(s.exposure).exp2());
         if a.around.is_some() {
             let l = lum(p).max(0.0).cbrt();
@@ -440,8 +485,8 @@ mod tests {
             let k = (to / was.max(1e-5)).clamp(-16.0, 16.0);
             p = p.map(|v| v * k + to - was.max(0.0) * k);
         }
-        if let Some(c) = s.curves.as_ref().filter(|_| a.each.is_some()) { p = [0, 1, 2].map(|k| light(tone::Points::new(&c.each[k]).at(level(p[k].max(0.0)))) + p[k].min(0.0)); }
-        if a.colour.is_none() { return p; }
+        let each = |p: [f64; 3]| s.curves.as_ref().filter(|_| a.each.is_some()).map_or(p, |c| [0, 1, 2].map(|k| light(tone::Points::new(&c.each[k]).at(level(p[k].max(0.0)))) + p[k].min(0.0)));
+        if a.colour.is_none() { return each(p); }
         let [mut l, mut x, mut y] = by(&LAB, by(&times(&LMS, &NARROW), p).map(f64::cbrt));
         let sm = |a: f64, b: f64, v: f64| { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
         if let Some(m) = &s.mixer {
@@ -458,7 +503,7 @@ mod tests {
         let c = x.hypot(y);
         let skin = sm(0.9, 0.98, (x * 0.642_8 + y * 0.766) / (c + 1e-9)) * sm(0.0, 0.03, c);
         let k = (1.0 + d(s.saturation)) * (1.0 + d(s.vibrance) * (1.0 - sm(0.03, 0.3, c)) * if s.vibrance > 0.0 { 0.9 - 0.45 * skin } else { 0.8 });
-        by(&times(&WIDE, &crate::light::inverse(LMS)), by(&crate::light::inverse(LAB), [l, x * k, y * k]).map(|v| v * v * v))
+        each(by(&times(&WIDE, &crate::light::inverse(LMS)), by(&crate::light::inverse(LAB), [l, x * k, y * k]).map(|v| v * v * v)))
     }
 
     // every level of a colour against many of the others', under edits up to

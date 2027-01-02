@@ -54,7 +54,7 @@ with 20,000 made-up photos.
   its own file, with `addAct` in `acts.js`: a title, an icon, the views it is
   for, the fewest and the most photos, and what it does. It is under More; one
   that asks for it has a button of its own on a computer.
-- Built, but for Share.
+- Built.
 - Deleting chosen photos for good is not here: the store deletes what has
   expired or all of Trash, and that is not changed for this.
 
@@ -67,6 +67,36 @@ with 20,000 made-up photos.
 - `onShown` tells which photo is shown, and `drawAgain(id)` has it read and
   drawn again. Words being written in its caption are kept first.
 - Built.
+
+**Looking at one photo** (photos.md has the whole of it)
+
+- The photo has the whole window. Over it: Back, its day and time and the town;
+  Share, heart, Edit, Details, Trash, More. On a phone those six are at the
+  foot, under the thumb. Add to album, Download, Keep on this device, Hide and
+  what other parts add are under More; on a computer some of those have a
+  button of their own.
+- All of it goes after two seconds without movement, + and - too, zoomed or
+  not. It stays while the mouse or the keyboard is on a button, or a menu is
+  open. A move, a key, or a tap brings it back; that tap presses nothing.
+- Not seen, the buttons are still there for a screen reader.
+- Fingers have no arrows and no + and -.
+- A screen says `whole: true` to have the window without the header (app.js).
+- A finger sideways draws the photo with it, the one beside it next to it; a
+  third of the way, or a throw, goes on, less goes back, and the last one is
+  held (`follow.js`). Down makes it smaller and closes; up brings the details,
+  and down from there the photo first. Two taps zoom to that place and back.
+  While zoomed a finger moves the photo. Over a video too, but not over its
+  controls at the foot.
+- Each has a key and a button: arrows, Escape and Back, `i` and Details; + - 0.
+  The buttons for zooming are a computer's: a phone has two taps and two
+  fingers.
+- It opens out of its tile and closes back into it, 150 ms, sharp from the
+  first frame (`grow.js`). Where its tile is not in sight it fades.
+- Less movement, when the system asks for it: the same is done and nothing
+  slides, grows or follows.
+- The ones beside it are decoded ahead on both sides, five in the way last
+  gone, within a limit in bytes that depends on the device's memory.
+- Not yet: the strip of small photos, and shared albums in this viewer.
 
 **Where one is in time**
 
@@ -114,7 +144,11 @@ with 20,000 made-up photos.
   runs. How long Trash keeps photos is set in Trash.
 - Share, first in the viewer and in the selecting head: a family's or a
   friend's shared album, new or there already. Links and Android's own sheet
-  add their rows to the same list.
+  add their rows to the same list, with `addWay` in `share.js`. An album made
+  for it takes the name typed. Undo takes out what was not there before.
+- Trash says on each photo how many days it has left: `left`, from the store's
+  own time for it.
+- Built.
 
 ## What a program may ask
 

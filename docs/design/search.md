@@ -22,8 +22,8 @@ library's records are in memory too.
 
 ## One search: the spec
 
-Decided with David 2027-01-01, not built. Today Home looks through the apps one
-by one and lists what each says, and most apps have a search of their own.
+Decided with David 2027-01-01. What is built is under One way in for apps. Before it Home looked through the apps one
+by one and listed what each says, and most apps have a search of their own.
 
 - **There is one search**, the field in the header, the same in every app and on Home. It
   looks through everything the person has.
@@ -53,6 +53,46 @@ by one and lists what each says, and most apps have a search of their own.
 Tests: each provider is held to one set of checks (order, limits, nothing hidden,
 ending when a newer key comes); the chip begins right in each app; taking it off
 keeps the words.
+
+## One way in for apps
+
+Built for Photos, Files and Mail. The header's chips, results as one types and
+the index of pictures are not.
+
+- An app gives a `Finder` (`app/device/src/find.rs`, `hooks::Service::finder`):
+  one function, from words and chips to ranked results, the chips that narrow
+  them, how many there are, and the page that opens each. `find::apps` lists
+  every app that has one and is on, so a new app is found as soon as it has one.
+- The window asks with the command `find`, one call for each app and space: a
+  slow app holds up no other. What an app finds is what is on this device. No
+  box is asked, so it is the same without a network, and nobody learns of it. A mail
+  whose text is not known here is found by what the list says of it.
+- Results are in three kinds, in this order: by name and what is known of a thing
+  (a day, a place), by what it says, by what it looks like. Within a kind the
+  app's own order stands.
+- A search has the name of who asks and a number. One with a greater number ends
+  those before it; the app looks for that between its steps. A lock ends them all.
+- A chip has a kind, a value and, where the app knows it, how many results it leaves.
+  Photos: place, album, year and kind. Files: kind and folder. Mail: the sender, and with a
+  file. A chip of another app's kind finds nothing.
+- For programs: `find { app, words, chips, limit }` (`find::for_program`, cli.md), one
+  app at a time, each with the permission for that app. `commonty find "dog" --in photos,files`
+  asks them one after the other. A program that was given some albums searches
+  those alone. Passwords is never searched for a program.
+- An app that panics at a search is left out with an error, and the others answer.
+
+`find::held_to` is the set of checks for every app's finder, run in the app's own tests:
+the limit, the order, each result once, chips that leave what they say, nothing that is
+hidden, and ending when a newer one is asked.
+
+| Threat | What stops it | Test |
+|---|---|---|
+| A hidden or deleted photo is found, or counted | Photos' timeline decides, as on its pages | `photos_hidden_and_trash_are_never_found` (`app/photos`) |
+| A search tells a box what is looked for | a message that is not here is not fetched for it | `the_one_search_finds_mail_here_and_asks_no_box` (`app/mail`) |
+| A program finds more than it was given | the finder itself keeps to the program's albums | `photos_hidden_and_trash_are_never_found` (`app/photos`), `photos_requests_are_checked` (`app/agent`) |
+| An app's own files show among the person's | the list of the person's files decides | `files_are_found_by_name_then_by_what_they_say_and_narrowed` (`app/files`) |
+| An app that is off is searched | it is refused before it is asked | `an_app_that_is_off_is_not_searched` (`app/device`) |
+| One bad or slow app stops the search | each is asked by itself, a panic is caught | `an_app_that_panics_is_left_out_and_a_slow_one_ends_at_a_newer_key_and_at_the_lock` |
 
 ## The index
 

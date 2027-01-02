@@ -2,6 +2,7 @@
 //! the tables, how a fact is written, and the library read from them. Each
 //! fact is a field of its own, so what two devices changed apart is joined by
 //! the records and by nothing here.
+use commonty_photos_core::closed::Closed;
 use commonty_photos_core::dates::{self, Before, Date, Dates};
 use commonty_photos_core::facts;
 use commonty_photos_core::library::{Album, Details, Item, Library, Place, View};
@@ -12,7 +13,7 @@ use commonty_records_store::app::{members, position, Bytes, Db, Edit, Indexes, K
 use commonty_records_store::home::App;
 use rayon::prelude::*;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// The name Photos has among the apps that keep records
@@ -33,9 +34,11 @@ const WHERE: Latest = Latest::new("where");
 // what is known of a photo beyond the first form (`Item::other`), each a field
 // of its own, so that two devices that change different ones both win. A name
 // that is not here is not written, and said: one more fact is one more line
-const FACTS: [Latest; 9] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new("import"), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series"), Latest::new("collage")];
+const FACTS: [Latest; 10] = [Latest::new("people"), Latest::new(ARCHIVED), Latest::new(WITH), Latest::new("bare"), Latest::new(IMPORT), Latest::new(TOUCHED), Latest::new("copyOf"), Latest::new("approved"), Latest::new("series"), Latest::new("collage")];
 const ARCHIVED: &str = "archived";
 const WITH: &str = "with";
+const IMPORT: &str = "import";
+const TOUCHED: &str = "touched";
 // what a person said of when and where it was taken (`Item::dates`): a date said
 // on one device and a place on another are both there, and of two dates the one
 // that gives way is still among what was said
@@ -371,30 +374,78 @@ pub(crate) fn stands_at(i: &Item) -> (u32, u8) { dates::stands(&dates::date(i)) 
 /// in the view, and then the photos of that month alone. One that does not
 /// read is not shown; in an older month it counts until the library is read,
 /// as reading every photo's file here would double what the first screen takes
-fn first(db: &Db, view: View, open: bool) -> (Vec<Stand>, Vec<Item>) {
+fn first(db: &Db, view: View, open: bool, closed: impl FnOnce() -> Arc<Closed> + Send) -> First {
     if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Default::default(); }
     struct Mini { stands: Option<(u32, u8)>, part_of: Option<RecordId> }
     let of = [TAKEN.name(), FAVOURITE.name(), HIDDEN.name(), GONE.name(), IN.name(), OWN.name(), DATE.name(), ARCHIVED, WITH];
-    let all = db.rows(&ENTRIES, &of, |_, v| {
+    // (read from the disk meanwhile)
+    let (all, closed) = rayon::join(|| db.rows(&ENTRIES, &of, |_, v| {
         let state = Holds::of(&mut members(v[4])).state(!v[3].is_empty());
         if state == State::Gone { return None; }
         let (favourite, hidden, archived) = (!given(v[1]).is_empty(), !given(v[2]).is_empty(), to_fact(given(v[7])) == Some(Value::Bool(true)));
         let shown = (open || !hidden) && view.holds(hidden, favourite, state == State::Trash, archived);
         let part_of = Some(given(v[8])).filter(|w| !w.is_empty()).and_then(to_fact).and_then(|w| facts::part_of(&w)).map(|id| record(&id));
         Some(Mini { stands: shown.then(|| dates::stands(&to_date(v[0], v[5], v[6]))), part_of })
-    });
+    }), || if view == View::Timeline { closed() } else { Arc::default() });
     // one shown as part of another is in no view
     let at = |r: &RecordId| all.binary_search_by(|(x, _)| x.cmp(r)).ok().map(|n| &all[n].1);
     let part = |r: &RecordId, m: &Mini| m.part_of.is_some_and(|l| l != *r && at(&l).is_some_and(|l| l.part_of.is_none()));
-    let shown = || all.iter().filter_map(|(r, m)| m.stands.filter(|_| !part(r, m)).map(|s| (r, s)));
+    // nor one under another that is (closed.rs)
+    let as_one = if closed.is_empty() { Vec::new() } else { grouped(&closed, &all.iter().map(|(r, _)| r).collect::<Vec<_>>()) };
+    let there = |n: usize| all[n].1.stands.filter(|_| !part(&all[n].0, &all[n].1));
+    let mut under = vec![false; if as_one.is_empty() { 0 } else { all.len() }];
+    for (top, _, of) in &as_one { if there(*top).is_some() { for (_, n) in of { under[*n] = n != top; } } }
+    let shown = || (0..all.len()).filter(|n| !under.get(*n).is_some_and(|u| *u)).filter_map(|n| Some((&all[n].0, there(n)?)));
     let mut stand = stands(shown().map(|(_, s)| s));
     while let Some(((newest, _), _)) = stand.first().copied() {
         let items = month(db, all.len(), shown().filter(|(_, s)| s.0 == newest).map(|(r, _)| *r).collect());
         stand.retain(|((m, _), _)| *m != newest);
         if items.is_empty() { continue; }
-        return (stands(items.iter().map(stands_at)).into_iter().chain(stand).collect(), items);
+        let (mut counts, mut shows_for) = (BTreeMap::new(), HashMap::new());
+        for (top, id, of) in &as_one {
+            let Some((month, _)) = all[*top].1.stands else { continue };
+            let of: Vec<Id> = of.iter().filter(|(_, n)| all[*n].1.stands.is_some()).map(|(i, _)| **i).collect();
+            if of.len() < 2 { continue; }
+            *counts.entry(month).or_default() += of.len() as u32 - 1;
+            if month == newest { shows_for.insert(**id, of); }
+        }
+        return First { stand: stands(items.iter().map(stands_at)).into_iter().chain(stand).collect(), newest: items, under: counts, shows_for };
     }
     Default::default()
+}
+
+// each group with the place of those that are there, the one on top first: in
+// one pass over `all`, whose ids are in order
+fn grouped<'a>(closed: &'a Closed, all: &[&RecordId]) -> Vec<(usize, &'a Id, Vec<(&'a Id, usize)>)> {
+    let tops: Vec<&Id> = closed.tops().collect();
+    let mut who: Vec<(RecordId, usize, usize)> = tops.iter().enumerate().flat_map(|(g, t)| closed.of(t).into_iter().flatten().enumerate().map(move |(n, i)| (record(i), g, n))).collect();
+    who.sort_unstable();
+    let mut at: Vec<Vec<(usize, usize)>> = vec![Vec::new(); tops.len()];
+    let mut all = all.iter().enumerate().peekable();
+    for (r, g, n) in who {
+        while all.next_if(|(_, a)| ***a < r).is_some() {}
+        if let Some((place, _)) = all.peek().filter(|(_, a)| ***a == r) { at[g].push((n, *place)); }
+    }
+    at.into_iter().zip(tops).filter_map(|(mut of, top)| {
+        of.sort_unstable();
+        let ids = closed.of(top)?;
+        let of: Vec<(&Id, usize)> = of.into_iter().map(|(n, place)| (&ids[n], place)).collect();
+        Some((of.iter().find(|(i, _)| *i == top)?.1, top, of))
+    }).collect()
+}
+
+/// What the first screen shows
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct First {
+    /// how many photos stand under each heading and day, in the grid's order
+    pub stand: Vec<Stand>,
+    /// the newest month's photos
+    pub newest: Vec<Item>,
+    /// how many more others show for, by heading (`Photos::under`)
+    pub under: BTreeMap<u32, u32>,
+    /// of the newest month's, those each that shows for others has under it,
+    /// itself among them (`Photos::shows_for`)
+    pub shows_for: HashMap<Id, Vec<Id>>,
 }
 
 // these photos of `all`, newest first, without those that do not read
@@ -470,7 +521,7 @@ const GONE_FOR_GOOD: &str = "no such photo";
 
 impl Facts {
     pub(crate) fn library(&self) -> Result<Read, String> { self.read(library) }
-    pub(crate) fn first(&self, view: View, open: bool) -> Result<(Vec<Stand>, Vec<Item>), String> { self.read(|db| first(db, view, open)) }
+    pub(crate) fn first(&self, view: View, open: bool, closed: impl FnOnce() -> Arc<Closed> + Send) -> Result<First, String> { self.read(|db| first(db, view, open, closed)) }
     pub(crate) fn turn(&self) -> Result<u64, String> { self.read(Db::turn) }
 
     /// New entries, all of them or none. One that is there already, by an id
@@ -658,7 +709,12 @@ impl Facts {
             // another device's came since it was looked at
             let now = Edits::of(e.kept(r, EDITS), Vec::new())?;
             if now.edits != has.edits || !now.unseen(&has.unseen(&[])).is_empty() { return Ok(false); }
-            if now.edits.as_ref() != to || !now.apart.is_empty() { e.put(r, EDITS, &text); }
+            if now.edits.as_ref() != to || !now.apart.is_empty() {
+                e.put(r, EDITS, &text);
+                // a person's (`Item::touch`): edits taken off again, it still is one they changed
+                let has = |f: &'static str| e.bytes(r, Latest::new(f)).is_some_and(|b| !given(&b).is_empty());
+                if has(IMPORT) && !has(TOUCHED) { e.put(r, Latest::new(TOUCHED), "true"); }
+            }
             Ok(true)
         })??;
         if !wrote {

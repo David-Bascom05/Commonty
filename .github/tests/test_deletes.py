@@ -314,6 +314,11 @@ MAY = {
     },
     "core/photos/store/src/library/collages/leaving.rs": {"its picture left Trash for good and it has no other in the library as it is now; kept pictures another collage has stay, and one not read stops it": "leave"},
     "core/photos/store/src/library/speed.rs": {OWN: "filled"},
+    "core/photos/store/src/people.rs": {
+        "numbers of faces, made again from the photos: the switch off, or a model not in use; what a person said stays": "drop_all",
+        "numbers alone, made again from the photos, of a month emptied just before: none goes while some of the library is not read (photos_people.rs)": "sweep",
+        CARRIES: "delete",
+    },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/records/store/src/app.rs": {OWN: "save", "a person takes back a change that made the record; kept where another wrote in it since": "undo"},
     "core/records/store/src/files.rs": {OWN: "doubt"},

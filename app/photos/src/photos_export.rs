@@ -518,7 +518,7 @@ impl One {
             }
         };
         let edited = match (&edit, &self.item, &held) {
-            (Some(r), Some(i), Some(b)) => match edited_file(i, b, r) {
+            (Some(r), Some(i), Some(b)) => match edited_file(device, i, b, r) {
                 Ok(e) => { self.photo.edited = Some(row.edited.clone()); Some(e) }
                 // the photo itself comes along all the same
                 Err(e) => { plan.missing.push(Missing { file: row.edited.clone(), why: e }); None }

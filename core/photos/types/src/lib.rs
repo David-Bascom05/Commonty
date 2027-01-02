@@ -10,6 +10,11 @@
 //! Libraries read and write the formats and parse profiles. They are behind
 //! `Photo` and `write`: no type of theirs is in what this crate offers. A file
 //! is hostile: see `open`.
+mod av1;
+mod avif;
+mod avif_write;
+mod heic;
+mod heif;
 mod jxl;
 mod open;
 mod profile;
@@ -17,6 +22,7 @@ mod profile;
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod raw;
+mod system;
 mod tiff;
 mod write;
 

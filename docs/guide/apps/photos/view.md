@@ -30,11 +30,15 @@ A winter is called by the year it begins in. Summer is in December where most of
 4. Type in **Caption** to describe it. It is saved when you leave the box.
 5. Click **Back** or press Escape to return to where you were.
 
+On a phone, swipe sideways for the one beside it, down to close and up for the details. Tap twice to zoom in at that place, and twice again to see it whole.
+
+The buttons go when nothing moves. Move the mouse, or tap the photo on a phone, to bring them back.
+
 A video plays when you open it.
 
 ## Correct a date
 
-1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **Details**, then **Date**.
+1. Open the photo and its details, and click **Change** beside **Taken**. For many, click **Select** in Photos, pick them and click **More**, then **Change date**.
 2. Type when it was taken, as surely as you know it: `14 June 1974 15:30`, `June 1974`, `summer 1974`, `1974`, `about 1974` or `the 90s`. Photos shows what it will become.
 3. Click **Change**. **Undo** in the message takes it back.
 
@@ -44,22 +48,34 @@ The file is never changed. **Back to the file's date** shows its own date again.
 
 ## Correct a place
 
-1. Open the photo and its details, and click **Change** beside **Place**. For many, click **Select** in Photos, pick them and click **Details**, then **Place**.
+1. Open the photo and its details, and click **Change** beside **Place**. For many, click **Select** in Photos, pick them and click **More**, then **Change place**.
 2. Type a town and choose it from the list. Add a comma and its region or country to find the right one: `Springfield, Illinois`. Or click the map where it was.
 3. Click **Set place**. **Undo** in the message takes it back.
 
 **Take the place away** leaves the photo without one in Photos. The file is never changed. Towns are looked for on your device, without a network.
 
+## Similar photos as one
+
+Shots of one moment show as one photo with a small number: how many there are. So do a photo and the copy you edited.
+
+1. Click the photo. All the shots are under it; click one to see it.
+2. To show another in front, open it and click **Put on top**.
+3. To take one out, open it, click **More** and **Show by itself**.
+
+What you do to such a photo in the timeline is done to all of its shots. To put photos together yourself, [select them](select.md), then click **More** and **Show as one**.
+
+To see every photo by itself, open **Settings** in Photos and turn off "Similar photos as one".
+
 ## Mark a favourite
 
 1. Open the photo.
-2. Click the heart at the top, or press `f`. It is filled in for a favourite.
+2. Click the heart, or press `f`. It is filled in for a favourite.
 3. All your favourites are under **Favourites**.
 
 ## Save a photo
 
 1. Open the photo.
-2. Click **Download** at the top.
+2. Open **More** and click **Download**.
 3. If you edited the photo, choose **With your edits** or **Original, without them**.
 4. Pick where to save it.
 
@@ -70,8 +86,8 @@ With your edits it is saved as a new JPEG. A phone saves files of up to 100 MB: 
 What you keep opens without a connection, as it was added.
 
 1. Open the photo.
-2. Click **Keep on this device** at the top. The button turns green once all of it is here.
-3. To undo it, click the button again. The photo stays on your boxes.
+2. Open **More** and click **Keep on this device**. It says **On this device** once all of it is here.
+3. To undo it, click it again. The photo stays on your boxes.
 
 To keep all your photos or your favourites, open **Settings** in Photos and click **Download** under **On this device**. It shows how large they are, and new ones come by themselves. Hidden photos and photos in Trash are not kept.
 

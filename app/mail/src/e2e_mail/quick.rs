@@ -177,3 +177,35 @@ fn a_mail_shown_and_not_saved_is_taken_in_again() {
     ann.mail(&Mail::TakeIn).unwrap();
     assert_eq!(subjects(), ["a prize"]);
 }
+
+#[test]
+fn the_one_search_finds_mail_here_and_asks_no_box() {
+    use commonty_app_device::find::{find, held_to, Asked, Chip};
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    let all: Vec<Entry> = ann.with_client_mut(|c| Ok((1..=30).map(|n| take(c, n)).collect())).unwrap();
+    ann.list_mail(&MailFilter::default()).unwrap();
+    until("the texts were not kept", || crate::texts::unknown(&ann, all.iter().map(|e| e.id.as_str())).is_empty());
+    ann.mail(&Mail::MarkAll { ids: vec![all[3].id.clone()], read: None, spam: None, archived: None, trashed: Some(true) }).unwrap();
+    held_to(&ann, "mail", "body", &[&all[3].id]);
+    let ask = |words: &str, chips: Vec<Chip>| find(&ann, Asked { app: "mail".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap();
+    let ids = |words: &str| ask(words, vec![]).hits.into_iter().map(|h| h.id).collect::<Vec<_>>();
+    assert_eq!(ids("\"body 7\""), [all[6].id.clone()]);
+    assert_eq!(ask("body", vec![Chip { kind: "place".into(), value: "Rome".into(), n: None }]).hits.len(), 0, "another app's chip");
+    // every message away, and its text lost: none is fetched as one types
+    ann.with_client_mut(|c| {
+        c.sync().map_err(|e| e.to_string())?;
+        for _ in 0..50 {
+            c.reclaim_cache();
+        }
+        assert!(!c.is_here(&message_file(&all[6])), "it is here");
+        Ok(())
+    }).unwrap();
+    std::fs::write(texts(&ann), b"damaged").unwrap();
+    ann.lock(Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(ids("\"body 7\""), [""; 0]);
+    assert!(!ann.with_client(|c| Ok(c.is_here(&message_file(&all[6])))).unwrap(), "a box was asked for it");
+    assert!(ann_box.exists());
+}

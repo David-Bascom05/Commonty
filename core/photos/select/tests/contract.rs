@@ -211,3 +211,56 @@ fn a_further_tap_puts_the_thing_right_and_never_changes_it_for_another() {
     s.ask(&Mends, Ask::Point(Point { x: 0.85, y: 0.85 }), How::Add).unwrap();
     assert_eq!(wide(&s), 4.0);
 }
+
+// two things found by words: each goes at a tap, whole, and comes back at one
+#[test]
+fn what_words_found_is_tapped_off_one_by_one() {
+    struct Two;
+    impl Reading for Two {
+        fn find(&self, ask: &Ask) -> Result<Vec<Found>, Why> {
+            let one = |x: u32| Found { name: "ball".into(), sure: 0.9, mask: Mask::new(60, 40, (0..2400).map(|i| if (x..x + 10).contains(&(i % 60)) && (10..20).contains(&(i / 60)) { 255 } else { 0 }).collect()).unwrap() };
+            Ok(match ask { Ask::Words(_) => vec![one(10), one(40)], _ => vec![] })
+        }
+    }
+    let mut s = Selecting::new("a", Picture::new(60, 40, vec![[0.5; 3]; 2400]).unwrap()).unwrap();
+    assert_eq!(s.ask(&Two, Ask::Words("balls".into()), How::New), Ok(2));
+    let both = s.mask().clone();
+    let at = |x: f32| Ask::Point(P(x, 0.37));
+    assert_eq!(s.ask(&Two, at(0.25), How::Take), Ok(1));
+    assert!(s.mask().at(0.25, 0.37) < 0.1 && s.mask().at(0.75, 0.37) > 0.9);
+    // where nothing is selected there is nothing to take
+    assert_eq!(s.ask(&Two, at(0.25), How::Take), Ok(0));
+    assert_eq!(s.ask(&Two, at(0.25), How::Add), Ok(1));
+    assert_eq!(*s.mask(), both);
+    assert!(s.undo() && s.mask().at(0.25, 0.37) < 0.1);
+}
+
+// thick and thin letters, light on dark and dark on light, on a ground that grows lighter along the line
+#[test]
+fn of_a_line_of_text_its_letters_are_taken_and_not_their_ground() {
+    let (w, h) = (400u32, 120u32);
+    for (thick, ink) in [(3, 0.02f32), (9, 0.02), (4, 0.9), (9, 0.9)] {
+        // rows of upright and level strokes, 40 high
+        let stroke = |x: u32, y: u32| (40..360).contains(&x) && (40..80).contains(&y) && ((x - 40) % 32 < thick || (y < 40 + thick && (x - 40) % 32 < 22));
+        let rgb = (0..w * h).map(|i| {
+            let (x, y) = (i % w, i / w);
+            let grain = ((x * 7919 + y * 104_729) % 97) as f32 / 97.0 * 0.02;
+            if stroke(x, y) { [ink; 3] } else { [0.15 + 0.2 * x as f32 / w as f32 + grain, 0.2 + grain, 0.3] }
+        }).collect();
+        let p = Picture::new(w, h, rgb).unwrap();
+        let line = [P(0.09, 0.3), P(0.91, 0.3), P(0.91, 0.7), P(0.09, 0.7)];
+        let m = letters(&p, &line).unwrap();
+        let (mut got, mut all, mut more, mut rest) = (0, 0, 0, 0);
+        for i in 0..w * h {
+            let (x, y, on) = (i % w, i / w, m.cover()[i as usize] >= 128);
+            if stroke(x, y) { all += 1; got += u32::from(on); }
+            // what is not within the soft rim of a letter
+            else if !(0..81).any(|k| stroke((x + k % 9).saturating_sub(4), (y + k / 9).saturating_sub(4))) { rest += 1; more += u32::from(on); }
+        }
+        assert!(got as f32 > 0.97 * all as f32, "{thick} {ink}: {got} of {all} letter");
+        assert!((more as f32) < 0.02 * rest as f32, "{thick} {ink}: {more} of {rest} ground");
+    }
+    let plain = Picture::new(50, 50, vec![[0.4; 3]; 2500]).unwrap();
+    assert!(letters(&plain, &[P(0.1, 0.1), P(0.9, 0.1), P(0.9, 0.4), P(0.1, 0.4)]).unwrap().is_empty(), "nothing is written there");
+    assert!(letters(&plain, &[P(f32::NAN, 0.1), P(0.9, 0.1), P(0.9, 0.4), P(0.1, 0.4)]).is_err());
+}

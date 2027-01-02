@@ -81,10 +81,10 @@ assert.ok(!/^import /m.test(code));
 const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 page.photoEdit = photoEdit;
 const settled = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
-async function opened() {
+async function opened(more = {}) {
   said.length = went.length = failed.length = 0;
   question = null; refuse = false;
-  const screen = photoEdit.render({ id: "a", view: "timeline", month: "2026-12" });
+  const screen = photoEdit.render({ id: "a", view: "timeline", month: "2026-12", ...more });
   await settled();
   assert.deepEqual(failed, []);
   const press = async (label) => { screen.all().find((n) => n.label === label).onclick(); await settled(); };
@@ -594,5 +594,64 @@ test("an edit is saved as a copy, into the albums picked alone; a copy is change
   await e.press("Turn right");
   await e.press("Save");
   assert.deepEqual([copies(), e.edits().map((a) => [a.id, a.recipe.turns]), page.choices], [[], [["a", 2]], null]);
+  kept = null;
+});
+
+test("held, the photo is as it was taken; let go, as it is edited, and no step is made of it", async () => {
+  const e = await opened();
+  const compare = e.screen.all().find((n) => n.label === "Hold to compare");
+  e.screen.all().find((n) => n.tag === "c-tabs").onchange({ detail: "Test" });
+  page.ed.paint();
+  assert.ok(compare.hidden, "nothing to compare");
+  page.ed.use("exposure", { amount: 0.5 });
+  page.ed.done();
+  assert.ok(!compare.hidden);
+  compare.fire("pointerdown", { button: 0, stopPropagation() {} });
+  assert.deepEqual([page.wanted, compare.ariaPressed], [null, "true"]);
+  compare.fire("lostpointercapture");
+  assert.deepEqual([page.wanted, compare.ariaPressed], [{ tools: { exposure: { v: 1, amount: 0.5 } } }, "false"]);
+  compare.fire("keydown", { key: " ", stopPropagation() {} });
+  assert.equal(page.wanted, null);
+  compare.fire("blur");
+  await e.press("Undo");
+  assert.ok(Object.keys(page.wanted).length === 0 && compare.hidden, "one step");
+  photoEdit.leave();
+});
+
+test("a recipe handed to the editor goes back to who handed it, and the photo's own is not touched", async () => {
+  // (the editors of the tests before this one have kept their drafts)
+  await new Promise((d) => setTimeout(d, 600));
+  const given = [];
+  const handed = { recipe: { turns: 1, made: "elsewhere" }, give: (r) => given.push(r), back: () => page.go("collage") };
+  const own = () => said.filter((a) => ["edit", "copy", "draft", "edits"].includes(a.do));
+  kept = { edits: { turns: 3 } };
+  let e = await opened({ handed });
+  assert.ok(!photoEdit.holds(), "nothing done yet");
+  await e.press("Turn right");
+  assert.ok(photoEdit.holds());
+  // a lock: it is with who handed it
+  await photoEdit.flush();
+  assert.deepEqual(given.map((r) => [r.turns, r.made]), [[2, "elsewhere"]]);
+  await e.press("Turn right");
+  await e.press("Done");
+  assert.deepEqual([given.map((r) => r.turns), went, question], [[2, 3], ["collage"], null]);
+  await new Promise((d) => setTimeout(d, 600));
+  assert.deepEqual(own(), [], "no draft either");
+  photoEdit.leave();
+  // left without Done it asks, and Discard gives nothing
+  given.length = 0;
+  e = await opened({ handed: { ...handed, recipe: null } });
+  await e.press("Turn right");
+  await e.press("Cancel");
+  assert.deepEqual([question?.title, went], ["Save this photo's edits?", []]);
+  await e.answer("Discard");
+  assert.deepEqual([went, given, own()], [["collage"], [], []]);
+  photoEdit.leave();
+  // all taken away is none
+  e = await opened({ handed });
+  await e.press("Reset");
+  await e.press("Done");
+  assert.deepEqual([given, own()], [[null], []]);
+  photoEdit.leave();
   kept = null;
 });

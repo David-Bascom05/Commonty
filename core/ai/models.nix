@@ -54,8 +54,18 @@
     url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx";
     sha256 = "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634";
   };
+  # the characters it knows
   textLetters = fetchurl {
     url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml";
     sha256 = "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1";
+  };
+  # and Google's OWLv2 (base), which finds what words name, with its list of pieces (core/ai/engine/src/owl.rs)
+  owl = fetchurl {
+    url = "https://huggingface.co/google/owlv2-base-patch16-ensemble/resolve/cfd3195ba4ea9592eec887ded089f4c08eff231d/model.safetensors";
+    sha256 = "e1e130b9e404cf91a75ad45644c1da9d7fa5284085eecc864266a6923efb99e7";
+  };
+  owlPieces = fetchurl {
+    url = "https://huggingface.co/google/owlv2-base-patch16-ensemble/resolve/cfd3195ba4ea9592eec887ded089f4c08eff231d/merges.txt";
+    sha256 = "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a";
   };
 }

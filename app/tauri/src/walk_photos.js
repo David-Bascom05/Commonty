@@ -55,16 +55,18 @@ window.__hands = (() => {
 
   return {
     async place() { await place(); },
-    // + and -: seen for as long as the photo is zoomed, and while the pointer
-    // is on it, however long that rests
+    // + and -: there while something moves and while the pointer is on them,
+    // gone with the bar once it rests on the photo, zoomed or not
     async buttons(part) {
       await place();
       const wrong = [], must = (what) => { if (!buttons()) wrong.push(what); };
+      // at rest they are gone, and a move of the pointer brings them
+      const rests = async (what) => { await wait(LONG); if (buttons()) wrong.push(`${what}: still there`); const [x, y] = middle($(".ph-stage")); await to(x + 40, y + 40); await wait(250); must(`${what}, then moved`); };
       const zoom = (name) => $(`.ph-zoom [aria-label="${name}"]`);
       if (part === 1) {
         await opened();
-        await wait(LONG); must("opened, the pointer resting where it pressed");
-        await to(...middle($(".ph-stage"))); await wait(LONG); must("the pointer resting on the photo");
+        await rests("opened, the pointer resting where it pressed");
+        await to(...middle($(".ph-stage"))); await rests("the pointer resting on the photo");
         for (let i = 1; i <= 3; i++) {
           const was = size();
           await click(zoom("Zoom in")); await wait(250);
@@ -82,15 +84,15 @@ window.__hands = (() => {
         await to(...middle($(".ph-stage")));
         await hand("keydown", "ctrl", "click", "--repeat", 4, "--delay", 40, 4, "keyup", "ctrl");
         if (!await until(zoomed, 1500)) wrong.push("the wheel did not zoom");
-        await wait(LONG); must("the wheel, then a rest");
+        must("the wheel"); await rests("the wheel, then a rest");
         await key("0"); await until(() => !zoomed()); await wait(400);
         await hand("click", "--repeat", 2, "--delay", 80, 1);
         if (!await until(zoomed, 1500)) wrong.push("a double click did not zoom");
-        await wait(LONG); must("a double click, then a rest");
+        must("a double click"); await rests("a double click, then a rest");
         const [x, y] = middle($(".ph-stage"));
         await hand("mousemove", ...on(x, y), "mousedown", 1, "sleep", 0.05, "mousemove", ...on(x - 60, y - 30), "sleep", 0.05, "mousemove", ...on(x - 120, y - 60), "mouseup", 1);
-        await wait(LONG); must("dragged, then a rest");
-        await to(innerWidth / 2, 12); await wait(LONG); must("zoomed, the pointer off the photo");
+        await rests("dragged, then a rest");
+        await to(...middle($('.ph-bar [aria-label="Back"]'))); await wait(LONG); must("zoomed, the pointer on Back");
       }
       // the photo as it was, for the check of the page's layout
       await key("0"); await until(() => !zoomed());
@@ -114,7 +116,7 @@ window.__hands = (() => {
       must(size() > wide * 1.5, `turned up: ${(size() / wide).toFixed(2)} times as large`);
       must(Math.hypot(at()[0] - was[0], at()[1] - was[1]) < 0.01, `what was under the pointer moved: ${was.map((n) => n.toFixed(3))} to ${at().map((n) => n.toFixed(3))}`);
       must(down() === 0 && window.visualViewport.scale === 1 && scrollY === 0, "turned up: the page moved");
-      await wait(LONG); must(buttons(), "+ and - went, zoomed by the wheel");
+      must(buttons(), "+ and - are not there, zoomed by the wheel");
       await turn("down", 12); await wait(400);
       must(!zoomed(), "turned down: not fitted"); must(down() === 0, "turned down: ran on into the details");
       await turn("down", 4); await wait(600);
@@ -175,7 +177,7 @@ window.__hands = (() => {
       // what was saved once the system's dialog is answered and gone
       const saved = async () => { for (let i = 0; i < 80; i++) { const got = await downloads(); if (got) { await wait(300); return got; } await wait(100); } return "nothing"; };
       const choices = () => [...document.querySelectorAll(".c-menu [role=menuitem]")];
-      const down = async () => { await click($('.ph-viewer [aria-label="Download"]')); await wait(300); };
+      const down = async () => { await click($('.ph-viewer [aria-label="More"]')); const line = () => choices().find((b) => b.textContent.trim() === "Download"); if (!await until(line)) throw new Error("no Download under More"); await wait(200); await click(line()); await wait(300); };
       await downloads();
       await down();
       if (choices().length || await saved() !== "edited") wrong.push("one without edits is not saved at once");
@@ -285,14 +287,17 @@ window.__hands = (() => {
         must($(".ph-ed-src > img, .ph-ed-src").closest(".ph-ed-stage") && Number($(".ph-angle input").value) === Number(dial.ariaValueNow), "the degrees beside it");
         await key("ctrl+z"); await wait(300); must(Number(named("Straighten", ".ph-ed-strip").ariaValueNow) === 0, "the dial is not undone");
       }
-      // a filter and how strong
-      await tab("Filters"); const looks = document.querySelectorAll(".ph-looks button");
-      must(looks.length > 5, `${looks.length} filters`);
-      await click([...looks].find((b) => (b.ariaLabel ?? b.textContent).trim() === "Mono")); await wait(250);
-      const strong = $(".ph-ed-src").style.filter, slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
-      must(strong, "a filter picked shows nothing");
-      await to(slide.left + slide.width / 2, slide.top + slide.height / 2); await hand("click", 1); await wait(250);
-      must($(".ph-ed-src").style.filter !== strong, "its strength shows nothing");
+      // a look and how strong: the device draws both, and another picture is shown
+      await tab("Filters"); await until(() => document.querySelectorAll(".ph-looks button").length > 20);
+      const looks = [...document.querySelectorAll(".ph-looks button")], shown = () => $(".ph-ed-src > img")?.src;
+      must(looks.length > 20, `${looks.length} looks`);
+      const taken = shown(), mono = looks.find((b) => b.ariaLabel === "Mono");
+      mono.scrollIntoView(); await wait(150); await click(mono);
+      must(await until(() => shown() !== taken), "a look picked shows nothing");
+      await wait(300);
+      const strong = shown(), slide = $(".ph-ed-strip c-slider input").getBoundingClientRect();
+      await to(slide.left + slide.width / 4, slide.top + slide.height / 2); await hand("click", 1);
+      must(await until(() => shown() !== strong) && shown() !== taken, "its strength shows nothing");
       // the eyedropper, beside the colour without opening it
       await tab("Markup");
       const drop = named("Pick a colour from the photo", ".ph-mk"), chip = $(".ph-chip"), a = chip.getBoundingClientRect(), b = drop.getBoundingClientRect();

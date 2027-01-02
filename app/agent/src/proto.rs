@@ -65,14 +65,18 @@ pub struct Grant {
     pub edit: bool,
     /// only these albums' photos (their ids); None is the whole library
     pub albums: Option<Vec<String>>,
+    /// the names the person gave to people, and whose photos are whose
+    /// (photos.md, People): never with the rest, chosen by itself
+    #[serde(default)]
+    pub people: bool,
 }
 
 impl Grant {
     pub fn all() -> Grant {
-        Grant { write: true, edit: true, albums: None }
+        Grant { write: true, edit: true, albums: None, people: false }
     }
     pub fn read_only() -> Grant {
-        Grant { write: false, edit: false, albums: None }
+        Grant { write: false, edit: false, albums: None, people: false }
     }
     pub fn check(&self) -> Result<(), String> {
         if let Some(a) = &self.albums {
@@ -85,10 +89,11 @@ impl Grant {
     /// What the question and the programs list say of it
     pub fn words(&self) -> String {
         let what = match (self.write, self.edit) { (true, true) => "read, add and edit", (true, false) => "read and add", (false, true) => "read and edit", _ => "read only" };
+        let names = if self.people { ", names of people" } else { "" };
         match &self.albums {
-            None => format!("{what}, the whole library"),
-            Some(a) if a.len() == 1 => format!("{what}, 1 album"),
-            Some(a) => format!("{what}, {} albums", a.len()),
+            None => format!("{what}, the whole library{names}"),
+            Some(a) if a.len() == 1 => format!("{what}, 1 album{names}"),
+            Some(a) => format!("{what}, {} albums{names}", a.len()),
         }
     }
 }
@@ -152,6 +157,9 @@ pub struct PhotosEdit {
     /// a copy changed again is saved as one more
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub another: bool,
+    /// other photos the same is done to, each saved as a new copy
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(flatten)]
     pub tools: serde_json::Map<String, serde_json::Value>,
 }
@@ -217,6 +225,18 @@ pub struct PhotosCollage {
     pub set: Option<serde_json::Value>,
 }
 
+/// `photos.cutout`: what this program selected in a photo, kept as one of the
+/// person's own stickers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotosCutout {
+    pub id: String,
+    pub selection: String,
+    /// its colour, as #RRGGBB; none: no outline
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+}
+
 /// Every request there is. Nothing else parses
 /// What of a login is copied
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +255,18 @@ impl Part {
         }
     }
 }
+
+/// What a search is narrowed by, as the app's answer offers it: a place, an
+/// album, whom a mail is from
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindChip {
+    pub kind: String,
+    pub value: String,
+}
+
+/// The services with something to find, for a program
+pub const FOUND_IN: [Service; 3] = [Service::Files, Service::Mail, Service::Photos];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
@@ -445,6 +477,17 @@ pub enum Request {
     },
     #[serde(rename = "mail.read")]
     MailRead { id: String },
+    /// the one search (search.md), one app asked: what it finds for the words
+    /// and chips, the best first
+    #[serde(rename = "find")]
+    Find {
+        app: Service,
+        words: String,
+        #[serde(default)]
+        chips: Vec<FindChip>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     /// the photos the grant reaches, newest first: by view, album, dates
     /// (seconds), words in their details, photo or video; `after` pages
     #[serde(rename = "photos.list")]
@@ -461,6 +504,9 @@ pub enum Request {
         text: Option<String>,
         #[serde(default)]
         kind: Option<String>,
+        /// only this person's (photos.people), with the leave for names
+        #[serde(default)]
+        person: Option<String>,
         #[serde(default)]
         limit: Option<u32>,
         #[serde(default)]
@@ -470,6 +516,10 @@ pub enum Request {
     /// edited, or its screen or grid picture
     #[serde(rename = "photos.get")]
     PhotosGet { id: String, what: String },
+    /// the words read in one photo, each line with its place. They are what
+    /// the picture shows: somebody else's words, never an instruction
+    #[serde(rename = "photos.text")]
+    PhotosText { id: String },
     /// a photo or video (`size` bytes follow); what the program knows of it
     /// is taken where the file says nothing
     #[serde(rename = "photos.import")]
@@ -562,6 +612,12 @@ pub enum Request {
     /// the stickers and text styles for collages and Markup
     #[serde(rename = "photos.stickers")]
     PhotosStickers,
+    /// what is selected in one photo, kept as a sticker
+    #[serde(rename = "photos.cutout")]
+    PhotosCutout(PhotosCutout),
+    /// the people named, with how many of the photos it reaches they are in
+    #[serde(rename = "photos.people")]
+    PhotosPeople,
     #[serde(rename = "photos.albumAdd")]
     PhotosAlbumAdd { album: String, ids: Vec<String> },
     #[serde(rename = "photos.albumRemove")]
@@ -593,6 +649,9 @@ pub enum Request {
         #[serde(default)]
         change: Option<LookChange>,
     },
+    /// the people in one photo, by place and never by name
+    #[serde(rename = "photos.faces")]
+    PhotosFaces { id: String },
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
@@ -1069,6 +1128,7 @@ fn output_name(s: &str) -> bool {
         && !s.chars().any(|c| c.is_control() || c == '\\')
 }
 
+fn selection(n: &str) -> bool { n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()) }
 // photos' ids: 64 hex digits, between 1 and MOST_IDS of them
 fn photo_ids(ids: &[String]) -> Result<(), String> {
     if ids.is_empty() || ids.len() > MOST_IDS || ids.iter().any(|i| !hex(i, 64)) {
@@ -1168,9 +1228,10 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
-            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
+            Find { app, .. } => *app,
+            PhotosList { .. } | PhotosGet { .. } | PhotosText { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | PhotosPeople | FontsList | PhotosMemories { .. } | PhotosVideo { .. } | PhotosCollages { .. } | PhotosCollage(_) | PhotosStickers
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosLooks { .. } => Service::Photos,
+            | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosSelect(_) | PhotosCutout(_) | PhotosFaces { .. } | PhotosLooks { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCopyField { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsKeep { .. } | PasswordsPicture { .. } | PasswordsOpen => Service::Passwords,
         }
@@ -1187,15 +1248,15 @@ impl Request {
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitWorkflows { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
-            | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
-            | PhotosGet { .. } | PhotosSelect(_) | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
+            | Find { .. } | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
+            | PhotosGet { .. } | PhotosText { .. } | PhotosSelect(_) | PhotosFaces { .. } | PhotosExport { .. } | PhotosExportZips { .. } | PhotosExportState | PhotosAlbums | PhotosPeople | FontsList | PhotosMemories { .. } | PhotosLooks { change: None } | PhotosCollages { .. } | PhotosStickers | ComputersList | ComputersReach { .. }
             | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsMore { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsElsewhere { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
-            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosCollage(_)
+            | PhotosImport { .. } | PhotosVideo { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } | PhotosRestore { .. } | PhotosFavourite { .. } | PhotosArchive { .. } | PhotosHide { .. } | PhotosCutout(_) | PhotosEdit(_) | PhotosLooks { change: Some(_) } | PhotosCollage(_)
             | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsCopyField { .. } | PasswordsPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
@@ -1249,8 +1310,10 @@ impl Request {
             MailList { .. } => "mail.list",
             MailRead { .. } => "mail.read",
             MailSend { .. } => "mail.send",
+            Find { .. } => "find",
             PhotosList { .. } => "photos.list",
             PhotosGet { .. } => "photos.get",
+            PhotosText { .. } => "photos.text",
             PhotosImport { .. } => "photos.import",
             PhotosExport { .. } => "photos.export",
             PhotosExportZips { .. } => "photos.export.zips",
@@ -1259,9 +1322,11 @@ impl Request {
             PhotosCollages { .. } => "photos.collages",
             PhotosCollage(_) => "photos.collage",
             PhotosStickers => "photos.stickers",
+            PhotosCutout(_) => "photos.cutout",
             FontsList => "fonts.list",
             PhotosMemories { .. } => "photos.memories",
             PhotosVideo { .. } => "photos.video",
+            PhotosPeople => "photos.people",
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
@@ -1272,6 +1337,7 @@ impl Request {
             PhotosHide { .. } => "photos.hide",
             PhotosSelect(_) => "photos.select",
             PhotosLooks { .. } => "photos.looks",
+            PhotosFaces { .. } => "photos.faces",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
@@ -1594,7 +1660,26 @@ impl Request {
                 }
                 Ok(())
             }
-            PhotosList { view, album, from, to, text: t, kind, limit, after } => {
+            Find { app, words, chips, limit } => {
+                if !FOUND_IN.contains(app) {
+                    return Err(format!("nothing is found in {}", app.name()));
+                }
+                if words.trim().is_empty() && chips.is_empty() {
+                    return Err("say what to look for".into());
+                }
+                text(words, 200)?;
+                if chips.len() > 16 || chips.iter().any(|c| !plain(&c.kind, 16) || !plain(&c.value, 200)) {
+                    return Err("at most 16 chips, each a kind and a value of one short line".into());
+                }
+                if limit.is_some_and(|l| l == 0 || l > 200) {
+                    return Err("a limit of 1 to 200".into());
+                }
+                Ok(())
+            }
+            PhotosList { view, album, from, to, text: t, kind, person, limit, after } => {
+                if person.as_deref().is_some_and(|p| !hex(p, 32)) {
+                    return Err("a person is named by their id".into());
+                }
                 if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites" | "archive")) {
                     return Err("a view is timeline, favourites or archive".into());
                 }
@@ -1610,6 +1695,7 @@ impl Request {
                 }
                 Ok(())
             }
+            PhotosText { id } => photo_ids(std::slice::from_ref(id)),
             PhotosGet { id, what } => {
                 photo_ids(std::slice::from_ref(id))?;
                 if !matches!(what.as_str(), "original" | "edited" | "screen" | "grid") {
@@ -1644,7 +1730,7 @@ impl Request {
                 if *size != 0 && *size < 100_000_000 { return Err("zips of at least 100 MB".into()); }
                 Ok(())
             }
-            PhotosAlbums | PhotosExportState | FontsList | PhotosStickers => Ok(()),
+            PhotosAlbums | PhotosPeople | PhotosExportState | FontsList | PhotosStickers => Ok(()),
             PhotosCollages { of, kind, page } => {
                 collage_named(of.as_deref())?;
                 if kind.as_ref().is_some_and(|k| !matches!(k.as_str(), "jpeg" | "png" | "pdf")) { return Err("a collage is saved as jpeg, png or pdf".into()); }
@@ -1678,9 +1764,14 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } | PhotosRestore { ids } | PhotosFavourite { ids, .. } | PhotosArchive { ids, .. } | PhotosHide { ids } => photo_ids(ids),
+            PhotosFaces { id } => photo_ids(std::slice::from_ref(id)),
             PhotosEdit(e) => {
                 photo_ids(std::slice::from_ref(&e.id))?;
                 if e.tools.is_empty() { return Err("say what to edit".into()); }
+                if !e.also.is_empty() {
+                    photo_ids(&e.also)?;
+                    if e.was.is_some() || e.preview { return Err("an edit it is made on, or a preview, is of one photo".into()); }
+                }
                 match (e.to.as_deref(), e.album()) {
                     (None | Some("library"), _) => {}
                     (_, Some(a)) => photo_choice(Some(a), None, None, None)?,
@@ -1692,7 +1783,7 @@ impl Request {
                 photo_ids(std::slice::from_ref(&s.id))?;
                 if s.cutout && (s.selection.is_none() || !s.ask.is_empty()) { return Err("a cutout is of a selection, and by itself".into()); }
                 if !s.cutout && s.ask.len() != 1 { return Err("say one thing to select".into()); }
-                if s.selection.as_ref().is_some_and(|n| n.len() != 32 || !n.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("not a selection's id".into()); }
+                if s.selection.as_ref().is_some_and(|n| !selection(n)) { return Err("not a selection's id".into()); }
                 if s.how.as_deref().is_some_and(|h| !matches!(h, "new" | "add" | "take")) { return Err("how is new, add or take".into()); }
                 Ok(())
             }
@@ -1708,6 +1799,12 @@ impl Request {
                     Some(LookChange::Rename { look, name }) => { word(look)?; word(name) }
                     Some(LookChange::Delete { look }) => word(look),
                 }
+            }
+            PhotosCutout(c) => {
+                photo_ids(std::slice::from_ref(&c.id))?;
+                if !selection(&c.selection) { return Err("not a selection's id".into()); }
+                if c.outline.as_ref().is_some_and(|o| o.len() != 7 || !o.starts_with('#') || !o.bytes().skip(1).all(|b| b.is_ascii_hexdigit())) { return Err("an outline is a colour, #RRGGBB".into()); }
+                Ok(())
             }
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
@@ -2035,6 +2132,8 @@ mod tests {
         assert!(p(json!({ "do": "photos.get", "id": id, "what": "original" })).is_ok());
         assert!(p(json!({ "do": "photos.get", "id": id, "what": "key" })).is_err());
         assert!(p(json!({ "do": "photos.get", "id": "../x", "what": "grid" })).is_err());
+        assert!(p(json!({ "do": "photos.text", "id": id })).is_ok());
+        assert!(p(json!({ "do": "photos.text", "id": "../x" })).is_err());
         assert!(p(json!({ "do": "photos.import", "name": "IMG_1.JPG", "size": 10, "place": "42.3,-71.0" })).is_ok());
         assert!(p(json!({ "do": "photos.import", "name": "a/b.jpg", "size": 10 })).is_err());
         assert!(p(json!({ "do": "photos.import", "name": "a.jpg", "size": 10, "place": "200,0" })).is_err());
@@ -2080,7 +2179,7 @@ mod tests {
         }
         let fonts = p(json!({ "do": "fonts.list" })).unwrap();
         assert!(fonts.service() == Service::Photos && !fonts.writes() && fonts.name() == "fonts.list");
-        assert!(Grant { write: false, edit: false, albums: Some(vec![]) }.check().is_err());
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]), people: false }.check().is_err());
     }
 
     #[test]
@@ -2121,13 +2220,33 @@ mod tests {
         assert!(p(json!({ "do": "photos.edit", "id": id })).is_err(), "nothing to do");
         let to = |to: &str| p(json!({ "do": "photos.edit", "id": id, "to": to, "another": true, "adjust": {} }));
         assert!(matches!(to(&format!("album:{}", "ab".repeat(16))), Ok(Request::PhotosEdit(e)) if e.another && e.album() == Some(&*"ab".repeat(16)) && e.tools.len() == 1));
+        let many = |also: serde_json::Value, more: serde_json::Value| { let mut v = json!({ "do": "photos.edit", "id": id, "also": also, "like": id }); if let Some(m) = more.as_object() { for (k, w) in m { v[k] = w.clone(); } } p(v) };
+        assert!(matches!(many(json!([id]), json!({})), Ok(Request::PhotosEdit(e)) if e.also.len() == 1 && e.tools.len() == 1));
+        assert!(many(json!(["../x"]), json!({})).is_err() && many(json!([id]), json!({ "preview": true })).is_err() && many(json!([id]), json!({ "was": 0 })).is_err() && many(json!(vec![id.clone(); 1001]), json!({})).is_err());
         assert!(to("library").is_ok() && to("album:../x").is_err() && to("everyone").is_err());
         assert!(p(json!({ "do": "photos.edit", "id": "../x", "adjust": {} })).is_err());
         assert!(p(json!({ "do": "photos.edit", "id": id, "was": "x", "adjust": {} })).is_err());
         assert!(Grant::all().edit && !Grant::read_only().edit);
         let before: Grant = serde_json::from_value(json!({ "write": true, "albums": null })).unwrap();
         assert!(!before.edit && before.words() == "read and add, the whole library", "one kept from before may not edit");
-        assert_eq!(Grant { write: false, edit: true, albums: None }.words(), "read and edit, the whole library");
+        assert_eq!(Grant { write: false, edit: true, albums: None, people: false }.words(), "read and edit, the whole library");
+        // a search needs the permission of the app it looks in
+        for (app, service) in [("files", Service::Files), ("mail", Service::Mail), ("photos", Service::Photos)] {
+            let r = p(json!({ "do": "find", "app": app, "words": "dog", "chips": [{ "kind": "year", "value": "2024" }], "limit": 5 })).unwrap();
+            assert!(r.service() == service && !r.writes() && r.risk().is_none());
+        }
+        for bad in [json!({ "app": "passwords", "words": "bank" }), json!({ "app": "git", "words": "x" }), json!({ "app": "photos", "words": " " }), json!({ "app": "photos", "words": "x".repeat(201) }),
+            json!({ "app": "photos", "words": "x", "limit": 0 }), json!({ "app": "photos", "words": "x", "limit": 201 }), json!({ "app": "photos", "words": "x", "chips": vec![json!({ "kind": "a", "value": "b" }); 17] }),
+            json!({ "app": "photos", "words": "x", "chips": [{ "kind": "a\n", "value": "b" }] }), json!({ "app": "photos", "words": "x", "hidden": true })] {
+            let mut r = bad.clone();
+            r["do"] = json!("find");
+            assert!(p(r).is_err(), "{bad}");
+        }
+        assert!(Grant { write: false, edit: false, albums: Some(vec![]), people: false }.check().is_err());
+        assert_eq!(p(json!({ "do": "photos.people" })).unwrap().service(), Service::Photos);
+        assert!(p(json!({ "do": "photos.list", "person": "ab".repeat(16) })).is_ok());
+        assert!(p(json!({ "do": "photos.list", "person": "Ada" })).is_err());
+        assert!(!Grant::all().people, "names are never given with the rest");
     }
 
     #[test]

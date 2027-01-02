@@ -4,9 +4,10 @@
 //! day stands together whatever clocks it was taken by.
 use commonty_photos_core::dates::{rank, Sure};
 use commonty_photos_core::index::{civil, Entry};
-use commonty_photos_core::library::{entry, Item, View};
-use commonty_photos_store::library::Photos;
+use commonty_photos_core::library::{entry, Item, View, DAY};
+use commonty_photos_store::{facts::First, library::Photos};
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Days {
@@ -54,12 +55,13 @@ pub fn of(lib: &Photos, view: View, open: bool) -> (Vec<Entry>, Vec<Days>) {
     (all, months)
 }
 
-/// What the first screen shows: a view's months with their days, and the
-/// newest month's photos.
-pub fn opened(lib: &Photos, view: View, open: bool) -> Result<(Vec<Days>, Vec<Item>), String> {
-    let (stand, mut newest) = lib.first(view, open)?;
+/// What the first screen shows: a view's months with their days, the newest
+/// month's photos, and what those and the months have under them (the store's `First`).
+pub struct Opened { pub months: Vec<Days>, pub newest: Vec<Item>, pub under: BTreeMap<u32, u32>, pub shows_for: HashMap<[u8; 32], Vec<[u8; 32]>> }
+pub fn opened(lib: &Photos, view: View, open: bool) -> Result<Opened, String> {
+    let First { stand, mut newest, under, shows_for } = lib.first(view, open)?;
     newest.sort_by(|a, b| order(&entry(a), &entry(b)));
-    Ok((months(stand.into_iter().flat_map(|(s, n)| std::iter::repeat_n(s, n as usize))), newest))
+    Ok(Opened { months: months(stand.into_iter().flat_map(|(s, n)| std::iter::repeat_n(s, n as usize))), newest, under, shows_for })
 }
 
 /// One month of a view in the grid's order.
@@ -69,10 +71,24 @@ pub fn month(lib: &Photos, view: View, month: u32, open: bool) -> Vec<Entry> {
     out
 }
 
+/// How many days Trash still has a photo, a day begun counted whole. It only
+/// says it: when one goes is the store's to decide.
+pub fn left(trashed: i64, keeps: u32, now: i64) -> i64 {
+    let ends = trashed.saturating_add(i64::from(keeps) * DAY);
+    ends.saturating_sub(now).max(0).saturating_add(DAY - 1) / DAY
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use commonty_photos_core::index::Media;
+
+    #[test]
+    fn trash_says_the_days_that_are_left() {
+        let day = 86_400;
+        for (now, days) in [(0, 30), (1, 30), (day, 29), (30 * day - 1, 1), (30 * day, 0), (90 * day, 0)] { assert_eq!(left(0, 30, now), days, "{now}"); }
+        assert_eq!(left(i64::MAX, 30, 0), i64::MAX / day, "a clock that was wrong");
+    }
 
     #[test]
     fn days_are_counted_newest_first_within_their_months() {
