@@ -86,6 +86,13 @@ the code it runs); `wrangler rollback` and Cloudflare's dashboard do not ask.
 Fix forward. If it did happen, deploy the current version: boxes take its list
 at their next read, within the hour, and nothing on them needs repair by hand.
 
+**The alerts Worker goes live before the first box release whose boxes ask for
+their turn to restart** (one box restarts at a time; docs/design/os.md, Updates
+in waves). An older one does not know that question and answers by the
+release's wave alone: several boxes can then restart at once, and a file with
+pieces on them cannot be read meanwhile. Deploy it, let `workers.py verify`
+pass, then release.
+
 **The controller can go back**, to 0.46 or any version since: it writes its
 state so that they open it (`control-way-back`). What an older one cannot
 know: the homes are gone, so it takes all boxes for one home. What stands does
