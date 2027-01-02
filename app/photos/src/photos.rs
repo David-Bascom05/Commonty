@@ -284,8 +284,6 @@ impl<'a> Sending<'a> {
     pub(crate) fn kept_here(&mut self) { self.here = true; }
 
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
-    /// Nothing is sent from here: the next sync does
-    pub(crate) fn kept_here(&mut self) { self.here = true; }
     pub(crate) fn failed_boxes(&self) -> bool { self.boxes_failed.load(std::sync::atomic::Ordering::SeqCst) }
 
     fn abort(&self) {

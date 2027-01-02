@@ -111,7 +111,7 @@ fn photos_a_familys_library_is_found_on_each_members_own_device_and_nowhere_else
     assert_eq!((search(&ravi, &family, "blue").n, search(&ravi, "", "red").n), (Some(0), Some(0)));
     let index = crate::photos::parts(&ravi).unwrap().of::<crate::photos_by_look::Here>().index();
     assert!(index.is_none_or(|i| i.is_empty()));
-    let program = Photos { albums: None, people: true, family: false };
+    let program = Photos { albums: None, names: true, family: false };
     assert_eq!(find_with(&ravi, asked(&family, "red", vec![]), &program).unwrap().n, None);
 
     // taken out: found no more, and what was learned of it goes

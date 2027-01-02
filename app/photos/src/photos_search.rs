@@ -318,7 +318,7 @@ mod tests {
     fn how_long_names_take() {
         let all: Vec<Item> = (0..100_000i64).map(|n| item((n % 251) as u8, T - n * 15_000, serde_json::json!({ "name": format!("IMG_{n}.jpg") }))).collect();
         for q in ["im", "dog on a beach", "img 99"] {
-            let (query, began) = (Query::of(q), std::time::Instant::now());
+            let (query, began) = (Query::of(q, NOW), std::time::Instant::now());
             let n = all.iter().filter(|i| query.finds(i, None, &[], &[])).count();
             eprintln!("{q:?}: {n} in {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
         }

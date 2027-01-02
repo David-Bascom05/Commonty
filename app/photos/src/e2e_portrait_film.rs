@@ -89,7 +89,7 @@ fn a_video_is_drawn_and_saved_beside_it() {
     let set = json!([{ "person": "all", "makeup": { "lips": { "much": 90, "colour": "#b01040" } } }]);
     let edit = |more: Value| { let mut v = json!({ "do": "photos.edit", "id": id, "portrait": set }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); v };
     assert!(program(edit(json!({ "preview": true })), &Grant::all()).unwrap()["size"].as_u64().unwrap() > 1000);
-    for (bad, g) in [(edit(json!({})), Grant::read_only()), (edit(json!({})), Grant { write: true, edit: true, albums: Some(vec!["ab".repeat(16)]) }), (edit(json!({ "adjust": { "exposure": 1 } })), Grant::all()),
+    for (bad, g) in [(edit(json!({})), Grant::read_only()), (edit(json!({})), Grant { write: true, edit: true, albums: Some(vec!["ab".repeat(16)]), people: false }), (edit(json!({ "adjust": { "exposure": 1 } })), Grant::all()),
         (edit(json!({ "portrait": [{ "person": 1, "hold": [{ "r": 0.1, "at": [[0.5, 0.5]] }] }] })), Grant::all())] { assert!(program(bad.clone(), &g).is_err(), "{bad}"); }
     assert_eq!(all().len(), 1, "nothing was made so far");
 

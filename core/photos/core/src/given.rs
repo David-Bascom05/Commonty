@@ -15,7 +15,7 @@ impl Recipe {
     /// What of this goes onto another photo, and the names of what does not.
     pub fn given(&self) -> (Recipe, Vec<String>) {
         let given = Recipe {
-            brightness: self.brightness, contrast: self.contrast, warmth: self.warmth, saturation: self.saturation, filter: self.filter.clone(),
+            brightness: self.brightness, contrast: self.contrast, warmth: self.warmth, saturation: self.saturation,
             tools: self.tools.iter().filter(|(n, t)| GIVEN.contains(&n.as_str()) && !t.hides).map(|(n, t)| (n.clone(), t.clone())).collect(),
             ..Recipe::default()
         };
@@ -31,7 +31,7 @@ impl Recipe {
     /// Another photo's light and colour in place of its own; the rest stays.
     pub fn take(&mut self, from: &Recipe) {
         let (given, _) = from.given();
-        (self.brightness, self.contrast, self.warmth, self.saturation, self.filter) = (given.brightness, given.contrast, given.warmth, given.saturation, given.filter);
+        (self.brightness, self.contrast, self.warmth, self.saturation) = (given.brightness, given.contrast, given.warmth, given.saturation);
         self.tools.retain(|n, t| !GIVEN.contains(&n.as_str()) || t.hides);
         for (n, t) in given.tools { self.tools.entry(n).or_insert(t); }
     }

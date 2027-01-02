@@ -85,12 +85,14 @@ pub(crate) fn find(ask: &Ask) -> Result<Found, String> {
     let s = ask.sitting();
     let all = library(s, &ask.space)?;
     let allowed = |o: &One| ask.chips.is_empty() || { let is = chips_of(o); ask.chips.iter().all(|c| is.iter().any(|(k, v)| *k == c.kind && *v == c.value)) };
-    let query = Query::of(&ask.words);
+    // (days in words are measured as in the person's own library)
+    let now = crate::photos::search_now(&crate::photos::library_of(s.device())?.read(), None);
+    let query = Query::of(&ask.words, now);
     let of = |q: &Query, o: &One| q.holds(o.taken, o.offset, |w| says(w, &o.by) || (w.len() >= 3 && o.video && "videos".starts_with(w)));
     let mut found: Vec<&One> = all.iter().filter(|o| allowed(o) && (ask.words.is_empty() || of(&query, o))).collect();
     let names = found.len();
     if !ask.words.is_empty() && !ask.ended() {
-        let (show, days) = days_apart(&ask.words);
+        let (show, days) = days_apart(&ask.words, now);
         let by: HashMap<&Arc<str>, &One> = all.iter().map(|o| (&o.looks, o)).collect();
         let named: HashSet<&str> = found.iter().map(|o| o.id.as_str()).collect();
         // (what is kept is of every library: this one's alone are in `by`)

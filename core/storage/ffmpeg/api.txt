@@ -1,32 +1,10 @@
 # commonty-storage-ffmpeg: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod clip
 crate: pub mod film
-crate: pub mod clip
-crate: pub mod film
 crate: pub mod remake
 crate: pub mod sandbox
 crate: pub mod serve
 crate: pub mod still
-crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want
-crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub fps: u32
-crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub high: u32
-crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub pictures: u32
-crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub wide: u32
-crate::clip: impl Clip
-crate::clip: impl Clip :: pub fn open(total: u64, read: serve::Ranges, w: Want) -> Result<Clip, String>
-crate::clip: impl Clip :: pub fn picture(&mut self) -> Option<Vec<u8>>
-crate::clip: impl Drop for Clip
-crate::clip: pub struct Clip
-crate::film: #[cfg(not(target_os = "linux"))] pub fn film(s: Shape, music: Option<Vec<u8>>, _: impl FnMut(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String>
-crate::film: #[cfg(target_os = "linux")] pub fn film(s: Shape, music: Option<Vec<u8>>, mut picture: impl FnMut(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String>
-crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape
-crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub fps: u32
-crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub high: u32
-crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub pictures: u32
-crate::film: #[derive(Clone, Copy, Debug)] pub struct Shape :: pub wide: u32
-crate::film: impl Drop for Reaped
-crate::film: pub const MUSIC_MOST: usize
-crate::film: pub const NOT_HERE: &str
 crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want
 crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub fps: u32
 crate::clip: #[derive(Clone, Copy, Debug)] pub struct Want :: pub high: u32
