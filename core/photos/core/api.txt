@@ -30,6 +30,7 @@ crate: pub mod over
 crate: pub mod pack
 crate: pub mod portrait
 crate: pub mod portrait_looks
+crate: pub mod portrait_points
 crate: pub mod portrait_shapes
 crate: pub mod preset
 crate: pub mod put
@@ -866,14 +867,20 @@ crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub
 crate::portrait: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Spot :: pub y: f32
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub conceal: Vec<Stroke>
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub dye: Vec<Dyed>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub found: Person
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub marks: Vec<Spot>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub person: u32
+crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub points: Vec<crate::portrait_points::Moved>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub push: Vec<Stroke>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct One :: pub spots: Vec<Spot>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait :: pub hold: Vec<Stroke>
 crate::portrait: #[derive(Clone, Debug, Default, PartialEq)] pub struct Portrait :: pub people: Vec<One>
+crate::portrait: #[derive(Clone, Debug, PartialEq)] pub struct Dyed
+crate::portrait: #[derive(Clone, Debug, PartialEq)] pub struct Dyed :: pub colour: [u8; 3]
+crate::portrait: #[derive(Clone, Debug, PartialEq)] pub struct Dyed :: pub line: Stroke
+crate::portrait: #[derive(Clone, Debug, PartialEq)] pub struct Dyed :: pub much: f32
 crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke
 crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub at: Vec<[f32; 2]>
 crate::portrait: #[derive(Clone, Debug, PartialEq, Deserialize)] pub struct Stroke :: pub r: f32
@@ -901,6 +908,18 @@ crate::portrait: pub fn slider(group: &str, name: &str) -> Option<&'static Slide
 crate::portrait_looks: pub fn all() -> impl Iterator<Item = (&'static str, Value)>
 crate::portrait_looks: pub fn given(name: &str) -> Option<(&'static str, Value)>
 crate::portrait_looks: pub fn made_of(one: &Map<String, Value>) -> Result<Value, String>
+crate::portrait_points: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moved
+crate::portrait_points: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moved :: pub at: usize
+crate::portrait_points: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moved :: pub by: [f32; 2]
+crate::portrait_points: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moved :: pub reach: f32
+crate::portrait_points: #[derive(Debug, PartialEq)] pub struct Handle
+crate::portrait_points: #[derive(Debug, PartialEq)] pub struct Handle :: pub at: (usize, Option<usize>)
+crate::portrait_points: #[derive(Debug, PartialEq)] pub struct Handle :: pub name: &'static str
+crate::portrait_points: #[derive(Debug, PartialEq)] pub struct Handle :: pub reach: f32
+crate::portrait_points: pub const HANDLES: [Handle; 17]
+crate::portrait_points: pub fn all() -> Value
+crate::portrait_points: pub fn lay(was: &mut Map<String, Value>, change: &Value) -> Result<(), String>
+crate::portrait_points: pub fn of(v: &Value) -> Result<Vec<Moved>, String>
 crate::portrait_shapes: pub fn all() -> impl Iterator<Item = (&'static str, &'static str, Map<String, Value>)>
 crate::portrait_shapes: pub fn asked(v: &Value) -> Result<Map<String, Value>, String>
 crate::preset: #[derive(Debug, PartialEq)] pub struct Preset

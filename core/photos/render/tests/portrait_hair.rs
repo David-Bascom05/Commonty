@@ -138,3 +138,32 @@ fn each_style_and_tool_draws_on_the_hair() {
     let after = with(&b, &json!({ "hair": { "beard": 100 } }));
     assert!(b.img.pixels().zip(after.pixels()).filter(|(p, q)| log(q[1]) < log(p[1]) - 0.05).count() > 1000);
 }
+
+// a brush with a colour: the hair under it takes it, and nothing else does,
+// though the line goes on over the face and the wall
+#[test]
+fn a_brush_colours_the_hair_and_nothing_else() {
+    let to = [150u8, 40, 60];
+    for (name, hair) in [("dark", DARK), ("fair", FAIR)] { for tone in [1, 4, 7, 10] {
+        let d = drawn(&look(tone, hair));
+        let f = d.found.people[0].face.as_ref().unwrap();
+        // across the top of the head, down over the brow and out to the wall
+        let (top, side) = (f.at[10], f.at[234]);
+        let line = json!([{ "r": 0.05, "at": [[side.x - 0.12, top.y - 0.07], [top.x, top.y - 0.07], [top.x, top.y + 0.12]], "colour": "#96283c", "much": 90 }]);
+        let now = with(&d, &json!({ "dye": line }));
+        let (mut of_hair, mut closer, mut others, mut wrong) = (0, 0, 0, 0);
+        let hue = |p: [u8; 3]| { let p = p.map(log); [p[0] - p[1], p[2] - p[1]] };
+        let off = |p: [u8; 3]| { let (a, b) = (hue(p), hue(to)); (a[0] - b[0]).hypot(a[1] - b[1]) };
+        for (i, (was, is)) in d.img.pixels().zip(now.pixels()).enumerate() {
+            let (x, y) = ((i as u32 % d.img.width()) as f32 / d.img.width() as f32, (i as u32 / d.img.width()) as f32 / d.img.height() as f32);
+            let over = (y - (top.y - 0.07)).abs() < 0.02 && x > top.x - 0.08 && x < top.x + 0.03;
+            if over { of_hair += 1; if off(is.0) < off(was.0) * 0.6 { closer += 1; } }
+            // the face below its hair's edge, and the wall
+            let face = (x - top.x).abs() < 0.05 && y > top.y + 0.05 && y < top.y + 0.15;
+            if face || x < side.x - 0.10 { others += 1; if far(was.0, is.0) > 0.06 { wrong += 1; } }
+        }
+        if let Some(t) = std::env::var_os("LOOK") { now.save(std::path::Path::new(&t).join(format!("dye-{name}-{tone}.png"))).unwrap(); }
+        println!("{name:<5} tone {tone}: {}% of the hair under it, {wrong} of {others} beside", closer * 100 / of_hair);
+        assert!(closer * 100 > of_hair * 85 && wrong * 100 <= others, "{name} {tone}");
+    } }
+}

@@ -105,3 +105,26 @@ fn what_is_behind_does_not_flicker() {
         assert!(kept.1 < alone.1 * 0.4 && kept.0 < alone.0 * 0.7);
     } }
 }
+
+// hair coloured with a brush and a place moved by hand are on the face, not on
+// the picture: once the head has gone elsewhere, so have they
+#[test]
+fn what_was_done_by_hand_goes_along() {
+    for tone in [2, 9] {
+        let first = shot(&face(tone));
+        let second = shot(&Look { at: At { x: face(tone).at.x + 0.1, y: face(tone).at.y }, ..face(tone) });
+        let p = &first.1.people[0].face.as_ref().unwrap().at;
+        // the hair right over the forehead, and the chin
+        let (top, chin) = (p[10], p[152]);
+        let mut f = film(&json!([{ "person": 1, "points": { "chin": [0, 0.15] }, "dye": [{ "r": 0.04, "at": [[top.x - 0.03, top.y - 0.06], [top.x + 0.03, top.y - 0.06]], "colour": "#c81e46", "much": 100 }] }]), &first);
+        let (w, h) = (first.0.width() as f32, first.0.height() as f32);
+        for (shot, by) in [(&first, 0.0), (&second, 0.1)] {
+            let now = f.draw(&shot.0, &[(1, shot.1.people[0].clone(), 1.0)]);
+            let at = |img: &RgbImage, x: f32, y: f32| img.get_pixel(((x + by) * w) as u32, (y * h) as u32).0;
+            let (was, is) = (at(&shot.0, top.x, top.y - 0.06), at(&now, top.x, top.y - 0.06));
+            assert!(i32::from(is[0]) - i32::from(is[1]) > i32::from(was[0]) - i32::from(was[1]) + 25, "tone {tone}, {by}: {was:?} {is:?}");
+            let changed = |y0: f32, y1: f32| { let mut n = (0.0, 0.0); for (x, y, v) in now.enumerate_pixels() { let fy = y as f32 / h; if fy > y0 && fy < y1 && v != shot.0.get_pixel(x, y) { n = (n.0 + x as f32 / w, n.1 + 1.0); } } (n.0 / n.1, n.1) };
+            for (y0, y1) in [(top.y - 0.12, top.y), (chin.y - 0.03, chin.y + 0.05)] { let (mid, n) = changed(y0, y1); assert!(n > 100.0 && (mid - top.x - by).abs() < 0.03, "tone {tone}, {by}: {mid} {n}"); }
+        }
+    }
+}

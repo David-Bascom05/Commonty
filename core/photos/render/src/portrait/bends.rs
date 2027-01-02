@@ -47,6 +47,8 @@ pub fn face(one: &One, head: &Head, field: &mut Field) {
     // past its edge: the hair and the ears go with it, and less the further out
     let out = |a: f32| 1.0 - rise(1.05, 2.0, a);
 
+    for m in &one.points { let (c, r, by) = (f.at[m.at], m.reach, m.by); all.push(Box::new(move |x, y| { let w = bell((x - c.0).hypot(y - c.1) / r); (by[0] * w, by[1] * w) })); }
+
     let of = |n: &str| one.at("face", n);
     // across: each at its own height, with how much of the way to the middle
     for (name, much, h, from) in [

@@ -34,7 +34,7 @@ impl Film {
         };
         let (set, said) = read(asked, people)?;
         // for who comes later: what was asked for everybody, without what was found of anyone
-        let all: Vec<Value> = list.iter().filter(|o| o["person"] == "all").map(|o| { let mut o = o.clone(); o["person"] = json!(1); if let Some(o) = o.as_object_mut() { o.remove("spots"); o.remove("conceal"); } o }).collect();
+        let all: Vec<Value> = list.iter().filter(|o| o["person"] == "all").map(|o| { let mut o = o.clone(); o["person"] = json!(1); if let Some(o) = o.as_object_mut() { o.remove("spots"); o.remove("conceal"); o.remove("dye"); } o }).collect();
         let rest = match people.first() { Some(p) if !all.is_empty() => read(&json!(all), std::slice::from_ref(p))?.0.people.into_iter().next().map(|mut o| { o.marks.clear(); o }), _ => None };
         if set.people.is_empty() { return Err("nothing was set".into()); }
         Ok((Film { set, rest, before: vec![], last: vec![] }, said))
@@ -49,10 +49,10 @@ impl Film {
             match (&one.found.face, &now.face) {
                 (Some(was), Some(now)) => {
                     for s in to.spots.iter_mut().chain(&mut to.marks) { let (p, k) = along(was, now, At { x: s.x, y: s.y }, aspect); *s = Spot { x: p.x, y: p.y, r: s.r * k, ..*s }; }
-                    for l in &mut to.conceal { let mut wide = l.r; for q in &mut l.at { let (p, k) = along(was, now, At { x: q[0], y: q[1] }, aspect); *q = [p.x, p.y]; wide = l.r * k; } l.r = wide; }
+                    for l in to.conceal.iter_mut().chain(to.dye.iter_mut().map(|d| &mut d.line)) { let mut wide = l.r; for q in &mut l.at { let (p, k) = along(was, now, At { x: q[0], y: q[1] }, aspect); *q = [p.x, p.y]; wide = l.r * k; } l.r = wide; }
                 }
                 // on a face that is turned away there is nowhere to put them
-                _ => { to.spots.clear(); to.marks.clear(); to.conceal.clear(); }
+                _ => { to.spots.clear(); to.marks.clear(); to.conceal.clear(); to.dye.clear(); }
             }
             Some(to)
         }).collect();

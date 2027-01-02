@@ -76,7 +76,7 @@ How each of ours is done:
 | Volume, crown, root lift in two strengths, flat and greasy hair fluffed | `hair.volume`, `hair.crown`, `hair.grease` | shape, sums |
 | Stray hairs: all, face, edge | `hair.strays` | sums |
 | Silky, glossy | `hair.silky`, `hair.gloss` | sums |
-| Dyed: natural, bright, by hand; streaks and a gradient; the contour pen's hair | `hair.colour` with any colour, over all, the tips or streaks (styles), or by a brush | sums |
+| Dyed: natural, bright, by hand; streaks and a gradient; the contour pen's hair | `hair.colour` with any colour, over all, the tips or streaks (styles), or by a brush (`dye`) | sums |
 | Grown-out roots | `hair.roots` | sums |
 | Hairline, forehead's height; hair round the face | `hair.line`; `face.forehead`; `hair.frame` | shape |
 | Thin places and a wide parting filled | `hair.fill` | sums |
@@ -233,10 +233,19 @@ copied from a photo.
   faces, or everyone; a group, one of its sliders, left or right where there are two;
   Auto; a tap on a spot, the concealer brush, the brush that keeps a place. A tap on
   a face picks it.
+- **By hand** (`portrait_points.rs` in photos-core; `bends.rs`, `hair.rs`): 29 places
+  of a face have a name, and `points` keeps how far each is moved in the face's own
+  measure, the distance between its eyes, across and down. So they hold for a turned
+  head and go along in a video. One can go 0.45 of its reach at most, so that a face
+  does not fold; in the tab they are dots to draw, under Move. `dye` is a brush line
+  with a colour, and only hair takes it. On made-up faces, tones 1, 4, 7 and 10 with
+  dark and with fair hair: 99 to 100 % of the hair under the line took the colour,
+  and nothing beside it changed on the face or the wall. Seven places moved on a head
+  leaned by 12 degrees, tones 2 and 9: what was there is found where it was moved to,
+  and nothing out of its reach changed.
 - **For agents**: `photos.faces`, and `portrait` in `photos.edit` (below).
 
-Not yet: hair coloured by a brush; a person's own looks;
-the points of a face moved by hand; a shape of one's own kept; the tab on a video (the
+Not yet: a person's own looks; a shape of one's own kept; the tab on a video (the
 editor opens photos only; `portraitFilm` is there for it, with how far it is, a look at
 the first picture and a stop); the film in a motion photo; a video's own pictures a
 second, and its HDR.
@@ -340,7 +349,8 @@ for again, on any device.
 ```
 photos.faces { id } -> { people: [{ person, face: { x, y, w, h }, body: { x, y, w, h } }] }
 photos.edit  { id, portrait: [{ person: 1 | "all", auto?: 0-100, shape?: "Slim" | { name, much }, skin?: { smooth: 30 }, eyes?: { under: { left: 20 } },
-               spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }], push?: [{ r, at }] }, { hold: [{ r, at }] }] }
+               spots?: [[x, y, r]], conceal?: [{ r, at: [[x, y]] }], push?: [{ r, at }],
+               dye?: [{ r, at, colour: "#8a4a2a", much: 1-100 }], points?: { chin: [across, down], "mouth.corner.left": null } }, { hold: [{ r, at }] }] }
 ```
 
 Of a video, `photos.edit` takes `portrait` alone and answers `{ id, portrait }`: the new

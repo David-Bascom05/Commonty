@@ -10,7 +10,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { decoded, screenUrl } from "./photos.js";
 import { fromSource, toSource } from "./frame.js";
 import { colours } from "./portrait_colours.js";
-import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, nearest, put, shape, shapeOf, thinned, valueOf, wear } from "./portrait_sums.js";
+import { auto, autoOf, changed, dress, dressOf, faceOf, lookOf, movable, moveTo, nearest, put, shape, shapeOf, thinned, valueOf, wear } from "./portrait_sums.js";
 
 // the sliders in the groups they are shown in; one the device has and this
 // list does not is shown under its own name, at the end of its group
@@ -38,7 +38,7 @@ const GROUPS = [
 ];
 const STYLES = { apples: "Cheeks", lifted: "Lifted", nose: "Nose", under: "Under eyes", temples: "Temples", jaw: "Jaw", lip: "Lip", eye: "Eye", cheek: "Cheek", chin: "Chin", corner: "Corners", both: "Both lids", lower: "Lower lid", cheeks: "Cheeks" };
 const styled = (s) => STYLES[s] ?? s[0].toUpperCase() + s.slice(1);
-const BRUSHES = { Spot: "spots", Conceal: "conceal", Push: "push", Keep: "hold" };
+const BRUSHES = { Spot: "spots", Conceal: "conceal", Dye: "dye", Push: "push", Keep: "hold" };
 const SIDES = [["", "Both sides"], ["left", "Left"], ["right", "Right"]];
 const FACE = 40; // a face's picture, on the page
 
@@ -46,7 +46,7 @@ export function portrait(ed) {
   let said = null; // the device's: the sliders, Auto, and whether its models are here
   let here = []; // who was found: { person, found, marks, face }
   let who = 0; // the one who is set, 0 for everyone
-  let part = "Skin", size = 20, side = "", begun = false, over = false, looking = false, line = null, ring = 0, picture = null;
+  let part = "Skin", size = 20, side = "", begun = false, over = false, looking = false, line = null, held = null, ink = null, deep = 60, ring = 0, picture = null;
   const at = {}; // the slider shown in each group
   const paints = colours(ed);
   const set = () => ed.tool("portrait");
@@ -144,6 +144,12 @@ export function portrait(ed) {
       const row = el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Shapes" }, word("None", !on.length, () => put(null), { value: "" }), ...names.map((name) => word(name, on.some((s) => s.name === name), () => put(name), { value: name })));
       return [row, ...(now ? [el("c-slider", { label: now.name, min: 1, max: 100, from: 0, reset: 60, value: now.much, oninput: (e) => change((p) => shape(p, named(now.name), e.detail)), onchange: () => ed.done() })] : [])];
     }
+    if (part === "Move") return [el("div", { className: "ph-words-row", role: "toolbar", ariaLabel: "Move" }, word("Put back", false, () => { change((p) => { delete p.points; }); ed.done(); again(); }, { disabled: !all().some((n) => set()?.people.some((p) => p.person === n && p.points)) }))];
+    if (part === "Dye") {
+      const spec = said.sliders.find((s) => s.group === "hair" && s.name === "colour");
+      return [paints.row({ offered: spec.colours, own: false, colour: ink, pick(colour, done) { ink = colour; if (done) again(); } }), el("div", { className: "ph-sided" },
+        el("c-slider", { label: "Strength", min: 1, max: 100, reset: 60, value: deep, oninput: (e) => { deep = e.detail; } }), el("c-slider", { label: "Size", min: 1, max: 100, value: size, oninput: (e) => { size = e.detail; } }))];
+    }
     if (part in BRUSHES) return [el("c-slider", { label: "Size", min: 1, max: 100, value: size, oninput: (e) => { size = e.detail; } })];
     return group(GROUPS.find(([label]) => label === part));
   }
@@ -166,7 +172,7 @@ export function portrait(ed) {
     if (!here.length) return note("Nobody found in this photo");
     if (part === "Keep" && !set()) part = "Skin";
     if (GROUPS.find(([label]) => label === part)?.[1] === "body" && !hasBody()) part = "Skin";
-    heads = ["Auto", "Looks", "Shapes", ...GROUPS.filter(([, key]) => key !== "body" || hasBody()).map(([label]) => label), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
+    heads = ["Auto", "Looks", "Shapes", ...GROUPS.filter(([, key]) => key !== "body" || hasBody()).map(([label]) => label), ...(said.points && here.some((p) => p.found.face) ? ["Move"] : []), ...Object.keys(BRUSHES)].map((name) => word(name, part === name, () => open(name), { value: name }));
     groupDots();
     const people = here.length > 1 ? [el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "People" }, word("Everyone", !who, () => pick(0)), ...here.map(face))] : [];
     return [...people, el("div", { className: "ph-words-row ph-heads", role: "toolbar", ariaLabel: "Portrait" }, ...heads), ...tools()];
@@ -191,22 +197,33 @@ export function portrait(ed) {
   const scale = (b) => { const o = fromSource({ x: 0, y: 0 }, ed.src, ed.recipe), x = fromSource({ x: 1, y: 0 }, ed.src, ed.recipe); return Math.hypot((x.x - o.x) * b.w, (x.y - o.y) * b.h); };
   const place = (e) => toSource(ed.at(e), ed.src, ed.recipe);
   const inside = (p) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1;
+  // the places of their faces that can be moved, where the edit has them
+  const ratio = () => ed.src.h / ed.src.w;
+  const places = () => here.filter((p) => p.found.face && all().includes(p.person)).flatMap((p) => movable(p.found, said.points, set()?.people.find((o) => o.person === p.person)?.points, ratio()).map((h) => ({ ...h, person: p.person, found: p.found })));
+  const HOLD = 24; // how near a press takes one, on the page
   let pressed = null;
   function down(e) {
     if (!shown() || e.button || !ed.src || !here.length || e.target.closest?.("button, input")) return;
     if (!inside(ed.at(e))) return;
     const p = place(e), person = nearest(here, p);
     pressed = { x: e.clientX, y: e.clientY, p, person };
+    if (part === "Move") {
+      const c = ed.at(e), box = ed.box, far = (h) => { const q = fromSource(h, ed.src, ed.recipe); return Math.hypot((q.x - c.x) * box.w, (q.y - c.y) * box.h); };
+      const near = places().map((h) => ({ h, d: far(h) })).sort((a, b) => a.d - b.d)[0];
+      if (near && near.d < HOLD) { held = { ...near.h, off: [near.h.x - p.x, near.h.y - p.y], set: set() }; ed.paint(); }
+    }
     if (part in BRUSHES) { line = { at: [[p.x, p.y]], r: wide(person), person }; ed.paint(); }
   }
   function move(e) {
+    if (held) { const p = place(e), to = moveTo(held, { x: p.x + held.off[0], y: p.y + held.off[1] }, ratio()); change((o) => { (o.points ??= {})[held.name] = to; if (!to[0] && !to[1]) delete o.points[held.name]; }, [held.person]); ed.paint(); return; }
     if (!line || part === "Spot") return;
     for (const c of e.getCoalescedEvents?.() ?? [e]) { const p = place(c); line.at.push([p.x, p.y]); }
     ed.paint();
   }
   function up(e) {
-    const was = pressed, stroke = line;
-    pressed = line = null;
+    const was = pressed, stroke = line, hand = held;
+    pressed = line = held = null;
+    if (hand) { if (e.type === "pointerup" && set() !== hand.set) { ed.done(); again(); } else use(hand.set); ed.paint(); return; }
     if (!was) return;
     if (e.type !== "pointerup" || !shown()) { ed.paint(); return; }
     const still = Math.hypot(e.clientX - was.x, e.clientY - was.y) < 8;
@@ -217,12 +234,12 @@ export function portrait(ed) {
       change((p) => { (p.spots ??= []).push([...thinned(stroke.at, r, 1)[0], r]); }, whose);
     } else {
       const made = { r, at: thinned(stroke.at, r, ed.src.w / ed.src.h) };
-      if (key === "hold") { if (set()) use({ ...set(), hold: [...(set().hold ?? []), made] }); } else if (key !== "push" || made.at.length > 1) change((p) => { (p[key] ??= []).push(made); }, whose);
+      if (key === "hold") { if (set()) use({ ...set(), hold: [...(set().hold ?? []), made] }); } else if (key !== "push" || made.at.length > 1) change((p) => { (p[key] ??= []).push(key === "dye" ? { ...made, colour: ink ?? said.sliders.find((s) => s.group === "hair" && s.name === "colour").colours[0], much: deep } : made); }, whose);
     }
     ed.done();
     again();
   }
-  const two = () => { pressed = line = null; ed.paint(); };
+  const two = () => { if (held) use(held.set); pressed = line = held = null; ed.paint(); };
   const hears = [["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["two", two]];
   for (const [type, f] of hears) ed.stage.addEventListener(type, f);
 
@@ -234,7 +251,7 @@ export function portrait(ed) {
       bar.replaceChildren(...parts());
       return [bar];
     },
-    let() { line = pressed = null; paints.shut(); },
+    let() { line = pressed = held = null; paints.shut(); },
     draw(g, b) {
       if (!ed.src || !here.length) return;
       const on = ([x, y]) => { const p = fromSource({ x, y }, ed.src, ed.recipe); return [b.x + p.x * b.w, b.y + p.y * b.h]; }, k = scale(b), dpr = devicePixelRatio;
@@ -251,6 +268,20 @@ export function portrait(ed) {
         g.lineWidth = line.r * 2 * k;
         g.stroke();
       }
+      if (part === "Move" && !over) {
+        for (const h of places()) {
+          const [x, y] = on([h.x, h.y]), mine = held && held.name === h.name && held.person === h.person;
+          // small on a small face, or they would hide it; larger once it is zoomed in on
+          const dot = Math.min(4.5 * dpr, Math.max(1.2 * dpr, h.e * k * 0.06));
+          g.beginPath();
+          g.arc(x, y, dot * (mine ? 1.5 : 1), 0, Math.PI * 2);
+          g.fillStyle = h.moved || mine ? "rgb(255, 190, 60)" : "#fff"; // over a photo of any colour
+          g.fill();
+          g.strokeStyle = "rgba(10, 25, 45, .7)"; // the same
+          g.lineWidth = Math.min(1.5 * dpr, dot * 0.4);
+          g.stroke();
+        }
+      }
       if (ring) {
         for (const p of here) {
           if (!p.face || (who && who !== p.person)) continue;
@@ -266,9 +297,9 @@ export function portrait(ed) {
       }
       g.restore();
     },
-    idle: () => !(part in BRUSHES),
+    idle: () => !(part in BRUSHES) && part !== "Move",
     key(e) {
-      if (e.key === "Escape" && line) { two(); return true; }
+      if (e.key === "Escape" && (line || held)) { two(); return true; }
       if (e.key === "Escape" && paints.shut()) return true;
       return false;
     },

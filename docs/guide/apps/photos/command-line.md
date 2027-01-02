@@ -48,6 +48,8 @@ commonty photos edit <id> --person 2 --face-look evening/70
 commonty photos edit <id> --face-look from:<other id>
 commonty photos edit <id> --person 1 --face width=-20,jaw=-15 --nose wings=-20 --eyes size=10
 commonty photos edit <id> --person 1 --ready-shape natural/60 --body legs=20
+commonty photos edit <id> --person 1 --points chin=0/0.1,mouth.corner.left=-0.05/-0.03
+commonty photos edit <id> --person 1 --dye 0.03,0.45,0.2,0.55,0.2/#8a4a2a/60
 commonty photos date <id> <id> --about 1974
 commonty photos place <id> <id> --town "Springfield, Illinois"
 commonty photos trash <id>

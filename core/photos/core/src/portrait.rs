@@ -138,6 +138,10 @@ pub fn colour(v: &str) -> Option<[u8; 3]> {
 #[serde(deny_unknown_fields)]
 pub struct Stroke { pub r: f32, pub at: Vec<[f32; 2]> }
 
+/// A line of the brush that colours hair.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dyed { pub line: Stroke, pub colour: [u8; 3], pub much: f32 }
+
 /// A round place, in fractions of the photo: `r` of its width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot { pub x: f32, pub y: f32, pub r: f32, /** how surely it is a blemish, 0 to 1 */ pub sure: f32 }
@@ -156,6 +160,10 @@ pub struct One {
     pub conceal: Vec<Stroke>,
     /// pushed with a brush, as the bent photo showed it
     pub push: Vec<Stroke>,
+    /// hair coloured with a brush
+    pub dye: Vec<Dyed>,
+    /// places of the face moved by hand
+    pub points: Vec<crate::portrait_points::Moved>,
 }
 impl One {
     pub fn much(&self, group: &str, name: &str) -> Much { self.how(group, name).much }
@@ -167,7 +175,10 @@ impl One {
     /// of them at `k` of its strength. Its places are still the first picture's.
     pub fn on(&self, person: u32, found: Person, k: f32) -> One {
         let set = self.set.iter().map(|(s, h)| (*s, How { much: Much { left: h.much.left * k, right: h.much.right * k }, ..*h })).collect();
-        One { person, found, set, ..self.clone() }
+        let mut to = One { person, found, set, ..self.clone() };
+        for p in &mut to.points { p.by = p.by.map(|v| v * k); }
+        for d in &mut to.dye { d.much *= k; }
+        to
     }
     pub fn any(&self, group: &str) -> bool { self.set.iter().any(|s| s.0.group == group && s.1.much.any()) }
 }
@@ -193,6 +204,18 @@ fn strokes(v: Option<&Value>) -> Result<Vec<Stroke>, String> {
     let sound = |s: &Stroke| wide(s.r) && !s.at.is_empty() && s.at.iter().flatten().all(|v| place(*v));
     if all.iter().map(|s| s.at.len()).sum::<usize>() > MOST || !all.iter().all(sound) { return Err("a brush line outside the photo".into()); }
     Ok(all)
+}
+
+// { r, at, colour, much }
+fn dyed(v: &Value) -> Result<Vec<Dyed>, String> {
+    let say = "lines of hair colour: { r, at: [[x, y]], colour: \"#8a4a2a\", much: 0 to 100 }";
+    v.as_array().ok_or(say)?.iter().map(|l| {
+        let mut l = l.as_object().ok_or(say)?.clone();
+        let colour = l.remove("colour").as_ref().and_then(Value::as_str).and_then(colour).ok_or(say)?;
+        let much = l.remove("much").map_or(Some(60.0), |m| m.as_f64()).filter(|m| *m > 0.0 && *m <= 100.0).ok_or(say)? as f32 / 100.0;
+        let line = strokes(Some(&json!([l])))?.pop().ok_or(say)?;
+        Ok(Dyed { line, colour, much })
+    }).collect::<Result<Vec<_>, String>>().and_then(|all| if all.iter().map(|d| d.line.at.len()).sum::<usize>() > MOST { Err("too many lines".into()) } else { Ok(all) })
 }
 
 // [x, y, r], or with how sure it is
@@ -259,6 +282,8 @@ fn person(v: &Value) -> Result<One, String> {
             "marks" => one.marks = spots(Some(v))?,
             "conceal" => one.conceal = strokes(Some(v))?,
             "push" => one.push = strokes(Some(v))?,
+            "dye" => one.dye = dyed(v)?,
+            "points" => one.points = crate::portrait_points::of(v)?,
             "look" => look = crate::portrait_looks::of(v)?,
             group => for (name, v) in v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))? {
                 let s = slider(group, name).ok_or_else(|| format!("no slider is named {group}.{name}"))?;
@@ -294,7 +319,8 @@ pub fn lay(was: &mut Map<String, Value>, change: &Map<String, Value>) -> Result<
     for (group, v) in change {
         match group.as_str() {
             "person" | "look" => {}
-            "spots" | "conceal" | "push" | "marks" => { if v.as_array().is_none_or(Vec::is_empty) { was.remove(group); } else { was.insert(group.clone(), v.clone()); } }
+            "points" => crate::portrait_points::lay(was, v)?,
+            "spots" | "conceal" | "push" | "dye" | "marks" => { if v.as_array().is_none_or(Vec::is_empty) { was.remove(group); } else { was.insert(group.clone(), v.clone()); } }
             "found" => return Err("what was found is not set by hand".into()),
             _ => {
                 let sliders = v.as_object().ok_or_else(|| format!("{group}: sliders by their names"))?;
@@ -336,7 +362,7 @@ mod tests {
         assert_eq!(one.much("eyes", "under"), Much { left: 0.4, right: 0.0 });
         assert!(one.spots.len() == 1 && one.any("eyes") && !one.any("teeth"));
         for bad in [json!({ "skin": { "smooth": -1 } }), json!({ "skin": { "smooth": 101 } }), json!({ "skin": { "smooth": { "left": 1 } } }), json!({ "skin": { "nothing": 1 } }), json!({ "nothing": {} , "x": 1}), json!({ "spots": [[9, 0, 0.1]] }),
-            json!({ "spots": [[0.1, 0.1, 0]] }), json!({ "conceal": [{ "r": 0.1, "at": [] }] }), json!({ "skin": { "smooth": "30" } })] {
+            json!({ "spots": [[0.1, 0.1, 0]] }), json!({ "conceal": [{ "r": 0.1, "at": [] }] }), json!({ "skin": { "smooth": "30" } }), json!({ "dye": [{ "r": 0.1, "at": [[0.5, 0.5]] }] }), json!({ "dye": [{ "r": 0.1, "at": [[0.5, 0.5]], "colour": "#8a4a2a", "much": 101 }] }), json!({ "dye": [{ "r": 0.1, "at": [[9, 0.5]], "colour": "#8a4a2a" }] }), json!({ "points": { "chin": [0, 2] } })] {
             assert!(check(&tool(bad.clone())).is_err(), "{bad}");
         }
         assert!(check(&Tool::new(1, json!({ "people": [{ "person": 1, "skin": { "smooth": 1 } }] }))).is_err(), "nobody was found there");

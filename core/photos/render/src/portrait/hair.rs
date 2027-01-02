@@ -43,13 +43,14 @@ impl Hair {
 fn between(a: (f32, f32), b: (f32, f32)) -> (f32, f32) { ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0) }
 
 /// `skin`: this person's, as shading, melanin and blood.
-pub fn draw(s: &mut Sheet, p: &Places, hair: &Hair, skin: Option<[f32; 3]>, one: &One) {
+pub fn draw(s: &mut Sheet, p: &Places, hair: &Hair, skin: Option<[f32; 3]>, one: &One, size: (u32, u32)) {
     let k = |n: &str| one.at("hair", n);
     if k("strays") > 0.0 { strays(s, p, hair, k("strays")); }
     if let Some(t) = skin.filter(|_| k("fill") > 0.0) { fill(s, p, hair, t, k("fill")); }
     if k("roots") > 0.0 { roots(s, p, hair, k("roots")); }
     if k("grease") > 0.0 { grease(s, p, hair, k("grease")); }
     if k("colour") > 0.0 { colour(s, p, hair, one); }
+    dye(s, p, hair, one, size);
     if k("silky") > 0.0 { silky(s, p, hair, k("silky")); }
     if k("gloss") > 0.0 { gloss(s, p, hair, k("gloss")); }
 }
@@ -183,12 +184,29 @@ fn colour(s: &mut Sheet, p: &Places, hair: &Hair, one: &One) {
             }).collect() }
         }
     };
+    tint(s, p, hair, on, k, chosen("hair", "colour", &h));
+}
+
+/// Where a brush went over the hair, each line in its colour: what is not hair stays.
+fn dye(s: &mut Sheet, p: &Places, hair: &Hair, one: &One, size: (u32, u32)) {
+    let g = s.grid;
+    // (lines alike are one, or where they meet it is coloured twice)
+    let mut left: Vec<_> = one.dye.iter().collect();
+    while let Some(first) = left.first().copied() {
+        let (now, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|d| (d.colour, d.much) == (first.colour, first.much));
+        left = rest;
+        let lines: Vec<(Vec<(f32, f32)>, f32)> = now.iter().map(|d| (d.line.at.iter().map(|q| g.cell(q[0] * size.0 as f32, q[1] * size.1 as f32)).collect(), d.line.r * size.0 as f32 / g.step)).collect();
+        let on = Plane { w: p.w, h: p.h, v: (0..p.w * p.h).map(|i| if hair.on.v[i] <= 0.0 { 0.0 } else { hair.on.v[i] * lines.iter().map(|(at, r)| rise(*r, r * 0.55, super::sheet::far(at, (i % p.w) as f32, (i / p.w) as f32))).fold(0.0, f32::max) }).collect() };
+        tint(s, p, hair, on, first.much, super::makeup::ink(first.colour));
+    }
+}
+
+fn tint(s: &mut Sheet, p: &Places, hair: &Hair, on: Plane, k: f32, to: [f32; 3]) {
     // at its edge a place is part skin or wall: lighter than the hair already,
     // it would be lightened twice
     let (b, deep) = (s.brightness(), hair.on.blur(0.03 * p.e));
     let on = Plane { w: p.w, h: p.h, v: (0..on.v.len()).map(|i| { let edge = rise(0.98, 0.80, deep.v[i]); on.v[i] * (1.0 - edge * rise(0.25, 0.9, b.v[i] - bright(hair.tone))) }).collect() };
     let soft = three(|c| s.now[c].blur_in(&hair.on, 0.03 * p.e));
-    let to = chosen("hair", "colour", &h);
     lay(s, &soft, &on, k * 0.95, &Pigment { to, mid: bright(hair.tone), body: 0.8 });
 }
 

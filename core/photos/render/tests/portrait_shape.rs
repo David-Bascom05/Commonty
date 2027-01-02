@@ -241,3 +241,35 @@ fn the_other_person_stays() {
     let wrong = (0..h).flat_map(|y| (w..2 * w).map(move |x| (x, y))).filter(|&(x, y)| d.img.get_pixel(x, y) != after.get_pixel(x, y)).count();
     assert_eq!(wrong, 0);
 }
+
+// each place of the face moved by its name: what was there is where it was
+// moved to, on a leaning head as well, and what is out of its reach stays
+#[test]
+fn a_place_moved_by_hand_is_where_it_was_moved_to() {
+    for tone in [2, 9] {
+        let d = drawn(&Look { lean: 12.0, ..look(tone) });
+        let f = d.found.people[0].face.as_ref().unwrap();
+        let (w, h) = (d.img.width() as f32, d.img.height() as f32);
+        let p = |i: usize| (f.at[i].x * w, f.at[i].y * h);
+        let mid = |a: usize, b: usize| { let (a, b) = (p(a), p(b)); ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0) };
+        let (l, r) = (mid(33, 133), mid(263, 362));
+        let e = (r.0 - l.0).hypot(r.1 - l.1);
+        let (ax, ay) = ((r.0 - l.0) / e, (r.1 - l.1) / e);
+        // how unlike a patch round a place is to the one round another
+        let unlike = |a: &RgbImage, p: (f32, f32), b: &RgbImage, q: (f32, f32)| { let n = (0.05 * e) as i32; let mut s = 0; for y in -n..=n { for x in -n..=n { let at = |i: &RgbImage, p: (f32, f32)| i.get_pixel((p.0.round() as i32 + x) as u32, (p.1.round() as i32 + y) as u32).0; let (u, v) = (at(a, p), at(b, q)); s += (0..3).map(|c| i32::from(u[c].abs_diff(v[c]))).sum::<i32>(); } } s as f32 / (3 * (2 * n + 1) * (2 * n + 1)) as f32 };
+        let mut worst = 0f32;
+        for (name, i, by) in [("eye.out.left", 33, [-0.08, -0.05]), ("eye.in.right", 362, [-0.05, 0.05]), ("brow.peak.left", 105, [0.0, -0.1]), ("brow.out.right", 300, [0.06, -0.08]), ("nose.wing.left", 129, [0.06, 0.0]), ("mouth.corner.right", 291, [0.06, -0.09]), ("lip.under", 17, [0.0, 0.1])] {
+            let now = with(&d, &json!({ "points": { name: by } }));
+            let (at, d2) = (p(i), ((by[0] * ax - by[1] * ay) * e, (by[0] * ay + by[1] * ax) * e));
+            let (there, stays) = (unlike(&d.img, at, &now, (at.0 + d2.0, at.1 + d2.1)), unlike(&d.img, at, &now, at));
+            worst = worst.max(there / stays);
+            assert!(there < stays * 0.6, "{name}, tone {tone}: {there} there, {stays} where it was");
+            let far = d.img.enumerate_pixels().filter(|(x, y, _)| (*x as f32 - at.0).hypot(*y as f32 - at.1) > 0.45 * e).all(|(x, y, v)| v == now.get_pixel(x, y));
+            assert!(far, "{name}, tone {tone}: what is out of its reach stays");
+        }
+        println!("tone {tone}: at most {:.0}% of the difference is left", worst * 100.0);
+        // the edge of the face goes too, and the wall stays straight
+        let (jaw, wall) = (with(&d, &json!({ "points": { "jaw.left": [-0.2, 0.0], "chin": [0.0, 0.2], "temple.right": [0.1, 0.0] } })), &d.img);
+        assert!(jaw != *wall && (0..40).all(|x| (0..d.img.height()).all(|y| jaw.get_pixel(x, y) == wall.get_pixel(x, y))));
+    }
+}
