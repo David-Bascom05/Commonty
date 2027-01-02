@@ -6,7 +6,7 @@
 import { fail, invoke, refresh, settingsWrite, status } from "../../app.js";
 import { noteSwitches } from "../../shared/notify/switches.js";
 import { appSettings, block, section } from "../appsettings.js";
-import { lookedAt } from "./looked.js";
+import { lookedAt } from "./bylook.js";
 import { awayList } from "./memories.js";
 import { peopleModel } from "./peoplemodel.js";
 import { selectModel } from "./selectmodel.js";

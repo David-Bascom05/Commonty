@@ -71,7 +71,7 @@ function device({ photos = 3000, years = 6, last = "2026-12-26", phone = false, 
       at.days.at(-1)[1]++;
     }
     // (what only looks like the words, as photos.rs gives it: a month of no number)
-    if (alike(view).length) out.push({ month: 0, count: alike(view).length, days: [] });
+    if (alike(view).length) out.push({ month: 0, count: alike(view).length, days: [[0, alike(view).length]] });
     return out;
   };
   const of_ = (view, e) => { const g = view === "timeline" && groups.find((x) => x.top === e.id); return g && shows(g).length > 1 ? { of: shows(g) } : {}; };
