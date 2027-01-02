@@ -1275,10 +1275,9 @@ change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
-record of what passed. Three machines do it side by side (`PARTS`): Friends whole;
-the Workers with buckets, Projects and the app's states; and all others, every new
+record of what passed. Two machines do it side by side (`PARTS`): the Workers with buckets, Projects and the app's states; and all others, every new
 check among them. Cold, one machine took an hour, most of it our own crates, which
-each of these checks builds with features of its own. Friends whole takes its test
+each of these checks builds with features of its own. Friends whole, a job of its own, takes its test
 program from `testPrograms` (`core/rust.nix`): our crates quickly made and once each,
 the outside ones as they ship; the released storage beside today's, and the box's
 image scripts, take their programs from `quick` (the same file), made the same way. The AI engine's C++ is a build of its own (`engine`,

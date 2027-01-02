@@ -37,7 +37,6 @@ accounts-worker buckets control-worker control-way-back storage-released
 # machine took an hour. Each of these builds our crates with features of its
 # own, so they share next to nothing. What is not named is in "rest"
 PARTS = {
-    "friends": ["friends-whole"],
     "workers": ["accounts-worker", "app-states", "buckets", "cargo-nix", "control-way-back", "control-worker", "projects"],
 }
 PARTS["rest"] = [n for n in CHECKS if n not in sum(PARTS.values(), [])]
