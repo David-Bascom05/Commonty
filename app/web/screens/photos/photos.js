@@ -12,6 +12,7 @@ import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
+import { asking as asks } from "./asking.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -642,9 +643,10 @@ export const photos = {
     // what the grid shows: the summary as last read, drawn now, and again
     // whenever the device answers with another
     let shown = "";
+    const ask = asks();
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      const loading = !!o.reading && !o.summary.length;
+      const loading = ask.loading(o);
       const key = loading ? "loading" : JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
@@ -669,7 +671,12 @@ export const photos = {
     // photos, so the first screen waits on a single round trip. Slow or
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
-    let asking = 0, again = 0, left = false;
+    let asking = 0, again = 0, redo = 0, left = false;
+    const later = (o) => {
+      clearTimeout(again);
+      const wait = ask.next(o);
+      if (wait) again = setTimeout(open, wait);
+    };
     const open = () => {
       if (left) return;
       const n = ++asking;
@@ -679,11 +686,9 @@ export const photos = {
         if (n !== asking) return;
         if (!/^Importing/.test(note.textContent)) note.textContent = "";
         opens.set(view, o);
+        // the library is still being read: what has come is shown
+        later(o);
         show(o);
-        // a new device is still reading the library: what has come is shown
-        clearTimeout(again);
-        // (the device answers with the first photos as they come, so it is asked on at once)
-        if (o.reading) again = setTimeout(open, o.summary.length ? 2000 : 100);
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;
@@ -701,11 +706,12 @@ export const photos = {
       if (!services.includes("photos") || left) return;
       forgetMonths();
       const top = scroller.scrollTop;
-      again = setTimeout(() => {
+      redo = setTimeout(() => {
         invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
           if (left) return;
           opens.set(view, o);
           shown = "";
+          later(o);
           show(o);
           scroller.scrollTop = top;
           drawSoon();
@@ -724,7 +730,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(redo); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

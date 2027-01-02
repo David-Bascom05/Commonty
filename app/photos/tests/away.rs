@@ -324,12 +324,16 @@ fn a_library_still_on_its_way_is_no_failure() {
     let d = Arc::new(a.w.device("phone"));
     d.unlock_now(Some(PIN), &|_| Ok(())).unwrap();
     assert_eq!(open(&d), Ok((0, true)));
+    // the library itself has nothing, whichever view is asked for
+    let trash = || d.photos(&json!({ "do": "open", "view": "trash", "dpr": 2.6 })).unwrap();
+    assert_eq!(trash()["none"], true);
     a.relay.silent.store(0, SeqCst);
     let whole = Instant::now();
     while open(&d).unwrap() != (60, false) {
         assert!(whole.elapsed() < Duration::from_secs(60), "{:?}", open(&d));
         std::thread::sleep(Duration::from_millis(50));
     }
+    assert_eq!(trash()["none"], false, "an empty Trash is not an empty library");
     d.lock(Why::Asked);
     for i in 0..3 { a.relay.up(i, false); }
     let d = Arc::new(a.w.device("other"));
@@ -387,6 +391,8 @@ fn a_library_with_some_missing_is_never_said_to_be_whole() {
     let (n, reading) = open(&d).unwrap();
     assert!(n > 0 && n < 40, "{n} kept");
     assert!(reading, "{n} of 40 said to be all");
+    let trash = d.photos(&json!({ "do": "open", "view": "trash", "dpr": 2.6 })).unwrap();
+    assert!(trash["reading"] == true && trash["none"] == false && trash["left"].as_u64() >= Some(40 - n), "{trash}");
     a.relay.silent.store(0, SeqCst);
     a.relay.trip.store(0, SeqCst);
     let began = Instant::now();

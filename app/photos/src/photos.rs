@@ -45,6 +45,8 @@ struct Opened {
     // much of the library is being read from the boxes (`first_read`)
     reading: Arc<std::sync::atomic::AtomicBool>,
     readings: Arc<std::sync::atomic::AtomicUsize>,
+    // it ended with some missing, and waits before it is begun again
+    rests: Arc<std::sync::atomic::AtomicBool>,
     // why the last of them brought nothing, until the next begins
     failed: Arc<Mutex<Option<String>>>,
     // when the first of them began
@@ -333,12 +335,18 @@ impl Blobs for FirstRead<'_> {
     fn age(&self) -> Option<i64> { self.store.age() }
 }
 
+/// Whether the library is still being read (`on`), nothing of it here yet
+/// (`none`), and how much is missing, as far as this device knows; `rests`
+/// between two readings
+#[derive(Default)]
+struct Reading { on: bool, none: bool, rests: bool, left: usize }
+
 /// A library this device has little of (a phone just added) is read behind
 /// Photos when it is opened, and shown as it comes: whether that is going on.
 /// An error while the account's files are not listed here yet, or when a
 /// reading ended and nothing of it came, or none in `LONG`: the page asks
 /// again, and the reading goes on.
-fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
+fn first_read(device: &Device, o: &Opened) -> Result<Reading, String> {
     const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
     const LONG: std::time::Duration = std::time::Duration::from_secs(20);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
@@ -347,10 +355,13 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
     // not even photos this device added itself before it read the boxes
     let nothing = |l: &Photos| !l.was_read() && l.is_empty();
     // to the last of it: while anything is missing it is being read, and said so
-    let far = |l: &Photos| Ok::<_, String>(!l.was_read() || l.lacks(&b)? > 0 || l.unread() > 0);
-    if !far(&o.lib.read())? { return Ok(false); }
+    let far = |l: &Photos| {
+        let left = l.lacks(&b)? + l.unread();
+        Ok::<_, String>(Reading { on: !l.was_read() || left > 0, none: nothing(l), rests: o.rests.load(SeqCst), left })
+    };
+    if !far(&o.lib.read())?.on { return Ok(Reading::default()); }
     if b.list("photos/e/")?.is_empty() {
-        return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(false) };
+        return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(Reading::default()) };
     }
     if !o.reading.swap(true, SeqCst) {
         // one that never comes is asked for ever more seldom
@@ -364,10 +375,12 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
             let stopped = (read.is_err() || o.lib.read().unread() > 0) && sitting.now();
             if nothing(&o.lib.read()) { *o.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(read.err().unwrap_or("not read yet".into())); }
             // nothing of the library is held while it waits: a lock lets go of it
-            let reading = o.reading.clone();
+            let (reading, rests) = (o.reading.clone(), o.rests.clone());
             drop((o, device, sitting));
             // out of reach, or the minute's requests used up: asked again then
+            rests.store(stopped, SeqCst);
             if stopped { std::thread::sleep(again); }
+            rests.store(false, SeqCst);
             reading.store(false, SeqCst);
         });
     }
@@ -377,7 +390,7 @@ fn first_read(device: &Device, o: &Opened) -> Result<bool, String> {
     while nothing(&o.lib.read()) {
         if let Some(e) = o.failed.lock().unwrap_or_else(|e| e.into_inner()).clone() { return Err(format!("no box in reach: {e}")); }
         if since.elapsed() >= LONG { return Err("no box in reach: none has answered yet".into()); }
-        if from.elapsed() >= FIRST { return Ok(true); }
+        if from.elapsed() >= FIRST { break; }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     far(&o.lib.read())
@@ -423,7 +436,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read();
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, reading: Arc::default(), readings: Arc::default(), failed: Arc::default(), since: Arc::default() };
+    let o = Opened { lib: p, token, fitted, reading: Arc::default(), readings: Arc::default(), rests: Arc::default(), failed: Arc::default(), since: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -682,7 +695,7 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        let reading = what == "open" && first_read(self, &opened(self)?)?;
+        let reading = if what == "open" { first_read(self, &opened(self)?)? } else { Reading::default() };
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
             let lib = p.read();
             checked(&lib, action, shown)?;
@@ -696,7 +709,7 @@ impl PhotosExt for Device {
                     let months = lib.summary(v, shown);
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
-                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first, "reading": reading });
+                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first, "reading": reading.on, "none": reading.none, "rests": reading.rests, "left": reading.left });
                     settle(self, &lib);
                     Ok(answer)
                 }
