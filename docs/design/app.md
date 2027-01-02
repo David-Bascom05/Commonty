@@ -16,9 +16,8 @@ people's homes, so private things open only in code installed on the device.
 ## How it works
 
 - Tauri 2, one codebase for Linux, Windows, Mac and Android, all four from the
-  start. iPhone has no private access for now: every way onto an iPhone needs a
-  paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
-  the same code when there is one.
+  start. iPhone is the same code, built and tried in the simulator first
+  ("iPhone: the spec"): giving it to people needs a paid Apple account.
 - Private pages show in the app's own window. There is no local web server
   for the window: nothing for a website or another user to reach. The one
   exception is Passwords' server for the Bitwarden apps (passwords.md, The
@@ -149,6 +148,64 @@ Decided 2026-12-08 (David): most people will not want every app.
   places. Drawn at once, saved behind (`kit/arrange.js`; the walk holds
   a drag to 50 ms).
 
+## Fonts
+
+Decided with David 2027-01-01. One set of fonts for every app, as there
+is one of emoji: Photos' text and collages, Pages, the PDF editor.
+
+- **The app's own look stays as it is**: Public Sans and IBM Plex Mono. The set is
+  for what people make.
+- **About thirty families**, each there for a reason: plain sans and serif, rounded,
+  condensed, typewriter, handwriting, brush, poster, comic. Chinese has at least
+  a sans, a serif, a handwriting and a poster one; Japanese, Korean, Arabic,
+  Hebrew, Cyrillic and Greek at least a sans. A letter a font lacks is taken from
+  one that has it, the same one on every device.
+- Only fonts under the SIL Open Font License or as free, each with where it comes
+  from, its version, licence and hash, as `core/pdf/fonts/README.md` has them.
+- **One file draws everywhere.** The window and the Rust that writes the file
+  (photos-render, pdf) read the same font, so what is exported is what was
+  seen. A test draws each font in both.
+- **Small ones come with the app; large ones when first used.** A Chinese font is
+  several MB. It comes from Commonty's own release files, checked against its
+  hash, and then stays on the device. Nothing is asked of a font company or
+  another server.
+- **A person's own fonts** can be added as files, are kept sealed in their space and
+  are on all their devices. They are read as hostile files: bounded, by the
+  Rust reader first, and refused if it can't read them.
+- What was made names its font. A device without it says so and shows the nearest,
+  and changes nothing in the file.
+- One picker (`app/web/shared/fonts`): each name in its own letters, search, recent
+  ones, and the ones that hold what is typed first.
+- For agents: `fonts.list`, and a font's name wherever text is set.
+
+As built (`core/fonts`, its README.md lists each font with its source, version, licence
+and hash; the device's part is `app/device/src/fonts.rs`):
+
+- A font is named by its id (`playfair-display`), a person's own by its hash
+  (`own-<hash>`). The bytes are in the Rust alone: the window asks for a file when something is
+  written in it, and draws it in the same way as the rest.
+- A letter the font lacks is looked for in Inter, Heebo, Cairo, then Noto Sans SC, JP and
+  KR, in that order on every device; with Japanese letters in the words, JP stands before SC. What
+  nobody here has is left out and said, with the large font that would draw it.
+- A font not on this device is drawn in the first of its kind that came with the
+  app, and that is said; what names it is not changed.
+- Words are laid out and painted by one function for every app: lines, weight, sides,
+  room between letters and lines, a curve, an outline, a shadow, a ground.
+- A person's own font is one file of their storage, `.commonty/fonts/<hash>.<weights>.<name>`:
+  there is no list beside it, so nothing is joined and nothing can disagree.
+- `fonts.list` is answered to a program allowed Photos, where text is set today; the CLI has it
+  as `commonty photos fonts`.
+- Not yet: the large fonts are listed with their hashes, and asking for one says that it is
+  not to be had until their release (`fonts-1`) is put up. Pages and the PDF editor have no
+  picker yet.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| A font file made to harm | read by safe Rust first: at most 30 MB, every letter's outline bounded; only then kept or given to the window | `a_hostile_font_is_refused_or_read_and_never_brings_it_down` |
+| Whoever serves the large fonts gives another file | size and hash are in the app; a file that is not it is never written | `a_large_font_is_kept_only_when_it_is_the_lists_own` |
+| The export draws other letters than were seen | the same file, and both held to the same drawing | `what_each_font_draws_is_what_the_window_was_held_to`, `tests/window/fonts.mjs` |
+| The next person at this device has one's own fonts | read from sealed storage, held for the sitting alone; the window lets its faces go | `a_persons_own_font_is_kept_sealed_found_after_a_restart_and_taken_away` |
+
 ## Emoji
 
 - The letters every device has are a list in the window, with one search and one
@@ -233,6 +290,54 @@ Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
   over it, so a cut leaves the old app or the new one.
 - Going back from a version that does not start: [app-way-back.md](app-way-back.md)
   (designed, not built).
+
+## Uploads on Wi-Fi only: the spec
+
+Decided with David 2027-01-01. Photo backup has such a switch of its own already, on from the start;
+this is for the whole app and isn't built.
+
+- Settings, This device, on a phone: **"Upload only on Wi-Fi"**, on from the start. It is one rule in core,
+  asked before any file is sent, in every app: a photo added by hand, a file, a film, a song, an attachment, a computer's
+  work on the phone's behalf, and reading back what was sent.
+- Photo backup follows it. Its own switch goes, so that there is one place, and a phone where
+  that one was off starts with this one off.
+- **Small changes still go**: a favourite, a caption, a note's text, a mail's words, settings, sharing. They are a few
+  KB, and holding them would leave the other devices behind. Files over 256 KB wait.
+- What waits is saved on the phone, sealed, and shows as waiting for Wi-Fi where its app shows
+  uploads, with **Upload now** for that one thing. A mail with a waiting attachment says so before it is sent.
+- A network the system calls metered counts as mobile data, a phone's hotspot included.
+- Moving from Wi-Fi to mobile data stops a file under way at its next part, and it goes on from there.
+- Agents and the CLI ask the same rule.
+
+**Done when** a test counts the bytes sent over a metered network in every app, with the switch on, and finds only
+small changes.
+
+## iPhone: the spec
+
+Decided with David 2027-01-01, not built.
+
+- **Built now, given out later.** The iPhone app is the same code as the other four. It is
+  built and run in Apple's simulator on GitHub's Macs, with made-up data, without an Apple
+  account. The paid account comes when the app is good enough to hand to somebody.
+- Apple's fee waiver is for registered nonprofits, accredited schools and governments, so it
+  is not counted on.
+- **In this order, and no further for now:**
+  1. The app builds and opens in the simulator, and GitHub checks that on changes to the app.
+  2. Sign-in, the device key, unlocking, and the connection to the boxes.
+  3. Photos, with backup and the share sheet.
+- Other apps show as far as the shared screens carry them. What cannot work on an iPhone is
+  not offered there: the coding agent, hosting, programs of other makers.
+- An iPhone app starts no helper programs. What runs as a process of its own elsewhere
+  (models, video tools) runs inside the app or in one of Apple's extensions, or is left out.
+  Hostile files then lose the wall a process gives, so each such reader says what bounds it.
+- The device key sits in the Secure Enclave, and nothing that opens private data goes into
+  iCloud's keychain or a backup.
+- Backup with the phone locked uses Apple's upload extension for photo libraries (iOS 26.1).
+  The same rules hold as on Android: only chosen folders, and a choice applies once it
+  shows as saved.
+
+Only a real iPhone can show backup overnight, the Secure Enclave, battery use, and the
+private connection as the system runs it. Until then these count as not tested.
 
 ## Programs on this computer
 

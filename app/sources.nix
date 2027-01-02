@@ -15,11 +15,9 @@
   ./computers/build.rs
   ./games/build.rs
   ./dictation/build.rs
-  # the speech engine's, which builds nothing for a phone
-  ../core/ai/engine/build.rs
   ./passwords/build.rs
   ./updater/build.rs
-  # the ggml engine's: the workspace names it; no phone build links it
+  # the ggml engine's: for a phone it builds the small networks alone
   ../core/ai/engine/build.rs
   ./tauri/tauri.conf.json
   ./tauri/capabilities
@@ -31,8 +29,8 @@
   ../docs/guide
   ./isolation
   ../fleet/fleet.json
-  # the export renderer's font, compiled in (photos-render text.rs)
-  ../core/photos/render/fonts
+  # the fonts every app shares, compiled in (core/fonts list.rs)
+  ../core/fonts/files
   # the PDF library's stand-in fonts, compiled in (core/pdf fonts.rs)
   ../core/pdf/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)

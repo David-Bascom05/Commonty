@@ -241,7 +241,7 @@ mod tests {
         let (a, b) = (prog(1), prog(2));
         g.answer(&a, Service::Photos, true);
         assert_eq!(g.grant_of(&a, Service::Photos), None, "allowed, nothing chosen: nothing");
-        let albums = Grant { write: false, albums: Some(vec!["ab".repeat(16)]) };
+        let albums = Grant { write: false, edit: false, albums: Some(vec!["ab".repeat(16)]), people: false };
         g.grant(&a, albums.clone());
         assert_eq!(g.grant_of(&a, Service::Photos), Some(albums));
         assert_eq!(g.grant_of(&a, Service::Git), None, "not allowed Git");
@@ -250,7 +250,7 @@ mod tests {
         g.grant(&b, Grant::all());
         assert_eq!(g.grant_of(&b, Service::Photos), None);
         g.answer(&b, Service::Photos, true);
-        g.grant(&b, Grant { write: true, albums: Some(vec!["not an id".into()]) });
+        g.grant(&b, Grant { write: true, edit: false, albums: Some(vec!["not an id".into()]), people: false });
         assert_eq!(g.decide(&b, Service::Photos), Decision::Denied);
         assert_eq!(g.grant_of(&b, Service::Photos), None);
         // asked again after Stop: the old grant does not come back
@@ -338,10 +338,10 @@ mod tests {
         let mut g = Gate::default();
         let a = prog(1);
         g.answer(&a, Service::Photos, true);
-        g.grant(&a, Grant { write: true, albums: None });
+        g.grant(&a, Grant { write: true, edit: false, albums: None, people: false });
         let again = prog(1);
         assert_eq!(g.decide(&again, Service::Photos), Decision::Allowed);
-        assert_eq!(g.grant_of(&again, Service::Photos), Some(Grant { write: true, albums: None }));
+        assert_eq!(g.grant_of(&again, Service::Photos), Some(Grant { write: true, edit: false, albums: None, people: false }));
         assert_eq!(g.decide(&prog(2), Service::Photos), Decision::Ask, "another file");
         let swapped = Program { path: a.path.clone(), digest: "e2".repeat(32), process: None };
         assert_eq!(g.decide(&swapped, Service::Photos), Decision::Ask, "other bytes at its path");

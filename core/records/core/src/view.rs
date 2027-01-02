@@ -442,44 +442,67 @@ impl<S: Seal + Sync> View<S> {
     /// Every record whose `field` passes `keep`, without an index: one column
     /// of each page, on every core
     pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
-        let mut out: Vec<RecordId> = Vec::new();
-        if let Some((t, column)) = self.tables.get(table).and_then(|t| Some((t, t.fields.iter().position(|f| f == field)?))) {
+        self.column(table, field, |_, v| keep(v).then_some(())).into_iter().map(|(id, ())| id).collect()
+    }
+
+    /// What `read` makes of every value of `field`, with its record, in the
+    /// records' order; the same way
+    pub fn column<T: Send>(&self, table: &str, field: &str, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        self.rows(table, &[field], |id, v| if v[0].is_empty() { None } else { read(id, v[0]) })
+    }
+
+    /// What `read` makes of each record from these of its fields, in their
+    /// order and empty where a record has none; in the records' order. Those
+    /// columns of each page alone, each read once, on every core
+    pub fn rows<T: Send>(&self, table: &str, fields: &[&str], read: impl Fn(&RecordId, &[&[u8]]) -> Option<T> + Sync) -> Vec<(RecordId, T)> {
+        let mut out: Vec<(RecordId, T)> = Vec::new();
+        if let Some(t) = self.tables.get(table) {
+            let at: Vec<Option<usize>> = fields.iter().map(|f| t.fields.iter().position(|g| g == f)).collect();
             let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
             let each = t.pages.len().div_ceil(cores).max(1);
-            let keep = &keep;
-            std::thread::scope(|s| {
-                let threads: Vec<_> = t
-                    .pages
-                    .chunks(each)
-                    .map(|pages| {
-                        s.spawn(move || {
-                            let mut found = Vec::new();
-                            for page in pages {
-                                let column = self.bytes(&page.columns[column]);
-                                let Some(values) = Column::read(&column, page.rows) else { continue };
-                                let mut ids = None;
-                                for row in 0..page.rows {
-                                    let v = values.get(row);
-                                    if !v.is_empty() && keep(v) {
-                                        let ids = ids.get_or_insert_with(|| self.bytes(&page.ids));
-                                        found.extend(Self::id(ids, row));
-                                    }
-                                }
-                            }
-                            found
-                        })
-                    })
-                    .collect();
-                for t in threads {
-                    out.extend(t.join().unwrap_or_default());
+            let (read, at) = (&read, &at);
+            let some = |pages: &[Page]| {
+                let mut found = Vec::new();
+                for page in pages {
+                    let held: Vec<_> = at.iter().map(|c| c.map(|c| self.bytes(&page.columns[c]))).collect();
+                    // one that does not read: as `scan` has it, its page shows none
+                    let Some(columns) = held.iter().map(|b| b.as_ref().map(|b| Column::read(b, page.rows).ok_or(())).transpose()).collect::<Result<Vec<_>, _>>().ok() else { continue };
+                    let ids = self.bytes(&page.ids);
+                    let mut row_of: Vec<&[u8]> = vec![&[]; fields.len()];
+                    for row in 0..page.rows {
+                        for (v, c) in row_of.iter_mut().zip(&columns) { *v = c.as_ref().map_or(&[], |c| c.get(row)); }
+                        if row_of.iter().all(|v| v.is_empty()) { continue; }
+                        let Some(id) = Self::id(&ids, row) else { continue };
+                        found.extend(read(&id, &row_of).map(|made| (id, made)));
+                    }
                 }
-            });
+                found
+            };
+            if t.pages.len() <= 1 { out = some(&t.pages); } else {
+                let some = &some;
+                std::thread::scope(|s| {
+                    let threads: Vec<_> = t.pages.chunks(each).map(|pages| s.spawn(move || some(pages))).collect();
+                    for t in threads {
+                        match t.join() {
+                            Ok(found) => out.extend(found),
+                            // `read` failed: no short list passes for the whole
+                            Err(e) => std::panic::resume_unwind(e),
+                        }
+                    }
+                });
+            }
         }
         if !self.over.is_empty() {
-            out.retain(|id| !self.over.contains_key(&(table.to_string(), *id)));
-            let now = self.over.iter().filter(|(k, v)| k.0 == table && v.as_ref().and_then(|v| v.get(field)).is_some_and(|v| !v.is_empty() && keep(v)));
-            out.extend(now.map(|(k, _)| k.1));
-            out.sort_unstable();
+            let table = table.to_string();
+            let laid: std::collections::BTreeSet<RecordId> = self.over.keys().filter(|k| k.0 == table).map(|k| k.1).collect();
+            out.retain(|(id, _)| !laid.contains(id));
+            for (k, v) in self.over.iter().filter(|(k, _)| k.0 == table) {
+                let Some(v) = v else { continue };
+                let row: Vec<&[u8]> = fields.iter().map(|f| v.get(*f).map_or(&[][..], |v| &v[..])).collect();
+                if row.iter().all(|v| v.is_empty()) { continue; }
+                out.extend(read(&k.1, &row).map(|made| (k.1, made)));
+            }
+            out.sort_unstable_by_key(|(id, _)| *id);
         }
         out
     }

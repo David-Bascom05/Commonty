@@ -4,16 +4,15 @@
 
 const short = (n) => String(Number(n.toFixed(1)));
 
-// "1/125 s, f/6.3, ISO 400"
+// "35 mm, f/6.3, 1/125, ISO 400"
 export function exposure(s) {
-  const time = s.exposure && (s.exposure < 0.4 ? `1/${Math.round(1 / s.exposure)} s` : `${short(s.exposure)} s`);
-  return [time, s.aperture && `f/${short(s.aperture)}`, s.iso && `ISO ${s.iso}`].filter(Boolean).join(", ");
+  const time = s.exposure && (s.exposure < 0.4 ? `1/${Math.round(1 / s.exposure)}` : `${short(s.exposure)} s`);
+  return [s.focal && `${short(s.focal)} mm`, s.aperture && `f/${short(s.aperture)}`, time, s.iso && `ISO ${s.iso}`].filter(Boolean).join(", ");
 }
-// "NIKKOR Z 24-70mm, 35 mm (52 mm on 35 mm film)"
+// "NIKKOR Z 24-70mm, as 52 mm on 35 mm film"
 export function lens(s) {
   const film = s.focal35 && (!s.focal || Math.abs(s.focal35 - s.focal) >= 1);
-  const long = [s.focal && `${short(s.focal)} mm`, film && (s.focal ? `(${s.focal35} mm on 35 mm film)` : `${s.focal35} mm on 35 mm film`)].filter(Boolean).join(" ");
-  return [s.lens, long].filter(Boolean).join(", ");
+  return [s.lens, film && `as ${s.focal35} mm on 35 mm film`].filter(Boolean).join(", ");
 }
 // "6048 x 4024, 24 megapixels, 27.4 MB"
 export function measure(d, bytes) {
@@ -21,8 +20,5 @@ export function measure(d, bytes) {
   const mega = all / 1e6;
   return [all && `${d.width} x ${d.height}`, all && d.media !== 1 && mega >= 0.95 && `${mega < 10 ? short(mega) : Math.round(mega)} megapixels`, d.bytes && bytes(d.bytes)].filter(Boolean).join(", ");
 }
-export function place(d) {
-  if (!d.place) return "";
-  const at = `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}`;
-  return d.near ? `Near ${d.near} (${at})` : at;
-}
+// by its name; in numbers only where no town is near
+export const place = (d) => (!d.place ? "" : d.near ?? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}`);

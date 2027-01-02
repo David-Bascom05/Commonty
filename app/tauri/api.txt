@@ -121,6 +121,9 @@ crate::commands: pub fn emoji(device: State<'_, Device>, action: serde_json::Val
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn file_token(device: State<'_, Device>) -> Result<String, String>
 crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
+crate::commands: pub fn find(device: State<'_, Device>, asked: commonty_app_device::find::Asked) -> Result<commonty_app_device::find::Found, String>
+crate::commands: pub fn findable(device: State<'_, Device>) -> Result<Vec<&'static str>, String>
+crate::commands: pub fn fonts(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn git_add(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
@@ -151,6 +154,7 @@ crate::commands: pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, ac
 crate::commands: pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn records(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
 crate::commands: pub fn scan_code() -> Result<String, String>
@@ -223,6 +227,7 @@ crate::monty: impl Default for Talk
 crate::monty: impl Generate for Mine<'_>
 crate::monty: impl Generate for OnBox<'_>
 crate::monty: impl OfSitting for Held
+crate::monty: impl Rules for AtHand
 crate::monty: impl Store for DeviceStore<'_>
 crate::monty: impl<'a> Mine<'a>
 crate::monty: impl<'a> Mine<'a> :: pub fn new(sitting: &'a Sitting) -> Self
@@ -281,6 +286,12 @@ crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSch
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>
 crate::pdf: pub fn turn(still: impl Fn() -> bool) -> Option<Turn>
 crate::pdf: pub struct Turn
+crate::preview: pub const FLAG: &str
+crate::preview: pub const fn on() -> bool
+crate::preview: pub fn device(dir: &Path) -> Device
+crate::preview: pub fn fill(app: tauri::AppHandle)
+crate::preview: pub fn isolate()
+crate::preview: pub fn on() -> bool
 crate::print: #[cfg(target_os = "linux")] pub fn asking() -> bool
 crate::print: #[derive(Default)] pub struct Waits(Option<Page>)
 crate::print: impl OfSitting for Waits
@@ -345,6 +356,7 @@ crate::tvtest: pub fn start()
 crate::walk: #[cfg(desktop)] pub static PRINTS: std::sync::Mutex<crate::print::Waits>
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
 crate::walk: #[cfg(target_os = "linux")] pub fn prints_to() -> Option<std::path::PathBuf>
+crate::walk: impl commonty_photos_render::ask::Seen for WalkSeen
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]
 crate::walk: pub fn git(action: Value, space: Option<&str>) -> Result<Value, String>

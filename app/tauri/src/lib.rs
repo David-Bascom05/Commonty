@@ -40,10 +40,16 @@ mod smoke;
 mod tell;
 mod testexit;
 mod titlebar;
+/// The owner's look at unmerged work, in a build of its own alone
+#[cfg(feature = "preview")]
+mod preview;
+#[cfg(not(feature = "preview"))]
+mod preview { pub const fn on() -> bool { false } }
 mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_find;
 mod walk_files;
 mod walk_here;
 mod walk_games;
@@ -116,6 +122,8 @@ fn handler() -> Handler {
     let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
         commands::list_things,
+        commands::find,
+        commands::findable,
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
@@ -135,6 +143,7 @@ fn handler() -> Handler {
         commands::rename_box,
         commands::remove_box,
         commands::storage_usage,
+        commands::records,
         commands::admin,
         commands::try_now,
         commands::change_pin,
@@ -155,6 +164,7 @@ fn handler() -> Handler {
         commands::pdf,
         commands::apps,
         commands::emoji,
+        commands::fonts,
         commands::agent,
         commands::network,
         commands::computers,
@@ -390,6 +400,8 @@ pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     // the services told what the device does, before anything opens it
     services::register();
+    #[cfg(feature = "preview")]
+    preview::isolate();
     let own = headless::isolate();
     // where the environment cannot move the app's folder (Windows, the Macs),
     // a test's app is given its own
@@ -410,7 +422,7 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     // every test mode, said once: no address fleet.json pins (signin.rs)
-    if std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
+    if preview::on() || std::env::args().any(|a| TEST_MODES.contains(&a.as_str())) {
         commonty_app_device::signin::refuse_pinned();
     }
     smoke::start();
@@ -509,13 +521,16 @@ pub fn run() {
                     // Music's covers, the library's and the catalogues' (commonty-app-music)
                     // fetched here when it is not kept: not handed over once locked meanwhile
                     else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }
+                    // a shared font, for the window to draw with (fonts.rs): "/<token>/fo/<id>/<weight>"
+                    else if kind == "fo" { let mut p = path.split('/').skip(3); let id = p.next().unwrap_or_default(); let weight = p.next().and_then(|w| w.parse().ok()).unwrap_or(400);
+                        if walk::on() { commonty_fonts::bytes(id, weight, &commonty_fonts::Bare).map(|b| b.to_vec()).ok_or("not here".into()) } else { device.in_one_sitting(|| device.font_bytes(id, weight)) }.map(|b| (b, "font/ttf", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap);
                 // and a photo that stands in a page, drawn into its export (pages/export.js)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl" | "s" | "fo");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -572,7 +587,11 @@ pub fn run() {
             if tv::may_be_one() {
                 tv::window(app, None)?;
             }
-            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
+            #[cfg(feature = "preview")]
+            let previewed = preview::on().then(|| preview::device(&dir));
+            #[cfg(not(feature = "preview"))]
+            let previewed: Option<Device> = None;
+            let device = if let Some(d) = previewed { d } else if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
@@ -584,7 +603,7 @@ pub fn run() {
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
-            if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() {
+            if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() && !preview::on() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
@@ -595,7 +614,7 @@ pub fn run() {
             app.manage(monty::Monty::default());
             agent::start(app.handle());
             // the walk and the tests turn the switch, and mount nothing
-            if walk::on() || agenttest::on() || livecheck::on() || doortest::on() || frametest::on() {
+            if walk::on() || agenttest::on() || livecheck::on() || doortest::on() || frametest::on() || preview::on() {
                 commonty_app_files::start_nowhere(&app.state::<Device>());
             } else {
                 commonty_app_files::start(&app.state::<Device>());
@@ -614,6 +633,8 @@ pub fn run() {
                     #[cfg(target_os = "android")]
                     commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
+                    #[cfg(not(target_os = "android"))]
+                    commonty_app_photos::photos_export::go_on(&device);
                     // device backups' schedule, and one a lock stopped (backups.rs)
                     backups::BackupsExt::backups_tick(&*device, &handle);
                     device.photos_add_resume();
@@ -639,6 +660,8 @@ pub fn run() {
                 Box::new(move || watched.state::<Device>().locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst)),
             );
             frametest::run(app.handle().clone());
+            #[cfg(feature = "preview")]
+            preview::fill(app.handle().clone());
             #[cfg(target_os = "android")]
             {
                 walk::start_android();
@@ -654,7 +677,7 @@ pub fn run() {
             livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
-            if !walk::on() && !doortest::on() {
+            if !walk::on() && !doortest::on() && !preview::on() {
                 updater::start(app.handle().clone());
             }
             // a push through this app: the window's pages of it read again
@@ -704,7 +727,7 @@ pub fn run() {
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
             // no made-up account says anything on the computer it is walked on
-            if !walk::on() && !doortest::on() {
+            if !walk::on() && !doortest::on() && !preview::on() {
                 notes::begin(&handle);
             }
             std::thread::spawn(move || loop {
@@ -747,7 +770,7 @@ pub fn run() {
                 }
             });
             #[cfg(desktop)]
-            let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
+            let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on() && !preview::on();
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(IDLE_ROUND);

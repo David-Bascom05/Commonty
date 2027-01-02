@@ -52,7 +52,7 @@ impl Phone {
     fn uploads(&self) -> usize { self.t.store.list("drops/").unwrap().iter().filter(|n| n.ends_with("/header")).count() }
     fn kept(&self) -> Vec<std::path::PathBuf> { std::fs::read_dir(self.d().dir.join("photos/locked")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()).collect() }
     fn records(&self) -> usize { self.kept().len() - 1 }
-    fn filed_in(&self) { self.t.until(&self.t.other, "never filed in", || self.t.left() == 0); for d in [&*self.t.other, self.d()] { let _ = d.sync_now(); crate::photos::read_again(d); } }
+    fn filed_in(&self) { self.t.until(&self.t.other, "never filed in", || self.t.left() == 0); for d in [&*self.t.other, self.d()] { let _ = d.sync_now(); d.records_sync().unwrap(); crate::photos::read_again(d); } }
 }
 
 #[test]
@@ -97,8 +97,8 @@ fn a_photo_sent_while_locked_and_deleted_since_stays_gone() {
     p.unlocked();
     assert_eq!((count(p.d()), p.uploads()), (0, 1));
     p.filed_in();
-    for e in p.t.other.with_client(|c| Ok(c.list_under("photos/e/"))).unwrap() { p.t.other.with_client_mut(|c| c.delete(&e.name).map_err(|e| e.to_string())).unwrap(); }
-    for _ in 0..3 { let _ = p.t.other.sync_now(); let _ = p.d().sync_now(); crate::photos::read_again(p.d()); }
+    crate::e2e_alone::delete_all(&p.t.other);
+    for _ in 0..3 { for d in [&*p.t.other, p.d()] { let _ = d.sync_now(); d.records_sync().unwrap(); } crate::photos::read_again(p.d()); }
     p.unlocked();
     p.unlocked();
     p.locked(100);

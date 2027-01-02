@@ -2,6 +2,8 @@
 //! exact original from the layout lib.rs names, identical bytes are stored
 //! once, Hidden stays out unless open, this device's files are sealed, its
 //! caches keep to their caps, and a hostile map file is refused.
+mod common;
+use common::Mem;
 use commonty_photos_core::kept;
 use commonty_photos_core::library::View;
 use commonty_photos_core::pack::Size;
@@ -10,23 +12,9 @@ use commonty_photos_store::cache::{Disk, Memory, Recent, PHOTOS};
 use commonty_photos_store::library::{head_len, screen_name, Upload};
 use commonty_photos_store::pmtiles::{self, Header, PmTiles};
 use commonty_photos_store::{Added, Blobs, Given, Photos};
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-#[derive(Default)]
-struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
-impl Blobs for Mem {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".into()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(name.into(), bytes.to_vec()); Ok(()) }
-    fn delete(&self, name: &str) -> Result<(), String> { self.0.lock().unwrap().remove(name); Ok(()) }
-    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), format!("{}", v.len()))).collect())
-    }
-    fn age(&self) -> Option<i64> { Some(0) }
-}
-impl Mem {
-    fn names(&self, prefix: &str) -> Vec<String> { self.list(prefix).unwrap().into_iter().map(|(k, _)| k).collect() }
-}
+fn names(b: &Mem, prefix: &str) -> Vec<String> { b.list(prefix).unwrap().into_iter().map(|(k, _)| k).collect() }
 
 const T: i64 = 1_700_000_000;
 
@@ -41,12 +29,12 @@ fn id(a: &Added) -> [u8; 32] {
 #[test]
 fn an_added_photo_reads_back_its_exact_original() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut p = Photos::open(dir.path(), [1; 32], [2; 32], b.world.facts(dir.path())).unwrap();
     let photo = sample(320, 240, 5);
     let x = id(&p.add(&b, vec![up("a.jpg", photo.clone())], T).unwrap()[0]);
     assert_eq!(p.original(&b, &x, false).unwrap(), photo);
     // the layout lib.rs promises: a kept original and a screen picture
-    let o = b.names("photos/o/");
+    let o = names(&b, "photos/o/");
     assert_eq!(o.len(), 1);
     assert!(kept::head(&b.get(&o[0]).unwrap()).is_ok());
     assert!(b.get(&screen_name(&x)).unwrap().starts_with(&[0xff, 0xd8]));
@@ -56,21 +44,21 @@ fn an_added_photo_reads_back_its_exact_original() {
 #[test]
 fn identical_bytes_make_two_entries_and_one_stored_original() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut p = Photos::open(dir.path(), [1; 32], [2; 32], b.world.facts(dir.path())).unwrap();
     let photo = sample(200, 200, 9);
     let first = p.add(&b, vec![up("a.jpg", photo.clone())], T).unwrap();
     let again = p.add(&b, vec![up("copy.jpg", photo.clone())], T + 1).unwrap();
     assert!(matches!(first[0], Added::Entry { shared: false, .. }));
     assert!(matches!(again[0], Added::Entry { shared: true, .. }));
     assert_ne!(id(&first[0]), id(&again[0]));
-    assert_eq!(b.names("photos/o/").len(), 1);
+    assert_eq!(names(&b, "photos/o/").len(), 1);
     assert_eq!(p.original(&b, &id(&again[0]), false).unwrap(), photo);
 }
 
 #[test]
 fn a_hidden_photo_shows_only_while_hidden_is_open() {
     let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
-    let mut p = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut p = Photos::open(dir.path(), [1; 32], [2; 32], b.world.facts(dir.path())).unwrap();
     let x = id(&p.add(&b, vec![up("a.jpg", sample(100, 100, 1))], T).unwrap()[0]);
     p.change(&b, &x, T + 1, |l| l.hide(&x, true)).unwrap();
     assert!(p.get(&x, false).is_none());
@@ -84,10 +72,11 @@ fn a_hidden_photo_shows_only_while_hidden_is_open() {
 #[test]
 fn another_device_sees_the_library_after_refresh() {
     let (b, d1, d2) = (Mem::default(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut one = Photos::open(d1.path(), [1; 32], [2; 32]).unwrap();
+    let mut one = Photos::open(d1.path(), [1; 32], [2; 32], b.world.facts(d1.path())).unwrap();
     let x = id(&one.add(&b, vec![up("a.jpg", sample(100, 80, 3))], T).unwrap()[0]);
-    let mut two = Photos::open(d2.path(), [7; 32], [2; 32]).unwrap();
+    let mut two = Photos::open(d2.path(), [7; 32], [2; 32], b.world.facts(d2.path())).unwrap();
     assert!(two.is_empty());
+    b.world.sync_all();
     two.refresh(&b).unwrap();
     assert_eq!(two.get(&x, false).map(|i| i.name.as_str()), Some("a.jpg"));
 }

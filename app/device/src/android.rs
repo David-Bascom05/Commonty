@@ -621,7 +621,7 @@ pub fn keystore_test() {
             let (ann, stranger) = (notify::author_secret(&[0x33; 64]), notify::author_secret(&[0x34; 64]));
             let ann_public = notify::public(&ann).map(hex::encode).unwrap_or_default();
             crate::notify::set_names(album.clone(), crate::notify::Names { name: "Family".into(), authors: [(ann_public, "Ann".to_string())].into() });
-            let key = crate::notify::refresh(&[0x5a; 32], &|_| true, &shared);
+            let key = crate::notify::refresh(&[0x5a; 32], &Default::default(), &shared);
             let preview = notify::public(&notify::preview_secret(&seed, &album));
             let seal = |by: &[u8; 32]| preview.and_then(|p| notify::seal_note(&p, by, &notify::Note::photos_added(3)));
             match (key, seal(&ann), seal(&stranger)) {

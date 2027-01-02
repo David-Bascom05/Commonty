@@ -21,6 +21,7 @@ crate: pub type RecordId = [u8; 16]
 crate: pub use access::Access
 crate: pub use batch::
 crate: pub use checkpoint::
+crate: pub use commonty_records_rules as rules
 crate: pub use commonty_storage::lists::Keys as ListKeys
 crate: pub use disk::Disk
 crate: pub use replica::
@@ -30,13 +31,21 @@ crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Access
 crate::access: impl Access
 crate::access: impl Access :: pub fn admit(&mut self, log: LogId, start: Vec<(LogId, u64)>)
 crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Hash)>
+crate::access: impl Access :: pub fn end_at(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
+crate::access: impl Access :: pub fn named(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
+crate::access: impl Access :: pub fn pass(&mut self)
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
 crate::access: impl Access :: pub fn since(&self, log: &LogId) -> Option<u64>
 crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)]
 crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
+crate::access: impl Access :: pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>)
+crate::access: impl Access :: pub fn vouched(&self, id: &Hash) -> Option<&[LogId]>
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp :: pub at: OpRef
+crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp :: pub num: u64
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Both = 1
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Counter = 4
@@ -47,6 +56,9 @@ crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub 
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub index: u32
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub log: LogId
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct OpRef :: pub n: u64
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra :: pub first: Option<Stamp>
+crate::batch: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Extra :: pub unknown: Vec<(u64, Vec<u8>)>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub ack: Option<Hash>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub log: LogId
@@ -57,6 +69,7 @@ crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub pre
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Batch :: pub seen: Vec<(LogId, u64)>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub creates: bool
+crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub extra: Option<Box<Extra>>
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub field: String
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub kind: Kind
 crate::batch: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Op :: pub member: Vec<u8>
@@ -69,9 +82,15 @@ crate::batch: impl Batch
 crate::batch: impl Batch :: pub fn decode(bytes: &[u8]) -> Option<Batch>
 crate::batch: impl Batch :: pub fn encode(&self) -> Vec<u8>
 crate::batch: impl Batch :: pub fn saw(&self, log: &LogId) -> u64
+crate::batch: impl Extra
+crate::batch: impl Extra :: pub fn decode(bytes: &[u8]) -> Option<Extra>
+crate::batch: impl Extra :: pub fn encode(&self) -> Vec<u8>
 crate::batch: impl Kind
 crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
 crate::batch: impl Kind :: pub fn replaces(self) -> bool
+crate::batch: impl Op
+crate::batch: impl Op :: pub fn anothers_count(&self, log: &LogId) -> bool
+crate::batch: impl Op :: pub fn first(&self) -> Option<Stamp>
 crate::batch: pub const MOST_BATCH: usize
 crate::batch: pub const MOST_MEMBER: usize
 crate::batch: pub const MOST_NAME: usize
@@ -148,45 +167,83 @@ crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused ::
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Forked
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotAWriter
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooBig
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub from: u64
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub known: bool
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub skip: usize
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub to: (u64, u32)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn access(&self) -> &Access
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn agreed_by(&self) -> impl Iterator<Item = &LogId>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn along(&self, from: u64, now: &Self) -> Along
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) -> &Frontier
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn behind_itself(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier, base: Option<Hash>) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn closed_batches(&self, log: &LogId) -> Vec<(u64, Vec<u8>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn contested(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn contradicts(&self, head: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn counts_under(&self, head: &[u8], log: &LogId) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn goes_on(&self, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn is_checkpoint(&self, head: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn joined_there(&mut self, from: u64, there: &BTreeMap<u64, Vec<u8>>) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep_own(&mut self, keep: bool)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn lacks(&self, log: &LogId) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn made_under(&self, head: &[u8]) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn never_counts(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn next_checkpoint(&self) -> Option<Checkpoint>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn offered(&mut self, cp: Checkpoint)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_ends_otherwise(&self, count: u64, last: &Hash, sent: u64) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_from(&self, from: u64) -> Vec<Op>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_whole_to(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name: &Hash) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn read_only(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn replace_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn seen_by(&self, log: &LogId, by: impl Fn(&LogId) -> bool) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_id(&self) -> Option<Hash>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn shows_own(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn shut_out(&self, log: &LogId) -> Option<u64>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn sound(&self, head: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stands_before(&self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn still_here(&mut self, logs: BTreeSet<LogId>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_back(&mut self, n: u64, sealed: &[u8])
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> Option<(Vec<Op>, Vec<Op>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn waits(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, mut ops: Vec<Op>) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn head_id(head: &[u8]) -> Option<Hash>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
+crate::replica: pub fn stamp_time(ops: &mut[Op], time: u64)
 crate::replica: pub struct Cleaned
 crate::replica: pub struct Cleaned :: pub base_unopened: Option<Vec<u8>>
 crate::replica: pub struct Cleaned :: pub journal: Vec<u8>
@@ -201,6 +258,7 @@ crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub spare_pages: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub at: OpRef
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>
+crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub extra: Option<Box<Extra>>
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub num: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub time: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key
@@ -218,16 +276,19 @@ crate::state: impl Cells :: pub fn forget(&mut self, under: impl Fn(&OpRef) -> b
 crate::state: impl Cells :: pub fn get(&self, key: &Key) -> Option<Cow<'_, [Value]>>
 crate::state: impl Cells :: pub fn is_deleted(&self, table: &str, record: &RecordId) -> bool
 crate::state: impl Cells :: pub fn key(&mut self, op: &Op) -> Key
+crate::state: impl Cells :: pub fn marked(&self) -> Marked
 crate::state: impl Cells :: pub fn name(&mut self, name: &str) -> Arc<str>
 crate::state: impl Cells :: pub fn record(&self, table: &str, record: &RecordId) -> Vec<(Key, Cow<'_, [Value]>)>
 crate::state: impl Eq for Cells
 crate::state: impl PartialEq for Cells
 crate::state: impl Value
-crate::state: impl Value :: pub fn stamp(&self) -> (u64, LogId, u64, u32)
+crate::state: impl Value :: pub fn first(&self) -> Stamp
+crate::state: impl Value :: pub fn order(&self, other: &Value) -> Ordering
 crate::state: impl std::fmt::Debug for Cells
 crate::state: pub const DELETED: &str
 crate::state: pub fn marks_deleted<'a>(cells: impl IntoIterator<Item = (&'a Key, &'a[Value])>) -> bool
 crate::state: pub fn shown(kind: Kind, values: &[Value]) -> Option<&Value>
+crate::state: pub type Marked = BTreeMap<(Arc<str>, RecordId), Vec<(Key, Vec<Value>)>>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub by_value: Vec<(String, String)>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub words: Vec<(String, String)>
@@ -236,6 +297,7 @@ crate::view: impl Image for Vec<u8>
 crate::view: impl<'a> Column<'a>
 crate::view: impl<S: Seal + Sync> View<S>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn changed(&mut self, cells: &Cells, table: &str, id: RecordId)
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn column<T: Send>(&self, table: &str, field: &str, read: impl Fn(&RecordId, &[u8]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn damaged(&self) -> bool
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn find(&self, table: &str, field: &str, value: &[u8]) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn get(&self, table: &str, id: &RecordId, field: &str) -> Option<Vec<u8>>
@@ -243,6 +305,7 @@ crate::view: impl<S: Seal + Sync> View<S> :: pub fn laid(&self) -> usize
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn lay(&mut self, table: &str, id: RecordId, state: Option<Record>)
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn list(&self, table: &str, limit: usize) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn open(image: impl Image + 'static, declared: Declared, seal: S) -> Option<View<S>>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn rows<T: Send>(&self, table: &str, fields: &[&str], read: impl Fn(&RecordId, &[&[u8]]) -> Option<T> + Sync) -> Vec<(RecordId, T)>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn search(&self, table: &str, text: &str) -> Vec<RecordId>
 crate::view: pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8>

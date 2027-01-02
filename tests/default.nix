@@ -1168,6 +1168,84 @@ in
     cat log
     mv log $out
   '';
+  # Photos used every day: through the library, taken back, many at once
+  # (tests/window/photos-everyday.mjs)
+  photos-everyday-window = inBrowser "photos-everyday-window" [ ] ''
+    node ${./window}/photos-everyday.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Photos' dates in a real Chromium: shown no surer than known, corrected and
+  # undone (tests/window/photos-dates.mjs)
+  photos-dates-window = inBrowser "photos-dates-window" [ ] ''
+    node ${./window}/photos-dates.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Live Photos in a real Chromium: played under the mouse, held, and with their
+  # button (tests/window/photos-live.mjs)
+  photos-live-window = inBrowser "photos-live-window" [ ] ''
+    node ${./window}/photos-live.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # comparing photos in a real Chromium, with made-up ones: looked at in the same
+  # place, kept or not by a key, a press and a swipe, and nothing in Trash but
+  # what the last page showed (tests/window/compare.mjs)
+  photos-compare-window = inBrowser "photos-compare-window" [ ] ''
+    node ${./window}/compare.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # a collage in a real Chromium at a phone's and a window's sizes: seen whole,
+  # its lines dragged, its words typed (tests/window/collage.mjs)
+  collage-window = inBrowser "collage-window" [ ] ''
+    node ${./window}/collage.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the shared fonts in a real Chromium: the words the Rust that writes files
+  # draws, with the same files, look the same (tests/window/fonts.mjs)
+  fonts-window = inBrowser "fonts-window" [ ] ''
+    node ${./window}/fonts.mjs ${../core/fonts} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # and the crate's own tests
+  fonts = pkgs.callPackage ../core/fonts/package.nix { runTests = true; };
+  # Photos' export in a real Chromium: what is asked, and what it says
+  # (tests/window/photos-export.mjs)
+  photos-export-window = inBrowser "photos-export-window" [ ] ''
+    node ${./window}/photos-export.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # People: the page, a name, somebody taken out, and "Same person?"
+  # (tests/window/photos-people.mjs)
+  photos-people-window = inBrowser "photos-people-window" [ ] ''
+    node ${./window}/photos-people.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the photo keeps its room in the editor on a phone (tests/window/photos-room.mjs)
+  photos-room-window = inBrowser "photos-room-window" [ ] ''
+    node ${./window}/photos-room.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # Cover text in Markup: shown, chosen and covered (tests/window/photos-cover.mjs)
+  photos-cover-window = inBrowser "photos-cover-window" [ ] ''
+    node ${./window}/photos-cover.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
+  # the one search at a phone's and a window's sizes in a real Chromium: the
+  # header's chips, and results as one types (tests/window/one_search.mjs)
+  search-window = inBrowser "search-window" [ ] ''
+    node ${./window}/one_search.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the file viewers in a real Chromium: parts drawn, compared, and their text
   # where they can't be (tests/window/previews.mjs)
   previews-window = inBrowser "previews-window" [ ] ''

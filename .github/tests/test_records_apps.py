@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""A crate that stands on Records puts two things in front of the person: the
+"""A crate that opens a Records store puts two things in front of the person: the
 changes that could not be put back by themselves, and the way back into a
-store whose journal will not open (docs/design/records.md)."""
+store whose journal will not open (docs/design/records.md). The device does it
+for every app that borrows the person's one store from it."""
 import pathlib
 import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CALLS = (".unsent()", ".dismiss_unsent()", "Db::recover(")
+OPENS = ("Db::open(", "Home::open(", "Store::open(")
+# each of them in one of its two forms: the app's own store, or one lent to all
+CALLS = ((".unsent()", ".care()"), (".dismiss_unsent()",), ("Db::recover(", "Home::recover("))
 
 
 def missing(source):
-    """The calls an app's source does not make."""
-    return [call for call in CALLS if call not in source]
+    """The calls the source of a crate that opens a store does not make."""
+    if not any(call in source for call in OPENS):
+        return []
+    return [forms[0] for forms in CALLS if not any(call in source for call in forms)]
 
 
 def stands_on_records(manifest):
@@ -47,7 +52,14 @@ class Apps(unittest.TestCase):
         self.assertFalse(stands_on_records(f"[dev-dependencies]\n{dep}\n"))
 
     def test_a_call_left_out_is_named(self):
-        self.assertEqual(missing("db.unsent(); db.dismiss_unsent()"), ["Db::recover("])
+        self.assertEqual(missing("Db::open(at); db.unsent(); db.dismiss_unsent()"), ["Db::recover("])
+        self.assertEqual(missing("Home::open(at); home.care(); home.dismiss_unsent(); Home::recover(at)"), [])
+
+    def test_an_app_that_borrows_the_store_needs_none(self):
+        self.assertEqual(missing("device.records(APP)?.edit(&T, f)"), [])
+
+    def test_the_device_opens_the_one_store(self):
+        self.assertIn(ROOT / "app/device", apps())
 
 
 if __name__ == "__main__":

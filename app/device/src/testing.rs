@@ -445,7 +445,8 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
     std::thread::scope(|s| {
         let (out_tx, out_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let away = s.spawn(move || laptop.with_client_away(|_| {
+        // (after one of its own that is under way)
+        let away = s.spawn(move || laptop.client_away(true, |_| {
             out_tx.send(()).unwrap();
             done_rx.recv_timeout(SYNC_HELD).is_ok()
         }));
@@ -545,6 +546,7 @@ pub struct Slow {
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
     off: std::sync::atomic::AtomicBool,
+    no_records: std::sync::atomic::AtomicBool,
     // sends stop half way: whether they do, and how many have
     halved: std::sync::Mutex<(bool, usize)>,
     whole: std::sync::Condvar,
@@ -741,6 +743,10 @@ impl Slow {
     pub fn refuse(&self, prefix: Option<&str>) {
         *self.refuses.lock().unwrap() = prefix.map(str::to_string);
     }
+    /// As a box of before Records, or updated
+    pub fn keeps_no_records(&self, so: bool) {
+        self.no_records.store(so, std::sync::atomic::Ordering::SeqCst);
+    }
     /// Unplugged, or back: every call fails while it is
     pub fn off(&self, off: bool) {
         self.off.store(off, std::sync::atomic::Ordering::SeqCst);
@@ -819,6 +825,10 @@ impl commonty_storage::boxes::PieceStore for Slow {
     }
     fn takes_checkpoints(&self) -> std::io::Result<bool> {
         Ok(true)
+    }
+    fn takes_records(&self) -> std::io::Result<bool> {
+        self.plugged()?;
+        Ok(!self.no_records.load(std::sync::atomic::Ordering::SeqCst))
     }
     commonty_storage::no_retention!();
 }

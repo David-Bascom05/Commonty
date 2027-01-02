@@ -2,7 +2,7 @@
 //! stands in the manifest. Equal states give equal bytes, so any writer can
 //! check one against its own batches, and a change to few cells changes few
 //! pages.
-use crate::batch::{Kind, OpRef};
+use crate::batch::{Extra, Kind, OpRef};
 use crate::codec::{Reader, Writer};
 use crate::state::{Cells, Key, Value};
 use crate::{hash, Hash, LogId, RecordId};
@@ -143,6 +143,7 @@ fn items(k: &Key, values: &[Value]) -> impl Iterator<Item = (Vec<u8>, lists::Val
         w.varint(u64::from(v.at.index));
         w.varint(v.time);
         w.bytes(&v.bytes);
+        w.bytes(&v.extra.as_ref().map_or_else(Vec::new, |e| e.encode()));
     }
     let key = list_key(k);
     let chunks: Vec<Vec<u8>> = w.0.chunks(CHUNK).map(<[u8]>::to_vec).collect();
@@ -160,7 +161,7 @@ fn read_cell_with(key: &[u8], bytes: &[u8], name: &mut dyn FnMut(&str) -> Arc<st
     let [kind] = key else { return None };
     let kind = Kind::from(*kind)?;
     let mut r = Reader(bytes);
-    let n = r.count(21)?;
+    let n = r.count(22)?;
     let mut values = Vec::with_capacity(n);
     for _ in 0..n {
         let num = r.varint()?;
@@ -169,7 +170,11 @@ fn read_cell_with(key: &[u8], bytes: &[u8], name: &mut dyn FnMut(&str) -> Arc<st
         let index = u32::try_from(r.varint()?).ok()?;
         let time = r.varint()?;
         let bytes = r.bytes()?.to_vec();
-        values.push(Value { num, at: OpRef { log, n, index }, time, bytes });
+        let extra = match r.bytes()? {
+            [] => None,
+            some => Some(Box::new(Extra::decode(some)?)),
+        };
+        values.push(Value { num, at: OpRef { log, n, index }, time, bytes, extra });
     }
     if values.is_empty() || !r.done() {
         return None;
@@ -512,7 +517,7 @@ mod tests {
                     let len = if next(40) == 0 { 30_000 } else { next(60) };
                     let replaces = ats.get(&(record, field)).copied().into_iter().collect();
                     let value = (!gone).then(|| vec![i as u8; len as usize]);
-                    let op = Op { table: "t".into(), record: [record as u8; 16], field: field.to_string(), member: Vec::new(), kind: Kind::Both, time: i, creates: false, value, replaces };
+                    let op = Op { table: "t".into(), record: [record as u8; 16], field: field.to_string(), member: Vec::new(), kind: Kind::Both, time: i, creates: false, value, replaces, extra: None };
                     ats.insert((record, field), at);
                     held.apply(&op, step * 1000 + i, at);
                     all.apply(&op, step * 1000 + i, at);

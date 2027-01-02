@@ -1,8 +1,10 @@
 //! The folded cells, and how one write merges into them.
-use crate::batch::{Kind, Op, OpRef};
+use crate::batch::{Extra, Kind, Op, OpRef, Stamp};
+use crate::rules;
 use crate::checkpoint::Base;
-use crate::{LogId, RecordId};
+use crate::RecordId;
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -26,12 +28,35 @@ pub struct Value {
     pub at: OpRef,
     pub time: u64,
     pub bytes: Vec<u8>,
+    pub extra: Option<Box<Extra>>,
+}
+
+fn stamp(s: Stamp) -> rules::Stamp {
+    // so read, two logs stand in the order of their bytes
+    rules::Stamp { num: s.num, log: u128::from_be_bytes(s.at.log), n: s.at.n, index: s.at.index }
 }
 
 impl Value {
-    /// Git's order: the number, then a fixed tie-break
-    pub fn stamp(&self) -> (u64, LogId, u64, u32) {
-        (self.num, self.at.log, self.at.n, self.at.index)
+    fn ranked(&self) -> rules::Ranked {
+        let own = Stamp { num: self.num, at: self.at };
+        let first = self.extra.as_ref().and_then(|e| e.first);
+        rules::Ranked { own: stamp(own), repeats: first.is_some(), first: stamp(first.unwrap_or(own)) }
+    }
+
+    /// Git's order, the number and then a fixed tie-break; a write that repeats
+    /// one stands right after that one
+    pub fn order(&self, other: &Value) -> Ordering {
+        match (rules::gives_way(self.ranked(), other.ranked()), rules::gives_way(other.ranked(), self.ranked())) {
+            (true, _) => Ordering::Less,
+            (_, true) => Ordering::Greater,
+            _ => Ordering::Equal,
+        }
+    }
+
+    /// The write this is, or the one it repeats
+    pub fn first(&self) -> Stamp {
+        let own = Stamp { num: self.num, at: self.at };
+        self.extra.as_ref().and_then(|e| e.first).filter(|f| f.num < self.num).unwrap_or(own)
     }
 }
 
@@ -58,6 +83,9 @@ impl PartialEq for Cells {
 }
 impl Eq for Cells {}
 
+/// Records with all their cells
+pub type Marked = BTreeMap<(Arc<str>, RecordId), Vec<(Key, Vec<Value>)>>;
+
 impl std::fmt::Debug for Cells {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut map = f.debug_map();
@@ -72,7 +100,7 @@ impl std::fmt::Debug for Cells {
 /// the greatest stamp
 pub fn shown(kind: Kind, values: &[Value]) -> Option<&Value> {
     match kind {
-        Kind::Newest => values.iter().max_by_key(|v| (v.time, v.stamp())),
+        Kind::Newest => values.iter().max_by(|a, b| a.time.cmp(&b.time).then_with(|| a.order(b))),
         _ => values.last(),
     }
 }
@@ -127,13 +155,13 @@ impl Cells {
     /// which each comes after those it replaces, leave the same cells.
     pub fn apply(&mut self, op: &Op, num: u64, at: OpRef) {
         let key = self.key(op);
-        let value = |bytes: &[u8]| Value { num, at, time: op.time, bytes: bytes.to_vec() };
+        let value = |bytes: &[u8]| Value { num, at, time: op.time, bytes: bytes.to_vec(), extra: op.extra.clone() };
         let base = self.base.as_ref();
         let in_base = || base.and_then(|b| b.get(&key));
         let values = self.changed.entry(key.clone()).or_insert_with(|| in_base().unwrap_or_default());
         if !op.kind.replaces() {
             let new = value(op.value.as_deref().unwrap_or_default());
-            if values.first().is_none_or(|old| old.stamp() < new.stamp()) {
+            if values.first().is_none_or(|old| old.order(&new).is_lt()) {
                 *values = vec![new];
             }
             return;
@@ -141,7 +169,7 @@ impl Cells {
         values.retain(|v| !op.replaces.contains(&v.at));
         if let Some(bytes) = &op.value {
             let new = value(bytes);
-            let i = values.partition_point(|v| v.stamp() < new.stamp());
+            let i = values.partition_point(|v| v.order(&new).is_lt());
             // nearly every cell has one value, and a Vec's first push makes
             // room for four
             values.reserve_exact(1);
@@ -205,6 +233,20 @@ impl Cells {
         for (k, v) in changed.filter(|(_, v)| !v.is_empty()) {
             f(k, v);
         }
+    }
+
+    /// Every record that was deleted once, brought back or not, as it is now
+    pub fn marked(&self) -> Marked {
+        let mut ids = BTreeSet::new();
+        self.each(|k, _| {
+            if &*k.field == DELETED && k.kind == Kind::Latest {
+                ids.insert((k.table.clone(), k.record));
+            }
+        });
+        ids.into_iter().map(|(table, id)| {
+            let cells = self.record(&table, &id).into_iter().map(|(k, v)| (k, v.into_owned())).collect();
+            ((table, id), cells)
+        }).collect()
     }
 
     /// The records deleted by a write that is `under`

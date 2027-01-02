@@ -10,24 +10,34 @@ crate: pub use world::
 crate::io: #[derive(Clone, Copy, Debug, Default)] pub struct SimSeal
 crate::io: #[derive(Default)] pub struct MemDisk
 crate::io: #[derive(Default)] pub struct MemDisk :: pub data: Vec<u8>
-crate::io: #[derive(Default)] pub struct MemDisk :: pub fuse: Option<u32>
 crate::io: #[derive(Default)] pub struct MemDisk :: pub pages: Arc<SimPages>
 crate::io: #[derive(Default)] pub struct MemDisk :: pub synced: usize
 crate::io: #[derive(Default)] pub struct SimPages(Mutex<Written>)
 crate::io: impl Clone for MemDisk
 crate::io: impl Disk for MemDisk
+crate::io: impl Fate
 crate::io: impl MemDisk
 crate::io: impl MemDisk :: pub fn crash(&mut self, torn: u64)
 crate::io: impl MemDisk :: pub fn died(&self) -> bool
+crate::io: impl MemDisk :: pub fn dies_after(&self, n: u32)
+crate::io: impl MemDisk :: pub fn fails_after(&self, n: u32, on: bool)
+crate::io: impl MemDisk :: pub fn mend(&self)
+crate::io: impl MemDisk :: pub fn notes(&self) -> bool
 crate::io: impl PageStore for SimPages
 crate::io: impl Seal for SimSeal
 crate::io: impl SimPages
 crate::io: impl SimPages :: pub fn copy(&self) -> SimPages
+crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held
+crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub at: OpRef
+crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub bytes: Vec<u8>
+crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub shown: bool
+crate::model: pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone) -> View
+crate::model: pub fn deleted(view: &View, table: &str, record: &[u8; 16]) -> bool
 crate::model: pub fn expected(written: &[Batch], access: &Access) -> View
 crate::model: pub fn of(cells: &commonty_records::Cells) -> View
 crate::model: pub fn visible(mut view: View) -> View
 crate::model: pub type CellName = (String, [u8; 16], String, Vec<u8>, Kind)
-crate::model: pub type View = BTreeMap<CellName, Vec<(OpRef, Vec<u8>)>>
+crate::model: pub type View = BTreeMap<CellName, Vec<Held>>
 crate::rng: #[derive(Clone, Debug)] pub struct Rng(pub u64)
 crate::rng: impl Rng
 crate::rng: impl Rng :: pub fn below(&mut self, n: u64) -> u64
@@ -35,9 +45,13 @@ crate::rng: impl Rng :: pub fn chance(&mut self, per_thousand: u64) -> bool
 crate::rng: impl Rng :: pub fn next_u64(&mut self) -> u64
 crate::script: #[derive(Clone, Debug)] pub struct Config
 crate::script: #[derive(Clone, Debug)] pub struct Config :: pub devices: u64
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub errors: bool
 crate::script: #[derive(Clone, Debug)] pub struct Config :: pub faults: bool
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub hostile: bool
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub known: bool
 crate::script: #[derive(Clone, Debug)] pub struct Config :: pub records: u64
 crate::script: #[derive(Clone, Debug)] pub struct Config :: pub removals: bool
+crate::script: #[derive(Clone, Debug)] pub struct Config :: pub restores: bool
 crate::script: #[derive(Clone, Debug)] pub struct Config :: pub steps: usize
 crate::script: #[derive(Clone, Debug)] pub struct Script
 crate::script: #[derive(Clone, Debug)] pub struct Script :: pub seed: u64
@@ -47,29 +61,41 @@ crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxFlip {
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxForget { box_: u64, pick: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: BoxWipe { box_: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Checkpoint { device: u64, box_: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Count { device: u64, record: u64, by: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Crash { device: u64, after: u32, torn: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Delete { device: u64, record: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: DiskFails { device: u64, after: u32, on: bool }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Hear { device: u64, box_: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Lie { box_: u64, pick: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Member { device: u64, record: u64, member: u64, add: bool }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: NewDevice
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: PageFlip { box_: u64, pick: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Rejoin { device: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Remove { admin: u64, device: u64 }
+crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Restore { device: u64, record: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Skew { device: u64, by: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Sync { device: u64, box_: u64 }
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Write { device: u64, record: u64, field: u64, value: u64 }
 crate::script: impl Default for Config
 crate::script: pub fn generate(seed: u64, cfg: &Config) -> Script
 crate::shrink: pub fn shrink(script: &Script, cfg: &Config) -> Script
+crate::shrink: pub fn shrink_while(script: &Script, fails: impl Fn(&Script) -> bool) -> Script
 crate::world: #[derive(Default)] pub struct Box_
 crate::world: #[derive(Default)] pub struct Box_ :: pub batches: BTreeMap<(LogId, u64), Vec<u8>>
 crate::world: #[derive(Default)] pub struct Box_ :: pub candidates: BTreeMap<(u64, Option<Hash>), Vec<u8>>
 crate::world: #[derive(Default)] pub struct Box_ :: pub settled: Option<Settled>
 crate::world: #[derive(Default)] pub struct Coverage
+crate::world: #[derive(Default)] pub struct Coverage :: pub counts: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub crashes: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub failures: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub forgot: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub gathered: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub heard: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub lies: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub rejoins: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub removals: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub replayed: u64
+crate::world: #[derive(Default)] pub struct Coverage :: pub restored: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub settled: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub unsure: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub writes: u64
@@ -89,6 +115,9 @@ crate::world: pub struct World
 crate::world: pub struct World :: pub access: Access
 crate::world: pub struct World :: pub boxes: [Box_; 2]
 crate::world: pub struct World :: pub coverage: Coverage
+crate::world: pub struct World :: pub failure: Option<String>
+crate::world: pub struct World :: pub known: bool
+crate::world: pub struct World :: pub lies: Vec<Batch>
 crate::world: pub struct World :: pub people: Vec<Person>
 crate::world: pub struct World :: pub written: Vec<Batch>
 crate::world: pub type Device = Replica<MemDisk, SimSeal>

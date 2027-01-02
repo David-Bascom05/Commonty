@@ -60,6 +60,9 @@ impl Glances {
     /// The window asked for a picture: that goes first.
     pub fn asked(&self) { *held(&self.asked) = Some(Instant::now()); }
 
+    /// Waits while it is asking.
+    pub fn quiet(&self) { while held(&self.asked).is_some_and(|t| t.elapsed() < QUIET) { std::thread::sleep(QUIET / 3); } }
+
     /// Those of photos hidden or gone are dropped, here and from the disk.
     pub fn tidy(&self, lib: &Photos) -> Result<(), String> {
         let now = lib.grid_packs();
@@ -129,7 +132,7 @@ impl Glances {
     /// grid's order whether there is one, and its colours. Never Hidden's.
     pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String> {
         if matches!(view, View::Hidden | View::HiddenTrash) { return Err("no such picture".into()); }
-        let all = lib.listed(view, false);
+        let all: Vec<_> = crate::photos_days::of(lib, view, false).0.iter().map(|e| (e.month(), e.id)).collect();
         let mut months: Vec<(u32, u32)> = Vec::new();
         for (m, _) in &all { match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) } }
         let mut packs = held(&self.packs);
@@ -146,6 +149,20 @@ impl Glances {
         }
         Ok(out)
     }
+}
+
+/// After photos were hidden or are gone: nothing small is kept of them. Where
+/// that fails they are hidden all the same, and the next pass drops it.
+pub(crate) fn after(a: &crate::photos_after::After) -> Result<(), String> {
+    crate::photos::parts(a.device)?.of::<Glances>().tidy(&a.lib.read())
+}
+
+impl crate::photos_parts::Part for Glances {
+    fn locked(&self) { *held(&self.packs) = None; }
+    // (never Hidden's)
+    fn hidden_closed(&self) {}
+    #[cfg(test)]
+    fn holds(&self, id: &[u8; 32]) -> bool { held(&self.packs).as_ref().is_some_and(|p| p.values().any(|p| p.of.contains_key(id))) }
 }
 
 /// The pass behind the window, for this sitting.
@@ -169,7 +186,7 @@ mod tests {
         fn age(&self) -> Option<i64> { Some(0) }
     }
     const T: i64 = 1_790_000_000;
-    fn open(dir: &std::path::Path) -> Photos { Photos::open(dir, [1; 32], [2; 32]).unwrap() }
+    fn open(dir: &std::path::Path) -> Photos { crate::e2e_alone::library(dir) }
     // three photos over two months, in storage
     fn world(b: &Mem) -> (tempfile::TempDir, Shared, Vec<[u8; 32]>) {
         let dir = tempfile::tempdir().unwrap();
@@ -198,8 +215,8 @@ mod tests {
         assert_eq!(months, grid.iter().map(|m| (m.month, m.count)).collect::<Vec<_>>());
         assert_eq!(has, [true; 3]);
         // each place's colours are its own photo's
-        let order: Vec<_> = grid.iter().flat_map(|m| lib.month(View::Timeline, m.month, false)).map(|e| e.id).collect();
-        assert_eq!(order, lib.listed(View::Timeline, false).iter().map(|x| x.1).collect::<Vec<_>>());
+        let order: Vec<_> = grid.iter().flat_map(|m| crate::photos_days::month(&lib, View::Timeline, m.month, false)).map(|e| e.id).collect();
+        assert_eq!(order, crate::photos_days::of(&lib, View::Timeline, false).0.iter().map(|e| e.id).collect::<Vec<_>>());
         for (i, id) in order.iter().enumerate() {
             let own = commonty_photos_render::glance(&lib.image(&b, commonty_photos_core::pack::Size::Grid, id, false).unwrap()).unwrap();
             assert_eq!(v[4 + 8 * months.len() + 49 * i + 1..][..48], own);
@@ -230,10 +247,10 @@ mod tests {
     #[test]
     fn each_pack_is_read_once_and_a_phone_reads_none_for_it() {
         let b = Mem::default();
-        let _made = world(&b);
+        let (made, _, _) = world(&b);
         // another device, which holds no pack yet
         let dir = tempfile::tempdir().unwrap();
-        let mut two = open(dir.path());
+        let mut two = crate::e2e_alone::beside(dir.path(), made.path());
         two.refresh(&b).unwrap();
         let (two, g) = (Shared::new(two), Glances::default());
         let reads = || b.1.load(Ordering::SeqCst);
@@ -246,6 +263,7 @@ mod tests {
         g.make(&two, &b, true, || true).unwrap();
         let once = reads();
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
+        two.read().flush_kept(); // the packs are written behind the pass
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
     }
@@ -254,12 +272,12 @@ mod tests {
     fn the_tiles_a_computer_read_are_there_when_a_month_is_opened_and_push_nothing_out() {
         use commonty_photos_core::pack::Size;
         let b = Mem::default();
-        let (_made, _, ids) = world(&b);
+        let (made, _, ids) = world(&b);
         let reads = || b.1.load(Ordering::SeqCst);
         // another device; `room`: its recent cache
         let device = |room: u64| {
             let dir = tempfile::tempdir().unwrap();
-            let mut p = open(dir.path());
+            let mut p = crate::e2e_alone::beside(dir.path(), made.path());
             p.set_recent(room);
             p.refresh(&b).unwrap();
             (dir, Shared::new(p))
@@ -276,7 +294,7 @@ mod tests {
         for id in &ids { p.read().image(&b, Size::Grid, id, false).unwrap(); }
         g.make(&p, &b, true, || true).unwrap();
         assert_eq!(reads(), before, "every tile was here");
-        let again = open(dir.path());
+        let again = crate::e2e_alone::beside(dir.path(), made.path());
         for id in &ids { again.image(&b, Size::Grid, id, false).unwrap(); }
         assert_eq!(reads(), before, "and after a restart");
         // half the cache taken: what was looked at stays, nothing is read ahead

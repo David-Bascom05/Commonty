@@ -158,10 +158,10 @@ fn a_library_not_read_yet_lets_go_of_nothing() {
     let had = on_disk(&h.d);
     assert!(had > 0);
     away(&h);
-    // the device's own record of the library is lost, and no box to read it from
-    let (cache, aside) = (h.tmp.path().join("d/photos/cache"), h.tmp.path().join("aside"));
+    // the device's own copy of the records is lost, and no box to read them from
+    let (records, aside) = (h.d.storage_dir().join("records"), h.tmp.path().join("aside"));
     h.d.lock(Why::Asked);
-    std::fs::rename(&cache, &aside).unwrap();
+    std::fs::rename(&records, &aside).unwrap();
     h.d.unlock(Some(PIN)).unwrap();
     let d = &h.d;
     assert!(crate::photos_here::kept_files(d, "timeline").is_err(), "an empty library was taken for the whole");
@@ -170,8 +170,8 @@ fn a_library_not_read_yet_lets_go_of_nothing() {
     assert_eq!((on_disk(d), kept(d, "timeline")["gone"] == true), (had, false));
     // read again, all of it is still here
     d.lock(Why::Asked);
-    std::fs::remove_dir_all(&cache).unwrap();
-    std::fs::rename(&aside, &cache).unwrap();
+    std::fs::remove_dir_all(&records).unwrap();
+    std::fs::rename(&aside, &records).unwrap();
     d.unlock(Some(PIN)).unwrap();
     for id in &h.ids {
         assert_eq!(opens(d, id), [true; 3]);

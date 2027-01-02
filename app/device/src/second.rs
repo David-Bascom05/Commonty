@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// `time` (seconds since 1970) where this computer is: "26 Dec 16.20"
-fn when(time: u64) -> String {
-    let local = libc::time_t::try_from(time).ok().and_then(|t| {
+// a time (seconds since 1970) on this computer's clock
+fn local(time: i64) -> Option<libc::tm> {
+    libc::time_t::try_from(time).ok().and_then(|t| {
         // SAFETY: a tm is plain numbers (and on Unix a pointer nothing here
         // reads); both calls write only to it
         unsafe {
@@ -23,8 +23,28 @@ fn when(time: u64) -> String {
             let ok = libc::localtime_s(&mut tm, &t) == 0;
             ok.then_some(tm)
         }
-    });
-    match local {
+    })
+}
+
+/// How far this computer's clock is from UTC at a time, in minutes
+pub fn minutes_from_utc(time: i64) -> i16 {
+    let Some(tm) = local(time) else { return 0 };
+    // the two are less than a day apart: of the same minute of the day, which
+    // one is a day ahead shows in the day of the week
+    let day = time.div_euclid(86_400);
+    let ahead = match (i64::from(tm.tm_wday) - (day + 4)).rem_euclid(7) { 0 => 0, 1 => 1440, _ => -1440 };
+    let minutes = i64::from(tm.tm_hour) * 60 + i64::from(tm.tm_min) - time.rem_euclid(86_400) / 60 + ahead;
+    i16::try_from(minutes).unwrap_or(0)
+}
+
+/// The day it is where this computer is, as "2026-12-26"
+pub fn today() -> Option<String> {
+    i64::try_from(crate::device::now()).ok().and_then(local).map(|tm| format!("{:04}-{:02}-{:02}", i64::from(tm.tm_year) + 1900, tm.tm_mon + 1, tm.tm_mday))
+}
+
+/// `time` where this computer is: "26 Dec 16.20"
+fn when(time: u64) -> String {
+    match i64::try_from(time).ok().and_then(local) {
         Some(tm) => {
             let month = usize::try_from(tm.tm_mon).ok().and_then(|m| MONTHS.get(m)).copied().unwrap_or_default();
             format!("{} {month} {:02}.{:02}", tm.tm_mday, tm.tm_hour, tm.tm_min)

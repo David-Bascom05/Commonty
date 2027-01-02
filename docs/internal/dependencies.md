@@ -30,6 +30,7 @@ dependency, (t) target-specific.
 
 | Dependency | Used by | For | Verdict |
 |---|---|---|---|
+| ab_glyph_rasterizer 0.1 | fonts | filling the outlines of words set in the shared fonts | **Keep**: in the tree through ab_glyph already, Apache-2.0, 600 lines, safe Rust |
 | ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**, at 0.2.33 (0.2.32 brought the yanked owned_ttf_parser 0.25.1) |
 | aes 0.9, cbc 0.2 | passwords | AES-256-CBC, the cipher of Bitwarden's EncString type 2, which the Bitwarden apps require | **Keep**: crypto; approved by David 2026-12-20 (docs/design/passwords.md); the 0.9 generation rsa 0.10 is on |
 | aes-gcm 0.10 | feed, mail | AES-GCM sealing | **Keep**: crypto |
@@ -54,7 +55,9 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | jiff 1.1 | calendar | time zones' rules, for events and their reminders | **Keep**: nobody should write zone rules by hand; already in the app through `gix`; approved 2026-12-29 (docs/design/calendar.md) |
-| png | pdf (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached) | **Keep**: already in the tree through image; at 0.18 |
+| heifer-av1-dec 1.11.0, heifer-av1-enc 1.11.1 | photos-types | AV1, the packing of AVIF photos: reading and writing one picture. Behind photos-types' `open` and `write`; the boxes around it are ours. No unsafe code, no other crate under them. Chosen over rav1d, which a damaged file makes end the whole program, and rav1e (docs/design/photos-types.md). MIT or Apache-2.0; pure Rust, 2 MB of source | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). Written since November 2026 by one person, so each new version is looked at first |
+| jxl-oxide 0.12 | photos-types | JPEG XL photos, and through rawler the DNGs packed as it: reading one. Behind photos-types' `open`, no type of it outside; its light by eye (XYB) is made colours here, as the library cuts a packed photo to sRGB first. Its memory has a limit. Chosen over libjxl (C++, which would need the sandbox). MIT or Apache-2.0; pure Rust, 2 MB of source with its parts | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). It does not write |
+| png | pdf, photos-types (also via image) | writing a page's picture as PNG tiles (encoder only, no decoder code reached); Photos: what a PNG says of its colours, which image does not pass on, and writing 8 and 16 bits with a profile | **Keep**: already in the tree through image; at 0.18 |
 | flate2 | git, photos-store, pdf, sheets, words | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
@@ -65,18 +68,19 @@ dependency, (t) target-specific.
 | hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
 | hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
-| image | photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
+| image | photos-types, photos-render, (d) app, photos-store, pdf | decoding JPEG, PNG, WebP, GIF (pdf: JPEG only, size checked before decoding) | **Keep**: decoders of untrusted images |
 | iroh, iroh-relay, noq, portmapper | transport, network-testing, transport-testing, storage-net (d) | QUIC transport, relays, port mapping | **Keep**: QUIC/TLS |
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
-| jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
+| jpeg-encoder | photos-types, photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
+| libc | agent, ai-device, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`; ai-device: seccomp) | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
+| moxcms 0.8 | photos-types | colour profiles (ICC): parsing one from a photo, the tables some hold, and writing ours. Behind photos-types' `Photo` and `write`, no type of it outside; curves and matrices are worked out here. BSD-3-Clause or Apache-2.0; 1.9 MB of source, in the tree through image already, pure Rust | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types) |
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
-| objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
+| objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication, objc2-core-foundation, objc2-core-graphics, objc2-image-io | app, app-keystore, photos-types (t macOS, iOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
 | opus 0.3 | music-play | libopus: decoding Opus files and small copies, encoding the small copy at import | **Keep**: approved by David for Music (2026-12-20); the reference codec. MIT/Apache-2.0, over `audiopus_sys` (ISC), which links the system's libopus through pkg-config (nixpkgs' `libopus`, `libopus-dev` in CI) and builds its bundled libopus (BSD-3-Clause) with CMake where there is none, as on Android's NDK. Chosen over 0.4, whose `opusic-sys` always builds its bundled copy |
@@ -86,6 +90,7 @@ dependency, (t) target-specific.
 | qrcode | app, passwords (d) | the sign-in QR code; in tests, what our own reader reads back | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
+| rawler 0.9 | photos-types | cameras' raw files: reading the makers' formats (Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, Leica, Samsung, DNG), each camera's black, white and colour matrix, and demosaicing. Behind photos-types' `open`, no type of it outside; white balance, lost highlights, brightness and colour are worked out here. Chosen over LibRaw 0.22 (C++, LGPL-2.1), whose 0.22.1 of April 2026 mended seven heap and integer overflows that a photo could reach: rawler is Rust, so such a file is an error. LibRaw reads more cameras. LGPL-2.1-only: its section 3 lets it be taken under the GPL 3, which the AGPL-3.0's section 13 joins with; the one exception in `deny.toml`. 1.5 MB of source packed. Its DNG writer can load a system's libjxl; it is never called | **Keep**: untrusted-input parser; RAW approved by David 2027-01-01 (docs/design/photos.md, Photo types). Not read: Nikon's High Efficiency files |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
 | rcgen | transport, network-testing, transport-testing, loopback, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
 | reed-solomon-simd | storage | erasure coding | **Keep**: data loss |
@@ -96,7 +101,7 @@ dependency, (t) target-specific.
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, loopback (rustls-webpki d), storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
-| rustybuzz | photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
+| rustybuzz | fonts, photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
 | security-framework | app-keystore (t macOS) | Keychain | **Keep**: platform binding |
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
@@ -111,6 +116,7 @@ dependency, (t) target-specific.
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |
+| tiff 0.11 | photos-types | TIFF photos: reading one, whatever its packing, and writing 16 bits a colour. Behind photos-types' `open` and `write`, no type of it outside; palettes, YCbCr, planes, floats and see-through are worked out here. Its memory has a limit. MIT; pure Rust, 0.3 MB of source, with fax for scans (MIT) | **Keep**: untrusted-input parser; approved by David 2027-01-01 (docs/design/photos.md, Photo types). The image project's own |
 | tokio | 12 crates | async runtime | **Keep**: unavoidable for iroh, axum |
 | tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box, passwords | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
 | tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |
@@ -122,11 +128,11 @@ dependency, (t) target-specific.
 | voprf 0.5 | accounts-worker | anonymous allowance tokens and stamps (docs/design/people.md): RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
 | weezl | pdf (also via image/gif) | LZW, which PDFs use | **Keep**: decoder of untrusted data, bounded by the caller's output limit; at 0.1 |
-| windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
+| windows, windows-sys, windows-future | agent, app*, ci-executor, photos-types, storage (t Windows) | Windows bindings | **Keep**: platform binding |
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
-| zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
+| zbus | app, app-device, app-music (t Linux) | logind (lock, sleep), whether the network is metered, the media keys | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
-| zip | games-runner | mod archives | **Keep**: untrusted archive parser |
+| zip | games-runner, photos-import, photos-core (d) | mod archives; a photo library's own export, read back | **Keep**: untrusted archive parser |
 | zstd | backup, git, photos-import, storage, app-device | compression | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
@@ -236,6 +242,22 @@ this table when it lands.
   loader is opened at run time; without one the processor answers.
 - Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
   models they run, by hash; the Nix check hands them in.
+- SAM 2.1, Meta's model that finds the thing at a place in a photo (code
+  and weights Apache-2.0; tiny, 156 MB, and by choice base, 324 MB, or large, 898 MB): run by this engine through a layer of our own
+  (`native/shim_sam.cpp`, written from the paper and Meta's code), behind
+  photos-select's `Finder`. Meta's own file, by its hash (`core/ai/engine/src/sam.rs`);
+  nothing of its container is parsed, as `sam/*.table` says where each number lies.
+- PP-OCRv6 small, the weights that read text in pictures (PaddlePaddle,
+  Apache-2.0 for code and weights, 31 MB): not in the repository, fetched by
+  commit and hash (`core/ai/models.nix`) and run on the same ggml by
+  `src/net.rs`, with no runtime added ([measured](../design/photos-text.md)).
+  The engine's test of it reads a picture with `png` (MIT or Apache-2.0),
+  which was in the tree already.
+- OWLv2 base (ensemble), Google's model that finds what words name in a photo
+  (code and weights Apache-2.0, 620 MB, and its list of word pieces, OpenAI's for
+  CLIP, MIT, 0.5 MB): run the same way (`native/shim_owl.cpp`, `src/owl.rs`,
+  `owl.table`), Google's own files by their hashes. Taught with public picture and
+  caption sets from the web; Google's card says it is meant for research.
 - `cpal` 0.16 (Apache-2.0), approved 2026-12-20: the microphone in
   `core/voice/mic`, opened only while a dictation runs. On Linux it needs
   ALSA's headers at build time (`alsa-lib`, `pkg-config`; Nix: the crate's

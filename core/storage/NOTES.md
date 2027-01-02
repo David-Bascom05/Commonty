@@ -421,7 +421,7 @@ backup_estimate(plain, sample, &Compression) -> Estimate
   for at least 30 days, by two counts that must both be over. Each device counts
   the days it has watched a deletion wait (`backup-deletions`, a file of its own;
   a look at each sync; core `waiting.rs`), at most three for the time between two
-  looks, and lets go at 33. A clock put right once on the way costs nothing, and
+  looks, and lets go at 33 (`held.rs`, one function for every app's deletions). A clock put right once on the way costs nothing, and
   a device that rarely looks lets go later. And 30 days must be over since the
   date the deletion carries: one that lies ahead keeps the backup until then.
   It goes only right after a sync that heard every box and read every other

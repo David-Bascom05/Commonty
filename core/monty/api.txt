@@ -45,6 +45,7 @@ crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: De
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: Unmatched
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Gate
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Gate :: Ask { why: AskWhy }
+crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Gate :: Now
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Gate :: Refuse
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Gate :: Run
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Card
@@ -54,6 +55,7 @@ crate::actions: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Card :: pub te
 crate::actions: #[derive(Default)] pub struct AskBook
 crate::actions: impl AskBook
 crate::actions: impl AskBook :: pub fn answer(&mut self, ask_id: u64, choice: Choice) -> Option<(String, Args, Choice)>
+crate::actions: impl AskBook :: pub fn number(&mut self) -> u64
 crate::actions: impl AskBook :: pub fn open(&mut self, a: &Action, args: Args, why: AskWhy) -> Card
 crate::actions: impl AskBook :: pub fn open_count(&self) -> usize
 crate::actions: impl RateLimit
@@ -64,6 +66,7 @@ crate::actions: pub fn gate(a: &Action, args: &Args, rules: &dyn Rules, tainted:
 crate::actions: pub struct RateLimit
 crate::actions: pub struct RateLimit :: pub per_minute: usize
 crate::actions: pub trait Rules
+crate::actions: pub trait Rules :: fn at_hand(&self, _action: &str) -> bool
 crate::actions: pub trait Rules :: fn check(&self, action: &str, args: &Args) -> Rule
 crate::actions: pub trait Rules :: fn named_allow_for_risky(&self, action: &str, args: &Args) -> bool
 crate::adapt: pub fn index_item(i: &api::IndexItem) -> t::ItemRef
@@ -588,6 +591,7 @@ crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Go { place:
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Guides(Vec<(String, String)>)
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: HandOff { task: String, big: bool, tools: Vec<String> }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: NoModel
+crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Now { ask_id: u64, action: String, args: Args }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Point { control: String, text: String }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: RoutineAsk { ask_id: u64, text: String, buttons: Vec<(String, String)> }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Step(String)
@@ -603,6 +607,7 @@ crate::session: impl Session :: pub fn asks(&mut self, by: &str, away: bool)
 crate::session: impl Session :: pub fn close(&mut self)
 crate::session: impl Session :: pub fn did(&mut self, ask_id: u64, ok: bool)
 crate::session: impl Session :: pub fn finish(&mut self, backend: &dyn Generate, now: u64) -> usize
+crate::session: impl Session :: pub fn heard(&mut self, text: &str, action: &str, args: Args, e: &Env) -> Vec<Event>
 crate::session: impl Session :: pub fn last_message_id(&self) -> Option<MessageId>
 crate::session: impl Session :: pub fn new(chat_id: &str, app: &str, place: &str, now: u64) -> Session
 crate::session: impl Session :: pub fn press(&mut self, button_id: u64, e: &Env) -> Vec<Event>

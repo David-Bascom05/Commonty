@@ -88,6 +88,7 @@ MAY = {
         "only the note of a save the boxes had, a day after it; no text is in it": "held",
         "its text was read back from storage, its removal is there, or only a name was left of it": "give_left",
     },
+    "app/device/src/records.rs": {CARRIES: "delete"},
     "app/device/src/shelf.rs": {OWN: "remove with"},
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/shared/across.rs": {"the note of a move alone, never a file: the move is done, taken back or given up": "across_done"},
@@ -140,9 +141,16 @@ MAY = {
     "app/passwords/src/passwords.rs": {
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
+    "app/photos/src/photos_agent.rs": {"a look of the person's own, by a program they let edit photos": "photos_agent_served"},
+    "app/photos/src/photos_filters.rs": {ASKED: "general"},
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
+    "app/photos/src/photos.rs": {
+        CARRIES: "delete",
+        ASKED: "photos",
+        OWN: "save_new settle",
+        "letting.rs judged this very version: every box and device heard in this sitting, all that may need it read and none does, its deletion held by `held`; a date ahead or anything not read ends the pass": "let_go",
+    },
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
@@ -298,19 +306,43 @@ MAY = {
         ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
+    "core/photos/store/src/copies.rs": {
+        "the pictures of a copy whose entry could not be written: nothing names them": "copy",
+        # (it takes the mark away, never the file: the error is a file kept too long)
+        "a mark that a stored original may go, once the entry that names it was written or read": "one_file write_out",
+    },
     "core/photos/store/src/library.rs": {
-        ASKED: "album",
-        OWN: "write_packs",
-        "asked for, or its days in Trash": "purge",
-        "marked long enough by both clocks": "gc",
-        "once a week: what purge and gc let go": "weekly",
+        # the deletion is a record of its own (facts.rs), and no file goes with it
+        "asked for, or its days in Trash by both counts of `held`; each judged again as it goes, and one a part of Photos could not answer for stays": "purge purged",
+        OWN: "tidy untiled",
+    },
+    "core/photos/store/src/library/collages.rs": {
+        "the collage's last picture: the new one is in the library, and is made from the collage": "show_collage",
+    },
+    "core/photos/store/src/library/collages/leaving.rs": {"its picture left Trash for good and it has no other in the library as it is now; kept pictures another collage has stay, and one not read stops it": "leave"},
+    "core/photos/store/src/library/speed.rs": {OWN: "filled"},
+    "core/photos/store/src/people.rs": {
+        "numbers of faces, made again from the photos: the switch off, or a model not in use; what a person said stays": "drop_all",
+        "numbers alone, made again from the photos, of a month emptied just before: none goes while some of the library is not read (photos_people.rs)": "sweep",
+        CARRIES: "delete",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/app.rs": {OWN: "save", "a person takes back a change that made the record; kept where another wrote in it since": "undo"},
+    "core/records/store/src/files.rs": {OWN: "doubt"},
+    # read in the photos again: a month with no text left in it, and all of it once reading is switched off
+    "core/photos/store/src/words.rs": {OWN: "save", ASKED: "forget"},
     "core/records/store/src/rejoin.rs": {
         "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+        "a copy of it was set aside": "whole_or_aside",
+        OWN: "shut_since laid_out remake_other",
     },
     "core/records/store/src/store.rs": {
+        "a link left over where the box lost one before it: what it says is on this disk first, and said again after": "clear_left_over follow_first",
+        "a link by one who left, that no listed device put another after, and that would cut off what the box still holds or remove one still listed": "build_on_departed",
         "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+        "the true one is held here and put in its place: what is there is not what its name says, or a list that says nothing the first box's does not": "heal_links pages_right push",
+        "a checkpoint only offered, for the lower one that all go over to": "pull",
+        OWN: "rewrite_own",
     },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/ai.rs": {
@@ -455,10 +487,6 @@ COMING = {
     "core/git/remote/src/sites.rs": {OWN: "drop", ASKED: "drop_all"},
     "core/git/remote/src/whole.rs": {OWN: "made"},
     "core/passwords/src/recent.rs": {ASKED: "gone"},
-    "core/photos/store/src/library.rs": {
-        "asked for, or its days in Trash": "purge_read",
-        "marked long enough by both clocks": "gc_read",
-    },
     "core/sites/box/src/given.rs": {
         ASKED: "remove",
         "a newer signed record is here and names it no more": "drop_older show",
@@ -471,7 +499,6 @@ GOING = {
     "app/photos/src/photos.rs": "photos",
     "core/accounts/worker/src/allowance.rs": "allowance_check_inner",
     "core/passwords/src/recent.rs": "drop_all",
-    "core/photos/store/src/library.rs": "gc purge",
 }
 
 DELETES = """

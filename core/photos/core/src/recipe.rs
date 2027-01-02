@@ -2,7 +2,10 @@
 //! Editing): the original is never touched, and no recipe is Revert.
 //! Positions are fractions of the picture after rotating and cropping, so a
 //! recipe fits any size the photo is shown at.
-use serde::{Deserialize, Serialize};
+use crate::tools::{self, Tool};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Recipe {
@@ -33,6 +36,13 @@ pub struct Recipe {
     pub trim: Option<(u32, u32)>,
     #[serde(default)]
     pub markup: Vec<Mark>,
+    /// The tools that have a version each, by their names (tools.rs). One that
+    /// is set to nothing is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, Tool>,
+    /// What a later version keeps here: never read, never lost.
+    #[serde(flatten, deserialize_with = "tools::map")]
+    pub other: Map<String, Value>,
 }
 
 /// One of `FILTERS`, over the adjustments. A name this version does not know
@@ -90,7 +100,7 @@ pub struct Point {
 /// A layer of markup, drawn in order. `opacity` is 0 to 1; without one a
 /// mark is solid, a highlighter 45 %.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(tag = "kind", rename_all = "lowercase", remote = "Self")]
 pub enum Mark {
     Pen { points: Vec<Point>, color: String, width: f32, #[serde(default)] highlighter: bool, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
     Text { at: Point, text: String, color: String, size: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
@@ -101,14 +111,48 @@ pub enum Mark {
     /// picture's width. Never in an entry (`solid`): versions before it could
     /// not read one.
     Blur { rect: Rect, size: f32 },
+    /// Words, a sticker, a cover (put.rs).
+    #[serde(skip)]
+    Put(crate::put::Put),
+    /// A later version's, or one with more to it than this version knows:
+    /// kept `whole` as it came, and drawn as the `near`est this version can.
+    #[serde(skip)]
+    Newer { whole: Map<String, Value>, near: Option<Box<Mark>> },
 }
 
+// the derived ones, and round them what keeps a later version's mark whole
+impl Serialize for Mark {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self { Mark::Newer { whole, .. } => whole.serialize(s), Mark::Put(p) => p.whole.serialize(s), m => Mark::serialize(m, s) }
+    }
+}
+impl<'de> Deserialize<'de> for Mark {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let whole = tools::map(d)?;
+        if let Some(p) = crate::put::Put::of(&whole) { return Ok(Mark::Put(p)); }
+        let near = Mark::deserialize(Value::Object(whole.clone())).ok();
+        let said = near.as_ref().and_then(|m| serde_json::to_value(m).ok());
+        let known = said.as_ref().and_then(Value::as_object).is_some_and(|k| whole.iter().all(|(n, v)| v.is_null() || k.contains_key(n)));
+        match near {
+            Some(m) if known => Ok(m),
+            // a known kind that does not read is no later version's: refused
+            None if whole.get("kind").and_then(Value::as_str).is_none_or(|k| KINDS.contains(&k) || crate::put::KINDS.contains(&k)) => Err(serde::de::Error::custom("a mark that does not read")),
+            near => Ok(Mark::Newer { whole, near: near.map(Box::new) }),
+        }
+    }
+}
+const KINDS: [&str; 6] = ["pen", "text", "arrow", "rect", "ellipse", "blur"];
+
 impl Mark {
+    /// The mark itself where it is one of this version's that is only held
+    /// where it is, else as it came.
+    pub fn plain(&self) -> &Mark { match self { Mark::Newer { whole, near: Some(m) } if crate::put::only_locked(whole, m) => m, m => m } }
     /// How solid it is drawn, 0 to 1.
     pub fn alpha(&self) -> f32 {
         match self {
             Mark::Pen { highlighter: true, opacity, .. } => opacity.unwrap_or(0.45),
-            Mark::Blur { .. } => 1.0,
+            Mark::Blur { .. } | Mark::Put(_) => 1.0, // (words and stickers have their own)
+            Mark::Newer { near, .. } => near.as_ref().map_or(1.0, |m| m.alpha()),
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => opacity.unwrap_or(1.0),
         }
     }
@@ -116,18 +160,18 @@ impl Mark {
     pub fn opacity(&self) -> Option<f32> {
         match self {
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => *opacity,
-            Mark::Blur { .. } => None,
+            Mark::Blur { .. } | Mark::Put(_) | Mark::Newer { .. } => None,
         }
     }
     pub fn set_opacity(&mut self, to: Option<f32>) {
         match self {
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => *opacity = to,
-            Mark::Blur { .. } => {}
+            Mark::Blur { .. } | Mark::Put(_) | Mark::Newer { .. } => {}
         }
     }
     // what a version that knows no blur draws in its place: a cover over all
     // of it, in strokes up and down. Never nothing: what was blurred would show
-    fn covered(&self) -> Option<Mark> {
+    pub(crate) fn covered(&self) -> Option<Mark> {
         let Mark::Blur { rect: r, .. } = self else { return None };
         // cut at the picture's edge
         let (x0, y0, x1, y1) = (r.x.clamp(0.0, 1.0), r.y.clamp(0.0, 1.0), (r.x + r.w).clamp(0.0, 1.0), (r.y + r.h).clamp(0.0, 1.0));
@@ -148,11 +192,13 @@ impl Mark {
     /// Text whose start is outside cannot be said there, and is left out. By
     /// plain sums alone, so every device makes the same of it (marks.rs, `held`).
     pub fn kept(&self) -> Vec<Mark> {
-        let mut m = self.clone();
+        let mut m = self.plain().clone();
         m.set_opacity(None);
         match &mut m {
             Mark::Pen { width: v, .. } | Mark::Arrow { width: v, .. } | Mark::Rect { width: v, .. } | Mark::Ellipse { width: v, .. } | Mark::Text { size: v, .. } => *v = v.min(0.5),
             Mark::Blur { .. } => return self.covered().into_iter().collect(),
+            Mark::Put(p) => return p.kept().into_iter().collect(),
+            Mark::Newer { .. } => return vec![m],
         }
         let within = |p: &Point| unit(p.x) && unit(p.y);
         let boxed = |r: &Rect| within(&Point { x: r.x, y: r.y }) && r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001;
@@ -179,7 +225,7 @@ impl Mark {
                 if boxed(r) { return vec![m]; }
                 (round(r), color, *width, false)
             }
-            Mark::Blur { .. } => return vec![],
+            Mark::Blur { .. } | Mark::Put(_) | Mark::Newer { .. } => return vec![],
         };
         runs(&line).into_iter().map(|points| Mark::Pen { points, color: color.clone(), width, highlighter, opacity: None }).collect()
     }
@@ -225,11 +271,15 @@ fn round(r: &Rect) -> Vec<Point> {
     }).collect()
 }
 
+// what the tools, and what is not known, may take together
+const MOST_MORE: usize = 256 << 10;
+const MOST_TOOLS: usize = 64;
 const MOST_MARKS: usize = 500;
 const MOST_POINTS: usize = 20_000;
 
+fn unknown_hides(m: &Mark) -> bool { matches!(m.plain(), Mark::Newer { whole, near } if whole.get("hides") == Some(&Value::Bool(true)) || matches!(near.as_deref(), Some(Mark::Blur { .. }))) }
 fn unit(v: f32) -> bool { v.is_finite() && (0.0..=1.0).contains(&v) }
-fn colour(c: &str) -> bool { c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
+pub(crate) fn colour(c: &str) -> bool { c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
 // how far off the whole photo a mark's place may be, in its widths: marks stay
 // where they were drawn when the photo is cropped
 const FAR: f32 = 100.0;
@@ -258,8 +308,33 @@ impl Recipe {
         (x, y, cw, ch)
     }
 
-    /// Whether something in it is blurred.
-    pub fn blurs(&self) -> bool { self.markup.iter().any(|m| matches!(m, Mark::Blur { .. })) }
+    /// Whether something in the photo is hidden by it: blurred, or by a tool
+    /// that says so.
+    pub fn blurs(&self) -> bool { self.markup.iter().any(|m| matches!(m.plain(), Mark::Blur { .. }) || matches!(m, Mark::Put(p) if p.hides())) || self.hides() }
+    // by a tool or a later version's mark
+    fn hides(&self) -> bool { self.tools.values().any(|t| t.hides) || self.markup.iter().any(unknown_hides) }
+
+    /// A tool as it is set, if this version can draw it.
+    pub fn tool(&self, name: &str) -> Option<&Tool> { self.tools.get(name).filter(|t| tools::spec(name).is_some_and(|s| t.v <= s.version)) }
+    /// A tool set, or with None taken out.
+    pub fn set(&mut self, name: &str, to: Option<Tool>) {
+        match to { Some(t) => { self.tools.insert(name.into(), t); } None => { self.tools.remove(name); } }
+    }
+
+    /// What of it needs a newer version of the app, by name: kept, and not
+    /// drawn here (a mark: as near as this version can).
+    pub fn newer(&self) -> Vec<String> {
+        let tools = self.tools.keys().filter(|n| self.tool(n).is_none()).cloned();
+        let marks = self.markup.iter().filter_map(|m| match m.plain() { Mark::Newer { whole, .. } => Some(whole.get("kind")?.as_str()?.to_string()), _ => None });
+        let filter = self.filter.iter().filter(|f| !FILTERS.iter().any(|(n, _)| *n == f.name)).map(|f| f.name.clone());
+        tools.chain(marks).chain(filter).chain(self.other.iter().filter(|(_, v)| !v.is_null()).map(|(k, _)| k.clone())).collect()
+    }
+    /// What it hides and this version cannot draw, if anything: such a photo
+    /// is not shown, for what is hidden would be. A blur's place is unknown too
+    /// where the perspective is.
+    pub fn uncovers(&self) -> bool {
+        self.tools.iter().any(|(n, t)| (t.hides || (n == crate::frame::TOOL && self.blurs())) && self.tool(n).is_none()) || self.markup.iter().any(unknown_hides)
+    }
 
     /// A recipe from the window is checked before it is kept.
     pub fn check(&self) -> Result<(), String> {
@@ -277,6 +352,16 @@ impl Recipe {
                 return bad("crop");
             }
         }
+        // one not known is kept as it came: nothing here reads it
+        if self.tools.len() > MOST_TOOLS { return bad("tool"); }
+        for (name, t) in &self.tools {
+            let named = (1..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !named || t.v == 0 { return bad("tool"); }
+            if let (Some(s), Some(t)) = (tools::spec(name), self.tool(name)) { (s.check)(t).map_err(|e| format!("{name}: {e}"))?; }
+        }
+        let long = |v: serde_json::Result<String>| v.map_or(usize::MAX, |s| s.len());
+        let marks: usize = self.markup.iter().filter(|m| matches!(m, Mark::Newer { .. } | Mark::Put(_))).map(|m| long(serde_json::to_string(m))).sum();
+        if long(serde_json::to_string(&self.tools)).saturating_add(long(serde_json::to_string(&self.other))).saturating_add(marks) > MOST_MORE { return bad("size"); }
         if let Some((a, b)) = self.trim { if a >= b { return bad("trim"); } }
         if self.markup.len() > MOST_MARKS { return bad("markup"); }
         // places and sizes are fractions of what the crop leaves, so they are
@@ -294,6 +379,9 @@ impl Recipe {
                 Mark::Rect { rect, color, width, .. } | Mark::Ellipse { rect, color, width, .. } =>
                     boxed(rect) && colour(color) && size(*width),
                 Mark::Blur { rect, size: s } => boxed(rect) && size(*s) && *s >= LEAST_BLUR,
+                Mark::Put(p) => p.check(&place),
+                // what is drawn of it is held to what its kind is
+                Mark::Newer { near, .. } => near.as_ref().is_none_or(|m| Recipe { crop: self.crop, markup: vec![(**m).clone()], ..Recipe::default() }.check().is_ok()),
             };
             if !ok || !unit(m.alpha()) { return bad("markup"); }
         }

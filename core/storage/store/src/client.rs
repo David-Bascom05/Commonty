@@ -5480,12 +5480,15 @@ impl Client {
 
     /// One of a path's versions, as its history names it, opened for reading
     pub fn reader_of(&self, name: &str, version: VersionId) -> Result<crate::reader::FileReader<'_>, Error> {
+        crate::reader::FileReader::new(self, self.version_of(name, version)?)
+    }
+
+    pub(crate) fn version_of(&self, name: &str, version: VersionId) -> Result<&Version, Error> {
         let path = clean_path(name)?;
-        let v = self.cat.index.versions.of_path(path.as_bytes())
+        self.cat.index.versions.of_path(path.as_bytes())
             .into_iter()
             .find(|v| v.id == version && !v.deleted && !contains_id(&self.cat.index.forgotten, &v.id))
-            .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))?;
-        crate::reader::FileReader::new(self, v)
+            .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))
     }
 
     // History
@@ -5552,10 +5555,15 @@ impl Client {
         }
     }
 
-    // forgets the versions the history rules no longer keep; returns how many
-    pub fn thin_history(&mut self) -> Result<usize, Error> {
+    // forgets the versions the history rules no longer keep; returns how many.
+    // A deleted file keeps them all until its deletion may go (held.rs), for a
+    // device long away can still put it back. `heard`: the sync just before
+    // took in what every other device wrote (`SyncReport::whole`)
+    pub fn thin_history(&mut self, heard: bool) -> Result<usize, Error> {
         let now = self.now();
         let mut gone = Vec::new();
+        // of deleted files: each deletion, and what the rules let go with it
+        let mut waiting: BTreeMap<VersionId, (u64, Vec<VersionId>)> = BTreeMap::new();
         let mut all = self.cat.index.versions.iter().peekable();
         while let Some(first) = all.next() {
             let mut live = vec![first];
@@ -5572,11 +5580,15 @@ impl Client {
             let policy = self.policy_for(&first.path, largest, &times, now);
             let heads: Vec<bool> = live.iter().map(|v| !self.cat.index.versions.is_replaced(&v.id)).collect();
             let keep = thin(&times, &heads, now, &policy);
-            for (v, k) in live.iter().zip(keep) {
-                if !k {
-                    gone.push(v.id);
-                }
+            let out: Vec<VersionId> = live.iter().zip(keep).filter(|(_, k)| !k).map(|(v, _)| v.id).collect();
+            let head = live.iter().zip(&heads).filter(|(_, h)| **h).map(|(v, _)| v);
+            match head.max_by_key(|v| (v.time, v.id)).filter(|v| v.deleted) {
+                Some(deletion) if !out.is_empty() => { waiting.insert(deletion.id, (deletion.time, out)); }
+                _ => gone.extend(out),
             }
+        }
+        for id in self.may_thin(&waiting.iter().map(|(id, (at, _))| (*id, *at)).collect(), heard)? {
+            gone.extend(waiting.remove(&id).into_iter().flat_map(|(_, out)| out));
         }
         let n = gone.len();
         if n > 0 {

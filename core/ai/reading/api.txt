@@ -1,0 +1,75 @@
+# commonty-ai-reading: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy)] pub struct Picture<'a>
+crate: #[derive(Clone, Copy)] pub struct Picture<'a> :: pub height: usize
+crate: #[derive(Clone, Copy)] pub struct Picture<'a> :: pub rgb: &'a[u8]
+crate: #[derive(Clone, Copy)] pub struct Picture<'a> :: pub width: usize
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Line
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub corners: [Point; 4]
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub ends: Vec<f32>
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub sure: f32
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Line :: pub text: String
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Text
+crate: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Text :: pub lines: Vec<Line>
+crate: impl Line
+crate: impl Line :: pub fn part(&self, from: usize, to: usize) -> [Point; 4]
+crate: impl Text
+crate: impl Text :: pub fn joined(&self) -> String
+crate: impl<'a> Picture<'a>
+crate: impl<'a> Picture<'a> :: pub fn of(width: usize, height: usize, rgb: &'a[u8]) -> Option<Picture<'a>>
+crate: pub mod find
+crate: pub mod fits
+crate: pub mod letters
+crate: pub mod order
+crate: pub mod reader
+crate: pub mod straight
+crate: pub type Point = [f32; 2]
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Box
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Box :: pub along: [f32; 2]
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Box :: pub half: [f32; 2]
+crate::find: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Box :: pub middle: [f32; 2]
+crate::find: impl Box
+crate::find: impl Box :: pub fn across(&self) -> bool
+crate::find: impl Box :: pub fn corners(&self) -> [[f32; 2]; 4]
+crate::find: impl Box :: pub fn holds(&self, p: [f32; 2]) -> bool
+crate::find: impl Box :: pub fn long(&self) -> bool
+crate::find: pub fn both(first: Vec<Box>, second: Vec<Box>) -> Vec<Box>
+crate::find: pub fn boxes(map: &[f32], width: usize, height: usize) -> Vec<Box>
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Address
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Code
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Date
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Link
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Mail
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Name
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Number
+crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Phone
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit :: pub from: usize
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit :: pub kind: Kind
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit :: pub or: Option<String>
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit :: pub to: usize
+crate::fits: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Fit :: pub value: String
+crate::fits: pub fn fits(line: &str) -> Vec<Fit>
+crate::letters: #[derive(Debug, Clone, PartialEq)] pub struct Letters(Vec<String>)
+crate::letters: impl Letters
+crate::letters: impl Letters :: pub fn len(&self) -> usize
+crate::letters: impl Letters :: pub fn line(&self, said: &[f32], strips: usize) -> Option<(String, Vec<f32>, f32)>
+crate::letters: impl Letters :: pub fn read(settings: &str) -> Result<Letters, String>
+crate::order: pub fn order(boxes: &[Box]) -> Vec<usize>
+crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look
+crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look :: pub closer: Option<usize>
+crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look :: pub longest: usize
+crate::reader: impl Default for Look
+crate::reader: impl Reader
+crate::reader: impl Reader :: pub fn read(&mut self, picture: Picture, look: Look) -> Result<Option<Text>, String>
+crate::reader: pub struct Given
+crate::reader: pub struct Given :: pub data: Vec<f32>
+crate::reader: pub struct Given :: pub shape: Vec<usize>
+crate::reader: pub struct Reader
+crate::reader: pub struct Reader :: pub finds: std::boxed::Box<dyn Net>
+crate::reader: pub struct Reader :: pub letters: Letters
+crate::reader: pub struct Reader :: pub reads: Vec<std::boxed::Box<dyn Net>>
+crate::reader: pub trait Net: Send
+crate::reader: pub trait Net: Send :: fn run(&mut self, height: usize, width: usize, input: &[f32]) -> Result<Option<Given>, String>
+crate::straight: pub fn line(picture: Picture, corners: [[f32; 2]; 4], width: usize, height: usize) -> Vec<f32>
+crate::straight: pub fn sized(picture: Picture, width: usize, height: usize) -> Vec<f32>

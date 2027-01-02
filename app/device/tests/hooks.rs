@@ -40,6 +40,10 @@ impl Service for Ear {
         heard("held");
         7
     }
+    fn records(&self) -> Option<hooks::Indexing> {
+        heard("records");
+        None
+    }
     fn running(&self, _: &Device) -> Vec<serde_json::Value> {
         heard("running");
         vec![7.into()]
@@ -227,6 +231,7 @@ fn every_call_reaches_a_registered_service() {
     hooks::boxes_known(&device, &[]);
     assert_eq!(hooks::held_except(&device, &[]), 7);
     assert_eq!(hooks::held_except(&device, &["ear"]), 0);
+    assert!(hooks::records().is_empty());
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));

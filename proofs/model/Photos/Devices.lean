@@ -1,44 +1,119 @@
 /-!
-Several devices, each with a view of storage up to `lag` seconds old (photos.md, Duplicates;
-`core/photos/store/src/library.rs`). An original is freed only by a pass that re-reads storage,
-for a mark written at least `grace` before, and only if no entry it can see refers to it. A
-device writes an entry that refers to an original only while it sees no mark on it.
+When an original may go, with several devices (docs/design/photos-records.md, When an original
+may go; the code is `core/photos/store/src/facts.rs` and `letting.rs`). Keeping a photo is an
+adding of its own; a deletion for good takes the addings it knew of, and no others. A pass frees
+the file only by what was sent, all of it heard, and the file goes into storage's history, which
+nothing empties. No clock is in any of it.
 
-- `written_before_seen`: an entry written while its writer could not yet see the mark was
-  written less than `lag` after it.
-- `seen_by_the_freer`: with `grace` at least twice `lag`, the freeing pass sees every such entry.
-- `never_freed_while_referred`: so no original an entry refers to is ever freed, whatever the
-  devices' views and timing.
+- `order_is_nothing`: two devices that heard the same changes agree, in whatever order they came.
+- `putting_back_wins`: an adding no deletion knew of keeps the photo, whatever else comes.
+- `freed_only_unwanted`: a file goes only while nothing sent wants the photo.
+- `never_lost`: after any run of changes, sends, passes and puttings back, the bytes are there or
+  in the history.
+- `comes_back`: a photo that is wanted has its file again after one putting back, also where the
+  wish was made by a device that was away while the others let the file go.
+- `settled_none_unaware`: once every device agreed after it knew of the deletion, and its log is
+  read up to there, no wish made without knowing of it is unheard. The history's old version may
+  go only then.
 -/
 
 namespace Photos.Devices
 
-/-- An entry as stored: when it was written, and which original it refers to. -/
-structure Entry (K : Type) where
-  written : Nat
-  content : K
+/-- One change of one photo: an adding that keeps it, or a deletion and the addings it knew. -/
+inductive Change
+  | keep (n : Nat)
+  | gone (knew : List Nat)
 
-/-- A writer at time `s`, whose view is at most `lag` old, saw no mark written at `w`: the mark
-came after its view, so `w > s - lag`. -/
-theorem written_before_seen {lag w s v : Nat} (view_age : s ≤ v + lag) (unseen : v < w) :
-    s < w + lag := by omega
+/-- Some adding is left that no deletion knew of. -/
+def Wanted (cs : List Change) : Prop :=
+  ∃ n, Change.keep n ∈ cs ∧ ∀ ks, Change.gone ks ∈ cs → n ∉ ks
 
-/-- The freeing pass at `t`, `grace` after the mark, sees what was written before `t - lag`. -/
-theorem seen_by_the_freer {lag grace w s t : Nat} (hg : 2 * lag ≤ grace) (hs : s < w + lag)
-    (ht : w + grace ≤ t) : s + lag ≤ t := by omega
+theorem order_is_nothing {a b : List Change} (same : ∀ c, c ∈ a ↔ c ∈ b) :
+    Wanted a ↔ Wanted b := by
+  constructor
+  · rintro ⟨n, hn, h⟩
+    exact ⟨n, (same _).1 hn, fun ks hk => h ks ((same _).2 hk)⟩
+  · rintro ⟨n, hn, h⟩
+    exact ⟨n, (same _).2 hn, fun ks hk => h ks ((same _).1 hk)⟩
 
-/-- Every entry referring to `k` was written less than `lag` after `k`'s mark (writers check
-for the mark; the mark is only written when no visible entry refers). The pass frees `k` only
-if no entry visible at `t` (written by `t - lag`) refers to it, and only `grace` after the mark.
-Then no entry at all refers to `k`. -/
-theorem never_freed_while_referred {K : Type} {lag grace w t : Nat} {k : K}
-    (entries : List (Entry K)) (hg : 2 * lag ≤ grace)
-    (writers_checked : ∀ e ∈ entries, e.content = k → e.written < w + lag)
-    (after_grace : w + grace ≤ t)
-    (none_visible : ∀ e ∈ entries, e.written + lag ≤ t → e.content ≠ k) :
-    ∀ e ∈ entries, e.content ≠ k := by
-  intro e he hk
-  have hs := writers_checked e he hk
-  exact none_visible e he (seen_by_the_freer hg hs after_grace) hk
+theorem putting_back_wins {cs more : List Change} {n : Nat} (back : Change.keep n ∈ cs)
+    (unaware : ∀ ks, Change.gone ks ∈ cs ++ more → n ∉ ks) : Wanted (cs ++ more) :=
+  ⟨n, List.mem_append_left _ back, unaware⟩
+
+/-- What the boxes hold of a photo: the changes sent, its file, and whether an old version of
+the file is in the history; and what devices have not sent yet. -/
+structure St where
+  sent : List Change
+  unsent : List Change
+  file : Bool
+  old : Bool
+
+inductive Op
+  | change (c : Change)
+  | send
+  | free
+  | back
+
+open Classical in
+/-- One step. `free` and `back` are judged by all that was sent, as a pass that did not hear
+everybody does neither (`Device::heard_all`). -/
+noncomputable def step (s : St) : Op → St
+  | .change c => { s with unsent := c :: s.unsent }
+  | .send => { s with sent := s.unsent ++ s.sent, unsent := [] }
+  | .free => if s.file = true ∧ ¬ Wanted s.sent then { s with file := false, old := true } else s
+  | .back => if s.file = false ∧ s.old = true ∧ Wanted s.sent then { s with file := true } else s
+
+theorem freed_only_unwanted {s : St} {op : Op} (had : s.file = true)
+    (went : (step s op).file = false) : ¬ Wanted s.sent := by
+  cases op with
+  | change c => simp [step, had] at went
+  | send => simp [step, had] at went
+  | free =>
+    intro wanted
+    simp [step, had, wanted] at went
+  | back => simp [step, had] at went
+
+theorem step_keeps (s : St) (op : Op) (h : s.file = true ∨ s.old = true) :
+    (step s op).file = true ∨ (step s op).old = true := by
+  cases op with
+  | change c => exact h
+  | send => exact h
+  | free =>
+    by_cases c : s.file = true ∧ ¬ Wanted s.sent
+    · simp [step, c]
+    · simpa only [step, if_neg c] using h
+  | back =>
+    by_cases c : s.file = false ∧ s.old = true ∧ Wanted s.sent
+    · simp [step, c]
+    · simpa only [step, if_neg c] using h
+
+theorem never_lost (s : St) (h : s.file = true ∨ s.old = true) :
+    ∀ ops : List Op, (ops.foldl step s).file = true ∨ (ops.foldl step s).old = true
+  | [] => h
+  | op :: ops => never_lost (step s op) (step_keeps s op h) ops
+
+theorem comes_back (s : St) (h : s.file = true ∨ s.old = true) (ops : List Op)
+    (wanted : Wanted (ops.foldl step s).sent) :
+    (step (ops.foldl step s) .back).file = true := by
+  have kept := never_lost s h ops
+  generalize ops.foldl step s = t at *
+  cases hf : t.file with
+  | true => simp [step, hf]
+  | false =>
+    have ho : t.old = true := by simpa [hf] using kept
+    simp [step, hf, ho, wanted]
+
+/-- Each device's log is what it wrote before it agreed, read by the one who asks, and what it
+wrote after, knowing of the deletion. -/
+theorem settled_none_unaware {C : Type} {logs : List (List C)} {heard : C → Prop}
+    {knew : C → Prop}
+    (agreed : ∀ l ∈ logs, ∃ before after, l = before ++ after ∧ (∀ c ∈ before, heard c) ∧
+      ∀ c ∈ after, knew c) :
+    ∀ l ∈ logs, ∀ c ∈ l, ¬ knew c → heard c := by
+  intro l hl c hc unaware
+  obtain ⟨before, after, rfl, h, k⟩ := agreed l hl
+  rcases List.mem_append.1 hc with hb | ha
+  · exact h c hb
+  · exact absurd (k c ha) unaware
 
 end Photos.Devices

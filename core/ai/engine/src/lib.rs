@@ -5,6 +5,13 @@
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
+pub mod graph;
+pub mod net;
+pub mod onnx;
+pub mod owl;
+pub mod reading;
+pub mod sam;
+pub mod tflite;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
@@ -16,7 +23,7 @@ struct Raw {
     _private: [u8; 0],
 }
 
-// The C layer's functions. The phone's app has no engine (build.rs builds none for it): there each of them is one that is
+// The C layer's functions. The phone's app has none of these (build.rs builds the networks of net.rs alone for it): there each of them is one that is
 // never reached, since `cpu_supported` says no before a model is opened.
 macro_rules! native {
     ($(fn $name:ident($($arg:ident: $of:ty),* $(,)?) $(-> $back:ty)?;)*) => {
@@ -60,6 +67,15 @@ native! {
     fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
     fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
     fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Tells, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_sam_open(path: *const c_char, table: *const c_char) -> *mut Raw;
+    fn ce_sam_close(s: *mut Raw);
+    fn ce_sam_look(s: *const Raw, rgb: *const c_float, threads: c_int) -> *mut Raw;
+    fn ce_sam_forget(r: *mut Raw);
+    fn ce_sam_ask(s: *const Raw, r: *const Raw, xy: *const c_float, say: *const c_int, n: c_int, before: *const c_float, threads: c_int, masks: *mut c_float, sure: *mut c_float, there: *mut c_float) -> c_int;
+    fn ce_owl_open(path: *const c_char, table: *const c_char) -> *mut Raw;
+    fn ce_owl_close(s: *mut Raw);
+    fn ce_owl_look(s: *const Raw, patches: *const c_float, across: c_int, down: c_int, threads: c_int, out: *mut c_float) -> c_int;
+    fn ce_owl_words(s: *const Raw, ids: *const c_int, last: c_int, threads: c_int, out: *mut c_float) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
@@ -402,6 +418,10 @@ pub fn cpu_supported() -> Result<(), String> {
     if cfg!(target_os = "android") {
         return Err("This phone cannot recognise speech itself yet.".into());
     }
+    processor()
+}
+
+fn processor() -> Result<(), String> {
     #[cfg(target_arch = "x86_64")]
     {
         if !(std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("f16c")) {

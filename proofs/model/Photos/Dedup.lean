@@ -1,7 +1,7 @@
 /-!
 Dedup never loses an original (docs/design/photos.md, Duplicates: David's rule). The code is
-`core/photos/core/src/library.rs` (`Library::place`, `add`, `purge`, `unreferenced`) and the app
-that stores, shares and frees bytes by what they return.
+`core/photos/core/src/library.rs` (`Library::place`, `add`), which shares bytes, and
+`core/photos/store/src/facts.rs` (`originals`), which says what no photo needs any more.
 
 A library is its entries, each pointing at a stored original (`content`); `orig e` is what the
 member uploaded for entry `e`. It is good when every entry's stored bytes are its original.
@@ -100,7 +100,7 @@ structure St (Id Key Bytes : Type) where
   store : Key → Option Bytes
   orig : Id → Bytes
 
-/-- One step, taken only when its check passes (`place`, `add`, `unreferenced`); a step whose
+/-- One step, taken only when its check passes (`place`, `add`, `originals`); a step whose
 check fails changes nothing. -/
 def step (s : St Id Key Bytes) : Op Id Key Bytes → St Id Key Bytes
   | .same i k b => if (∀ e ∈ s.es, e.id ≠ i) ∧ s.store k = some b

@@ -58,6 +58,89 @@ pub struct Op {
     /// none: only removes what it replaces
     pub value: Option<Vec<u8>>,
     pub replaces: Vec<OpRef>,
+    /// what only few changes carry
+    pub extra: Option<Box<Extra>>,
+}
+
+/// The stamp of a write: its batch's number, and its place
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub num: u64,
+    pub at: OpRef,
+}
+
+/// What a change may carry besides: items of a tag and bytes, in the order of
+/// their tags (docs/design/records.md, What a change may carry besides)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Extra {
+    /// the write this repeats, as a deleted record is brought back: it counts by
+    /// that one's order, so what a person wrote after that one stands
+    pub first: Option<Stamp>,
+    /// items this version does not know, kept as they came
+    pub unknown: Vec<(u64, Vec<u8>)>,
+}
+
+const FIRST: u64 = 1;
+
+impl Extra {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut items: Vec<(u64, Vec<u8>)> = self.unknown.clone();
+        if let Some(f) = &self.first {
+            let mut w = Writer::default();
+            w.varint(f.num);
+            w.raw(&f.at.log);
+            w.varint(f.at.n);
+            w.varint(u64::from(f.at.index));
+            items.push((FIRST, w.0));
+        }
+        items.sort_by_key(|i| i.0);
+        let mut w = Writer::default();
+        for (tag, bytes) in &items {
+            w.varint(*tag);
+            w.bytes(bytes);
+        }
+        w.0
+    }
+
+    /// None if these are not items in the order of their tags, each once
+    pub fn decode(bytes: &[u8]) -> Option<Extra> {
+        let mut r = Reader(bytes);
+        let mut out = Extra::default();
+        let mut last = None;
+        while !r.done() {
+            let tag = r.varint()?;
+            if last.is_some_and(|l| l >= tag) {
+                return None;
+            }
+            last = Some(tag);
+            let item = r.bytes()?;
+            if tag != FIRST {
+                out.unknown.push((tag, item.to_vec()));
+                continue;
+            }
+            let mut r = Reader(item);
+            let num = r.varint()?;
+            let at = OpRef { log: r.array()?, n: r.varint()?, index: u32::try_from(r.varint()?).ok()? };
+            if !r.done() {
+                return None;
+            }
+            out.first = Some(Stamp { num, at });
+        }
+        last.map(|_| out)
+    }
+}
+
+impl Op {
+    /// The write this one repeats
+    pub fn first(&self) -> Option<Stamp> {
+        self.extra.as_ref()?.first
+    }
+
+    /// Whether this is a count that is not `log`'s to write: a log counts only
+    /// under names that begin with its own, so nobody writes over another's
+    pub fn anothers_count(&self, log: &LogId) -> bool {
+        self.kind == Kind::Counter && !self.member.starts_with(log)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +203,7 @@ impl Batch {
             w.u8(o.kind as u8);
             w.bytes(&o.member);
             w.varint(o.time);
-            w.u8(u8::from(o.value.is_some()) | u8::from(o.creates) << 1);
+            w.u8(u8::from(o.value.is_some()) | u8::from(o.creates) << 1 | u8::from(o.extra.is_some()) << 2);
             if let Some(v) = &o.value {
                 w.bytes(v);
             }
@@ -129,6 +212,9 @@ impl Batch {
                 w.raw(&r.log);
                 w.varint(r.n);
                 w.varint(u64::from(r.index));
+            }
+            if let Some(e) = &o.extra {
+                w.bytes(&e.encode());
             }
         }
         let len = padded(w.0.len());
@@ -185,7 +271,7 @@ impl Batch {
             }
             let time = r.varint()?;
             let flags = r.u8()?;
-            if flags > 3 {
+            if flags > 7 {
                 return None;
             }
             let value = if flags & 1 != 0 { Some(r.bytes()?.to_vec()) } else { None };
@@ -198,7 +284,8 @@ impl Batch {
                 let index = u32::try_from(r.varint()?).ok()?;
                 replaces.push(OpRef { log, n, index });
             }
-            ops.push(Op { table, record, field, member, kind, time, creates, value, replaces });
+            let extra = if flags & 4 != 0 { Some(Box::new(Extra::decode(r.bytes()?)?)) } else { None };
+            ops.push(Op { table, record, field, member, kind, time, creates, value, replaces, extra });
         }
         // only padding may follow
         r.0.iter().all(|b| *b == 0).then_some(Batch { log, n, num, prev, seen, ack, ops })

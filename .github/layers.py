@@ -57,6 +57,8 @@ LAYERS = {
     "core/web": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
+    # the fonts of everything people make, for every app (docs/design/app.md, Fonts)
+    "core/fonts": CORE,
     # the words in a file, for every app's search (docs/design/search.md)
     "core/words": CORE,
     # Excel's files changed cell by cell (docs/design/sheets-edit.md)

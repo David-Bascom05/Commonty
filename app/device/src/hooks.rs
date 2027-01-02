@@ -39,6 +39,12 @@ pub trait Service: Sync + Send {
     /// default: each service says what it holds, or that it holds nothing. It may come after the next unlock, late: what is
     /// given only once a sitting stays (`Held` sees to it); keys are given again
     fn forget(&self, device: &Device, ended: u64);
+    /// Whether the app keeps records of the person's (records.rs), each table
+    /// named `<app>.<table>`, and then what it wants found quickly in them:
+    /// asked before the store opens, the same every time
+    fn records(&self) -> Option<Indexing> {
+        None
+    }
     /// What the service has running for the person, which turning its app off
     /// may stop: each an id and a name
     fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
@@ -67,6 +73,11 @@ pub trait Service: Sync + Send {
     /// no. None by default: an app says itself what may be asked of it
     fn texts(&self, _device: &Device, _wanted: Option<&std::collections::HashSet<String>>, _take: &mut dyn FnMut(Said<'_>) -> bool) -> Result<(), String> {
         Ok(())
+    }
+    /// What the one search asks of this app (find.rs; docs/design/search.md).
+    /// None by default: nothing of it is found
+    fn finder(&self) -> Option<&'static dyn crate::find::Finder> {
+        None
     }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state, a copy
@@ -112,7 +123,8 @@ pub trait Service: Sync + Send {
         Ok(())
     }
     /// Files of these services (by name) came from another device, or were
-    /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
+    /// changed on this one by another app, or records of these from another
+    /// device: what the service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
     /// A sync pass ended, or the member's own space changed (a feed signal):
@@ -443,6 +455,22 @@ fn answers<T: Send + 'static>(what: &'static str, dir: &Path, f: impl Fn(One) ->
         })
         .collect();
     asked.into_iter().map(|(name, a)| (name, a.until(end, WAIT))).collect()
+}
+
+/// Adds what an app wants found quickly in its records
+pub type Indexing = fn(commonty_records_store::app::Indexes) -> commonty_records_store::app::Indexes;
+
+/// The apps that keep records; one that fails at it is left out
+pub fn records() -> Vec<(&'static str, Indexing)> {
+    let of = |(name, s): (&'static str, One)| {
+        let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.records()));
+        said.unwrap_or_else(|_| {
+            eprintln!("{name}: failed at records, left out");
+            None
+        })
+        .map(|indexing| (name, indexing))
+    };
+    services().into_iter().filter_map(of).collect()
 }
 
 /// What each app's service has running, by app

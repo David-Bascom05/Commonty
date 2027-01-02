@@ -330,6 +330,41 @@ pub fn run(app: tauri::AppHandle) {
     });
 }
 
+// The photo leaves as it came: as a zip by the command, asked about with its
+// folder's name, and by the Export page with a folder from the system's dialog
+fn exports_photos(t: &T) {
+    let photo = std::fs::read(t.work.join("pic.jpg")).unwrap_or_else(|e| fail(e.to_string()));
+    // files are stored in a zip, not pressed: the photo lies in it byte for byte
+    let holds = |dir: &Path| {
+        let all: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let zips: Vec<&PathBuf> = all.iter().filter(|p| p.extension().is_some_and(|e| e == "zip")).collect();
+        let whole = |z: &Path| std::fs::read(z).is_ok_and(|b| [&photo[..], b"library.json", b".xmp", b"photos.csv"].iter().all(|w| b.windows(w.len()).any(|x| x == *w)));
+        zips.len() == 1 && whole(zips[0]) && !all.iter().any(|p| p.extension().is_some_and(|e| e == "part"))
+    };
+    let to = t.work.join("zips");
+    std::fs::create_dir_all(&to).unwrap_or_else(|e| fail(e.to_string()));
+    let words = format!("{} wants to export every photo you have, originals and all, as zips into {}", t.term(), to.display());
+    let no = t.sh("commonty photos export --all --to zips");
+    t.answer(&words, false);
+    t.finish("the photos exported by a program that was told no", no, false);
+    if std::fs::read_dir(&to).into_iter().flatten().count() != 0 {
+        fail("an export that was refused wrote something".into());
+    }
+    let yes = t.sh("commonty photos export --all --to zips");
+    t.answer(&words, true);
+    let out = t.finish("the photos exported as a zip by the command", yes, true);
+    if !holds(&to) { fail(format!("the command's zip: {out}")); }
+    t.eval("import('./app.js').then((a) => a.go('photoExport'));");
+    t.shows("the Export page, with the command's export", "document.querySelector('.ph-main')?.innerText.includes('1 of 1 photo exported and read back')");
+    t.click(".ph-main button", "Choose");
+    t.shows("the folder picked", "[...document.querySelectorAll('.ph-picked')].some((e) => e.textContent.endsWith('/pick/Trip'))");
+    t.shows("Export can be pressed", "[...document.querySelectorAll('.ph-main button')].some((b) => b.textContent.trim() === 'Export' && !b.disabled)");
+    t.click(".ph-main button", "Export");
+    let trip = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("pick/Trip");
+    t.wait("the photos exported as a zip by the page", 60, || holds(&trip));
+    t.shows("the page says so", "document.querySelector('.ph-main')?.innerText.includes('1 of 1 photo exported and read back') && document.querySelector('.ph-main').innerText.includes('/pick/Trip')");
+}
+
 // Files with nothing in it: New, Upload files, New, Upload a folder; each is in
 // the list at once, and opens
 fn files_as_a_person(t: &T) {
@@ -590,6 +625,15 @@ fn steps(t: &T) {
     let out = t.finish("a photo imported, listed and fetched back by a program allowed to add", p, true);
     if !out.contains("1 added") || !out.contains("same") {
         fail(format!("photos: {out}"));
+    }
+    exports_photos(t);
+    // similar photos for programs (photos-similar.md): a proposal moves nothing
+    std::fs::write(t.work.join("second.jpg"), commonty_photos_render::sample(800, 480, 90)).unwrap_or_else(|e| fail(e.to_string()));
+    let p = t.sh("set -e; commonty photos import second.jpg; commonty photos similar --limit 5; ids=$(commonty photos list | cut -c1-64); commonty photos compare $ids;\
+         set -- $ids; commonty photos propose --keep $1 $2; echo \"$(commonty photos list | wc -l) still there\"");
+    let out = t.finish("photos compared, and one proposed to go", p, true);
+    if !out.contains("640x480") || !out.contains("800x480") || !out.contains("1 may go, once you approve it") || !out.contains("2 still there") {
+        fail(format!("photos, proposed: {out}"));
     }
 
     // account actions are not on the list; another service's request is refused

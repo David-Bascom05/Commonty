@@ -1,18 +1,50 @@
 //! Renditions made on the device at upload (photos.md, Browsing): the grid's
 //! square tile at 1x and 2x and the screen's picture, each the real image at
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
-//! use their camera's embedded preview. Decoding and resizing use SIMD
-//! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
-use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
+//! use their camera's embedded preview. Decoding (commonty-photos-types) and
+//! resizing use SIMD (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
+use commonty_photos_core::{kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageReader, RgbImage};
-use std::io::Cursor;
+use image::DynamicImage;
 
+pub mod adjust;
+pub mod masks;
+pub mod ask;
+mod copy;
+mod crop;
 mod deep;
 mod edit;
+mod background;
+mod filters;
+mod hdr;
+mod looked;
+mod over;
+mod remove;
+mod seen;
+mod sharper;
+pub mod light;
+pub mod lines;
+pub mod matching;
+pub mod portrait;
+mod cutout;
+pub mod put;
+pub mod show;
+pub use cutout::{sticker, MOST_SIDE as MOST_STICKER};
+pub mod stages;
+mod taken;
 mod text;
+pub mod warp;
+pub use copy::{copy, copy_with, format, Copy};
 pub use deep::Deep;
-pub use edit::edited;
+pub use background::{cutout, stays};
+pub use edit::{drawn, drawn_on, drawn_with, edited, edited_of, edited_with, source};
+pub use filters::looks_sheet;
+pub use image::RgbImage;
+pub use looked::Looked;
+pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
+pub use seen::seen;
+pub use stages::Photo;
+pub use taken::taken;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
@@ -31,21 +63,12 @@ pub struct Renditions {
     pub height: u32,
 }
 
-// the most pixels decoded: a crafted file cannot ask for gigabytes
-const MOST_PIXELS: u64 = 200_000_000;
-
+// a file's pixels as it holds them, not turned, in sRGB: its colour profile is
+// read, and what is drawn from here on needs none
 fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    let (w, h) = r.into_dimensions().map_err(|e| e.to_string())?;
-    if u64::from(w) * u64::from(h) > MOST_PIXELS { return Err("a picture too large to show".into()); }
-    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_PIXELS * 4);
-    r.limits(limits);
-    r.decode().map_err(|e| e.to_string())
+    let photo = commonty_photos_types::open(bytes)?.turned(1);
+    let (w, h) = photo.size();
+    RgbImage::from_raw(w, h, photo.srgb()).map(DynamicImage::ImageRgb8).ok_or_else(|| "a picture".to_string())
 }
 
 fn upright(img: DynamicImage, orientation: u16) -> DynamicImage {
@@ -78,12 +101,18 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 }
 
 /// The renditions of a photo, or an error for a file that is not one this
-/// device can draw (a video, HEIC): the caller keeps the original anyway.
+/// device can draw (a video): the caller keeps the original anyway.
 /// A raw file's are made from its largest preview (`raw::preview`).
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
     match kind {
-        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
+        // upright as they are opened
+        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif | Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
+            let photo = commonty_photos_types::open(original)?;
+            let (made, gain) = (renditions(taken::screens(&photo)?)?, hdr::of(original, &photo));
+            // only what an open photo shows: the grid stays as bright as the page
+            Ok(Renditions { screen: hdr::beside(gain.as_ref(), made.screen), half: hdr::beside(gain.as_ref(), made.half), ..made })
+        }
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
@@ -96,7 +125,10 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
 /// to 8): a raw file's preview, read on its own (`raw::previews`), with
 /// the raw's orientation.
 pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String> {
-    let img = upright(decode(source)?, orientation).into_rgb8();
+    renditions(upright(decode(source)?, orientation).into_rgb8())
+}
+
+fn renditions(img: RgbImage) -> Result<Renditions, String> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 { return Err("an empty picture".into()); }
     let long = Size::Screen.pixels();
@@ -136,7 +168,7 @@ pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     let scale = (f64::from(box_w) / f64::from(w)).min(f64::from(box_h) / f64::from(h)).min(1.0);
     let (fw, fh) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
     let fitted = if (fw, fh) == (w, h) { img } else { resize(&img, fw, fh, None)? };
-    jpeg(&fitted, 92)
+    Ok(commonty_photos_types::carried(picture, jpeg(&fitted, 92)?))
 }
 
 /// A side of one picture on a `sheet`, in pixels.
@@ -169,6 +201,20 @@ pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
 
 /// Colours to a side of a `glance`.
 pub const GLANCE_SIDE: u32 = 4;
+/// A picture in grey, its longer side `long` at the most: what the sums of
+/// `commonty_photos_core::alike` are made on.
+pub fn grey(picture: &[u8], long: u32) -> Result<commonty_photos_core::alike::Grey, String> {
+    let img = decode(picture)?.into_luma8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    Ok(commonty_photos_core::alike::Grey::new(w, h, img.into_raw()).ok_or("an empty picture")?.smaller(long as usize))
+}
+
+/// What is kept of a tile to tell its photo from others (similar.rs).
+pub fn look(tile: &[u8]) -> Option<commonty_photos_core::similar::Look> {
+    let img = decode(tile).ok()?.into_rgb8();
+    (img.width() == img.height()).then(|| commonty_photos_core::similar::Look::of(img.width() as usize, img.as_raw()))?
+}
+
 /// A glance: `GLANCE_SIDE` by `GLANCE_SIDE` colours, red, green and blue.
 pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize];
 

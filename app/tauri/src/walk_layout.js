@@ -254,12 +254,22 @@ window.__layoutCheck = (scope = document.body) => {
     const own = high();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
     parts.forEach((e, i) => { if (are[i] < own[i] - 1) out.add(`pressed flat: ${say(e)} is ${Math.round(are[i])} high, its own height is ${Math.round(own[i])}`); });
+    // on a phone the tools leave the photo its room, and all of it is seen
+    const [stage, strip, photo] = [".ph-ed-stage", ".ph-ed-strip", ".ph-ed-frame"].map((q) => editor.querySelector(q));
+    if (innerWidth <= 412 && innerHeight >= 800 && stage && strip && photo && shown(strip)) {
+      const s = stage.getBoundingClientRect(), p = photo.getBoundingClientRect(), end = strip.getBoundingClientRect().top;
+      if (end - s.top < s.height * 0.45) out.add(`the photo has ${Math.round(end - s.top)} of the editor's ${Math.round(s.height)}`);
+      if (!stage.classList.contains("zoomed") && (p.left < -1 || p.right > innerWidth + 1 || p.top < s.top - 1 || p.bottom > end + 1)) out.add("the tools cover the photo that is edited");
+    }
   }
 
   // a menu or pop-up past the window's sides
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    // the small photos under an open one run on past both sides, cut by their
+    // strip, which is itself looked at here
+    if (e.parentElement?.closest(".ph-strip")) continue;
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
   }

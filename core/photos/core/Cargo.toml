@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-storage-media = { path = "../../storage/media" }
+base64 = "0.22"
 blake3 = "1"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -15,3 +16,7 @@ serde_json = "1"
 
 [dev-dependencies]
 proptest = "1"
+# an export's zip and XMP, read by another program's code
+quick-xml = "0.42"
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }

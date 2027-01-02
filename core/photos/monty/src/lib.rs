@@ -2,6 +2,8 @@
 //! albums as the index, the program requests of agent.md as actions.
 //! Hidden photos are never in the state or the index, and the Hidden view
 //! shares no photo, count or title (photos.md, Browsing).
+pub mod editor;
+
 use commonty_monty_api::phrasings::{p, Phrasing};
 use commonty_monty_api::rows::{action, control, item, place};
 use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
@@ -30,11 +32,14 @@ pub fn manifest() -> Manifest {
                 vec![item("album", "album")],
                 "photos",
             ),
+            view("photos.collages", "Collages", "Your collages, to open one or make a new one", &["collages", "photo collages"], "photos/collages"),
+            view("photos.archived", "Archive", "The photos you took out of the timeline and kept", &["archived photos", "archive"], "photos/archive"),
+            view("photos.clean", "Clean up", "Copies, series of one moment, blurred photos, clutter and large videos, to keep the best and let the rest go", &["clean up", "duplicates", "similar photos", "free up space"], "photos/clean"),
             view("photos.map", "Map", "Your photos on a map, by where they were taken", &["photo map", "where was this taken"], "photos/map"),
             view("photos.hidden", "Hidden", "Photos you hid, opened only after this device's own check", &["hidden photos", "private photos"], "photos/hidden"),
             view("photos.trash", "Trash", "Photos you deleted, kept for a while, to restore or empty", &["bin", "deleted photos", "recycle bin"], "photos/trash"),
             view("photos.import", "Import", "Add photos and videos from this device, a folder or Google Takeout", &["import photos", "add photos", "upload photos"], "photos/import"),
-            view("photos.backup", "Backup and Trash", "Whether this device's photos are backed up, and how long the Trash keeps photos", &["backup status", "photo backup", "backup settings"], "photos/backup"),
+            view("photos.backup", "Photo backup", "Whether this device's photos are backed up", &["backup status", "photo backup", "backup settings"], "photos/backup"),
         ],
         controls: vec![
             control("photos.nav", "photos.timeline", "The Photos sidebar"),
@@ -42,15 +47,26 @@ pub fn manifest() -> Manifest {
             control("photos.backup-panel", "photos.backup", "Backup"),
             control("photos.empty-trash", "photos.trash", "Empty Trash"),
         ],
-        actions: vec![
+        actions: [vec![
             action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
+            action("photos.text", "Read the words in a photo", "Read the words in one photo the member named or selected", vec![item("id", "photo")], Effect::Read, "photos.text", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
+            action("photos.best-of", "The best of some days", "The best photos from one day to another, at most twenty", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Read, "photos.memories", None, "photos"),
+            action("photos.make-video", "Make a video", "Make a short video of the best photos from one day to another; it is added to Photos", vec![Param::new("from", ParamType::Date), Param::new("to", ParamType::Date)], Effect::Change, "photos.video", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
-            // agent.md: asks every time. Its undo is Restore in the Trash view,
-            // which is not an agent request, so no undo is published
-            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", None, "photos"),
-        ],
+            // the member sees the photos it will have first (photos.md, Collages): they are
+            // the ones of photos.list, named here one by one
+            action("photos.collage-make", "Make a collage", "Make a collage of photos the member has been shown, arranged on a page", vec![ids()], Effect::Change, "photos.collage", None, "photos"),
+            // agent.md: asks every time; its undo is for what Monty itself moved there
+            action("photos.move-to-trash", "Move to Trash", "Move the chosen photos to the Trash, where they stay until it is emptied", vec![ids()], Effect::Risky, "photos.trash", Some("photos.restore"), "photos"),
+            action("photos.restore", "Restore from Trash", "Take photos just moved to the Trash out of it again", vec![ids()], Effect::Change, "photos.restore", None, "photos"),
+            action("photos.favourite", "Favourite photos", "Make the chosen photos favourites, or no longer", vec![ids()], Effect::Change, "photos.favourite", None, "photos"),
+            action("photos.archive", "Archive photos", "Take the chosen photos out of the timeline, or put them back; they stay in their albums", vec![ids()], Effect::Change, "photos.archive", None, "photos"),
+            action("photos.similar", "Find similar photos", "List the copies, series, blurred photos, clutter and large videos found in Photos, and which of each is best", vec![], Effect::Read, "photos.similar", None, "photos"),
+            action("photos.compare", "Compare photos", "Say what differs between the chosen photos: size, time and how sharp each is", vec![ids()], Effect::Read, "photos.compare", None, "photos"),
+            action("photos.hide", "Hide photos", "Move the chosen photos to Hidden, which opens with the PIN", vec![ids()], Effect::Risky, "photos.hide", None, "photos"),
+        ], editor::actions()].concat(),
         routines: vec![
             Routine {
                 id: "photos.tour".into(),
@@ -134,6 +150,8 @@ pub fn place_of(view: &str) -> &'static str {
     match view {
         "favourites" => "photos.favourites",
         "albums" => "photos.albums",
+        "archive" => "photos.archived",
+        "clean" => "photos.clean",
         "map" => "photos.map",
         "hidden" => "photos.hidden",
         "trash" => "photos.trash",
@@ -228,7 +246,8 @@ impl MontyApp for Photos {
 }
 
 pub fn phrasings() -> Vec<Phrasing> {
-    vec![
+    let mut all = editor::phrasings();
+    all.extend([
         p("photos.timeline", "open photos"), p("photos.timeline", "show my pictures"), p("photos.timeline", "go to my photos"),
         p("photos.timeline", "take me to the timeline"), p("photos.timeline", "photos"), p("photos.timeline", "my latest photos"),
         p("photos.favourites", "show my favourites"), p("photos.favourites", "the photos I starred"), p("photos.favourites", "favorites"),
@@ -237,6 +256,12 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.albums", "where are my albums"), p("photos.albums", "albums"),
         p("photos.album", "open the holiday album"), p("photos.album", "go to the Lisbon 2026 album"), p("photos.album", "show me the wedding album"),
         p("photos.album", "that album of the kids"), p("photos.album", "album summer trip"),
+        p("photos.archived", "open the photo archive"), p("photos.archived", "show my archived photos"), p("photos.archived", "the photos I archived"), p("photos.archived", "where did my archived photos go"), p("photos.archived", "go to archive in photos"),
+        p("photos.collages", "show my collages"), p("photos.collages", "open collages"), p("photos.collages", "where are my collages"),
+        p("photos.collages", "collages"), p("photos.collages", "photo collages"),
+        p("photos.collage-make", "make a collage of grandma's birthday"), p("photos.collage-make", "make a collage of these photos"),
+        p("photos.collage-make", "put these pictures on one page"), p("photos.collage-make", "a collage of our holiday"), p("photos.collage-make", "turn the selected photos into a collage"),
+        p("photos.clean", "clean up my photos"), p("photos.clean", "find duplicate photos to delete"), p("photos.clean", "free up space in photos"), p("photos.clean", "where can I sort out similar shots"), p("photos.clean", "open clean up in photos"),
         p("photos.map", "show my photos on a map"), p("photos.map", "where were my photos taken"), p("photos.map", "open the map"),
         p("photos.map", "photo map"), p("photos.map", "map of my pictures"),
         p("photos.hidden", "open hidden photos"), p("photos.hidden", "show my private photos"), p("photos.hidden", "hidden"),
@@ -255,13 +280,26 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.backup-check", "did my photos back up"), p("photos.backup-check", "where do I see the backup"),
         p("photos.list", "list my photos from last summer"), p("photos.list", "what photos do I have of the beach"), p("photos.list", "list my videos"),
         p("photos.list", "photos from 2025"), p("photos.list", "find pictures of the dog"),
+        p("photos.text", "what does this photo say"), p("photos.text", "read the text in this picture"), p("photos.text", "what is written on the sign in this photo"),
+        p("photos.text", "read out the receipt in this photo"), p("photos.text", "give me the words in this picture"),
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
+        p("photos.make-video", "make a video of our summer"), p("photos.make-video", "turn June 2025 into a video"), p("photos.make-video", "a film of our trip to Lisbon"),
+        p("photos.make-video", "make a short video of last Christmas"), p("photos.make-video", "video of our holiday in May"),
+        p("photos.best-of", "the best photos of our summer"), p("photos.best-of", "pick the best pictures from August"), p("photos.best-of", "what are my best photos of last year"),
+        p("photos.best-of", "best of June 2025"), p("photos.best-of", "the nicest shots of our trip in May"),
         p("photos.albums-list", "list albums"), p("photos.albums-list", "how many photos are in each album"),
         p("photos.album-add", "add these to the holiday album"), p("photos.album-add", "put the selected photos in Lisbon"), p("photos.album-add", "add this photo to the kids album"),
         p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "file these under the Kids album"),
         p("photos.album-remove", "take these out of the holiday album"), p("photos.album-remove", "remove the selected from this album"), p("photos.album-remove", "remove this photo from the album"),
         p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "pull these out of the Kids album"),
+        p("photos.restore", "take those photos out of the trash again"), p("photos.restore", "undo moving them to trash"), p("photos.restore", "bring the photos back from trash"), p("photos.restore", "put back what you just deleted from photos"), p("photos.restore", "restore the photos you moved to trash"),
+        p("photos.favourite", "make these photos favourites"), p("photos.favourite", "favourite this photo"), p("photos.favourite", "add the photo to my favourites"), p("photos.favourite", "mark these pictures as favourites"), p("photos.favourite", "take this photo out of my favourites"),
+        p("photos.archive", "archive these photos"), p("photos.archive", "archive this picture"), p("photos.archive", "take these out of my timeline but keep them"), p("photos.archive", "put this photo in the archive"), p("photos.archive", "unarchive these photos"),
+        p("photos.similar", "list my duplicate photos"), p("photos.similar", "which photos do I have twice"), p("photos.similar", "what blurred photos do I have"), p("photos.similar", "find series of similar shots"), p("photos.similar", "how many screenshots are in my photos"),
+        p("photos.compare", "compare these photos"), p("photos.compare", "which of these pictures is the sharpest"), p("photos.compare", "what is the difference between these two photos"), p("photos.compare", "which of these shots is larger"), p("photos.compare", "tell me how these photos differ"),
+        p("photos.hide", "hide these photos"), p("photos.hide", "hide this picture"), p("photos.hide", "move these photos to hidden"), p("photos.hide", "put this photo in hidden"), p("photos.hide", "make these photos private in hidden"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
-    ]
+    ]);
+    all
 }

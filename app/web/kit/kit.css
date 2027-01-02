@@ -50,8 +50,12 @@
      text itself, a section's name, a popup's or a page's name, a big number */
   --t-xs: 12px; --t-sm: 14px; --t: 15px; --t-md: 17px; --t-lg: 20px; --t-xl: 26px;
   /* by what they are for, so a dark place can change them (.c-dark) */
-  --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--amber);
+  --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--navy);
 }
+/* a screen that has the whole window: no header over it (app.js) */
+:root.whole { --header: 0px; }
+/* navy itself, where the keyboard's ring has to be light */
+.c-dark, c-header, .c-toast, .ph-viewer, .fv, .locked, .cp-connect, .mv-hero, .mv-title { --focus: var(--amber); }
 
 /* on a picture, a film or navy: the same parts, light on dark */
 .c-dark {
@@ -66,8 +70,8 @@
 .c-dark c-button.quiet > button { color: var(--accent); }
 
 @media (prefers-contrast: more) {
-  :root { --line: #5B635E; --line-soft: #8A918C; --edge: #3B433E; --ink-3: #1A1F1C; --ink-4: #1A1F1C; --ink-5: #1A1F1C; --ink-off: #4A524D; --focus: var(--navy); }
-  .c-dark { --line: #C9D7E6; --line-soft: #AEB9C6; --edge: #FFFFFF; --ink-3: #FFFFFF; --ink-4: #FFFFFF; --ink-off: #C9D7E6; --focus: var(--amber); }
+  :root { --line: #5B635E; --line-soft: #8A918C; --edge: #3B433E; --ink-3: #1A1F1C; --ink-4: #1A1F1C; --ink-5: #1A1F1C; --ink-off: #4A524D; }
+  .c-dark { --line: #C9D7E6; --line-soft: #AEB9C6; --edge: #FFFFFF; --ink-3: #FFFFFF; --ink-4: #FFFFFF; --ink-off: #C9D7E6; }
 }
 /* the system's own colours: an icon is a mask, so it says which */
 @media (forced-colors: active) {
@@ -105,7 +109,8 @@ body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground)
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
-  outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm);
+  /* a line of the paper's colour inside it parts it from what it is round */
+  outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paper); border-radius: var(--r-sm);
 }
 /* a part of a long list (rows.js): laid out and painted near the view only,
    and there for finding text, the keyboard and screen readers all the same */
@@ -145,22 +150,22 @@ button { font: inherit; color: inherit; }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); } .i-emoji { --i: url(icons/emoji.svg); }
 .i-highlight { --i: url(icons/highlight.svg); } .i-text { --i: url(icons/text.svg); } .i-stamp { --i: url(icons/stamp.svg); }
 .i-sign { --i: url(icons/sign.svg); } .i-print { --i: url(icons/print.svg); } .i-download { --i: url(icons/download.svg); }
-.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-spread { --i: url(icons/spread.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-redact { --i: url(icons/redact.svg); }
+.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-spread { --i: url(icons/spread.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-to-front { --i: url(icons/to-front.svg); } .i-to-back { --i: url(icons/to-back.svg); } .i-redact { --i: url(icons/redact.svg); }
 .i-bold { --i: url(icons/bold.svg); } .i-italic { --i: url(icons/italic.svg); } .i-underline { --i: url(icons/underline.svg); } .i-comments { --i: url(icons/comments.svg); } .i-strike { --i: url(icons/strike.svg); } .i-link { --i: url(icons/link.svg); } .i-tone { --i: url(icons/tone.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
-.i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); } .i-select { --i: url(icons/select.svg); } .i-highlighter { --i: url(icons/highlighter.svg); } .i-arrow { --i: url(icons/arrow.svg); } .i-rect { --i: url(icons/rect.svg); } .i-ellipse { --i: url(icons/ellipse.svg); }
+.i-shadow { --i: url(icons/shadow.svg); } .i-spot { --i: url(icons/spot.svg); } .i-lasso { --i: url(icons/lasso.svg); } .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); } .i-select { --i: url(icons/select.svg); } .i-highlighter { --i: url(icons/highlighter.svg); } .i-arrow { --i: url(icons/arrow.svg); } .i-rect { --i: url(icons/rect.svg); } .i-ellipse { --i: url(icons/ellipse.svg); }
 .i-turn-left { --i: url(icons/turn-left.svg); } .i-turn-right { --i: url(icons/turn-right.svg); } .i-flip { --i: url(icons/flip.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); } .i-dropper { --i: url(icons/dropper.svg); }
-.i-adjust { --i: url(icons/adjust.svg); } .i-filters { --i: url(icons/filters.svg); } .i-crop { --i: url(icons/crop.svg); } .i-form { --i: url(icons/form.svg); } .i-swap { --i: url(icons/swap.svg); } .i-reset { --i: url(icons/reset.svg); } .i-brightness { --i: url(icons/brightness.svg); } .i-contrast { --i: url(icons/contrast.svg); } .i-warmth { --i: url(icons/warmth.svg); } .i-saturation { --i: url(icons/saturation.svg); } .i-sort { --i: url(icons/sort.svg); }
+.i-adjust { --i: url(icons/adjust.svg); } .i-filters { --i: url(icons/filters.svg); } .i-vignette { --i: url(icons/vignette.svg); } .i-grain { --i: url(icons/grain.svg); } .i-crop { --i: url(icons/crop.svg); } .i-perspective { --i: url(icons/perspective.svg); } .i-level { --i: url(icons/level.svg); } .i-upright { --i: url(icons/upright.svg); } .i-level-line { --i: url(icons/level-line.svg); } .i-form { --i: url(icons/form.svg); } .i-swap { --i: url(icons/swap.svg); } .i-reset { --i: url(icons/reset.svg); } .i-brightness { --i: url(icons/brightness.svg); } .i-contrast { --i: url(icons/contrast.svg); } .i-warmth { --i: url(icons/warmth.svg); } .i-saturation { --i: url(icons/saturation.svg); } .i-highlights { --i: url(icons/highlights.svg); } .i-shadows { --i: url(icons/shadows.svg); } .i-whites { --i: url(icons/whites.svg); } .i-blacks { --i: url(icons/blacks.svg); } .i-tint { --i: url(icons/tint.svg); } .i-vibrance { --i: url(icons/vibrance.svg); } .i-clarity { --i: url(icons/clarity.svg); } .i-dehaze { --i: url(icons/dehaze.svg); } .i-sharpen { --i: url(icons/sharpen.svg); } .i-noise { --i: url(icons/noise.svg); } .i-curve { --i: url(icons/curve.svg); } .i-mixer { --i: url(icons/mixer.svg); } .i-sort { --i: url(icons/sort.svg); } .i-mask { --i: url(icons/mask.svg); } .i-invert { --i: url(icons/invert.svg); } .i-fade { --i: url(icons/fade.svg); } .i-brush { --i: url(icons/brush.svg); }
 .i-flag { --i: url(icons/flag.svg); }
-.i-line { --i: url(icons/line.svg); } .i-eraser { --i: url(icons/eraser.svg); } .i-blur { --i: url(icons/blur.svg); }
+.i-line { --i: url(icons/line.svg); } .i-eraser { --i: url(icons/eraser.svg); } .i-blur { --i: url(icons/blur.svg); } .i-sharper { --i: url(icons/sharper.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }
 .i-phone { --i: url(icons/phone.svg); } .i-camera { --i: url(icons/camera.svg); } .i-key { --i: url(icons/key.svg); } .i-password { --i: url(icons/password.svg); }
 .i-disk { --i: url(icons/disk.svg); }
 .i-recovery { --i: url(icons/recovery.svg); } .i-again { --i: url(icons/again.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
 .i-play { --i: url(icons/play.svg); } .i-pause { --i: url(icons/pause.svg); } .i-stop { --i: url(icons/stop.svg); } .i-previous { --i: url(icons/previous.svg); } .i-next { --i: url(icons/next.svg); } .i-gear { --i: url(icons/gear.svg); } .i-film { --i: url(icons/film.svg); } .i-music { --i: url(icons/music.svg); } .i-sound { --i: url(icons/sound.svg); } .i-mute { --i: url(icons/mute.svg); } .i-full { --i: url(icons/full.svg); } .i-shuffle { --i: url(icons/shuffle.svg); } .i-repeat { --i: url(icons/repeat.svg); } .i-repeat-one { --i: url(icons/repeat-one.svg); } .i-lyrics { --i: url(icons/lyrics.svg); } .i-queue { --i: url(icons/queue.svg); } .i-speaker { --i: url(icons/speaker.svg); }
-.i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-card { --i: url(icons/card.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-radio { --i: url(icons/radio.svg); } .i-heart { --i: url(icons/heart.svg); } .i-info { --i: url(icons/info.svg); }
+.i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-card { --i: url(icons/card.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-radio { --i: url(icons/radio.svg); } .i-heart { --i: url(icons/heart.svg); } .i-heart-full { --i: url(icons/heart-full.svg); } .i-info { --i: url(icons/info.svg); }
 .i-skip-back { --i: url(icons/skip-back.svg); } .i-skip-fwd { --i: url(icons/skip-fwd.svg); } .i-cc { --i: url(icons/cc.svg); } .i-speed { --i: url(icons/speed.svg); } .i-soundtrack { --i: url(icons/soundtrack.svg); } .i-cast { --i: url(icons/cast.svg); } .i-exit-full { --i: url(icons/exit-full.svg); } .i-pip { --i: url(icons/pip.svg); }
-.i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
+.i-box { --i: url(icons/box.svg); } .i-archive { --i: url(icons/archive.svg); } .i-compare { --i: url(icons/compare.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
 .i-mic { --i: url(icons/mic.svg); } .i-spark { --i: url(icons/spark.svg); } .i-up { --i: url(icons/up.svg); } .i-note { --i: url(icons/note.svg); } .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
 .i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); } .i-bell { --i: url(icons/bell.svg); } .i-star { --i: url(icons/star.svg); }
@@ -319,6 +324,12 @@ c-header .search { display: flex; align-items: center; gap: 10px; width: 420px; 
 c-header .search .icon { width: 16px; height: 16px; }
 c-header .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 15px var(--sans); color: #fff; }
 c-header .search input::placeholder { color: var(--head-ink); }
+c-header .search .chips { display: flex; gap: 6px; min-width: 0; max-width: 62%; overflow: hidden; }
+c-header .search .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 13px; background: rgba(255, 255, 255, .18); color: #fff; font: 600 13px var(--sans); cursor: pointer; }
+c-header .search .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-header .search .chip .icon { flex: none; width: 14px; height: 14px; }
+c-header .search .chip:hover { background: rgba(255, 255, 255, .28); }
+c-header .search .chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 c-header .search-open { display: none; }
 c-header .end { width: 300px; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; position: relative; }
 c-header .me { width: 36px; height: 36px; border-radius: 18px; border: 2px solid transparent; background: var(--green); color: #fff; font: 700 14px var(--sans); cursor: pointer; }
@@ -440,7 +451,10 @@ c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); 
   c-header.sub .home .back { display: inline-block; width: 22px; height: 22px; }
   c-header .mid { display: none; flex: 0; }
   c-header.searching .mid { display: flex; position: absolute; inset: 0 60px 0 16px; align-items: center; background: var(--navy); }
-  c-header.searching .search { width: 100%; }
+  c-header.searching .search, c-header.stays .search { width: 100%; }
+  c-header.stays .search-open { visibility: hidden; }
+  c-header.stays .mid { display: flex; position: absolute; inset: 0 60px 0 54px; align-items: center; background: var(--navy); }
+  c-header .search .chip { height: 32px; border-radius: 16px; }
   c-header .search-open { display: flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: 0; background: none; color: #fff; cursor: pointer; }
   c-header .search-open .icon { width: 22px; height: 22px; }
   c-header.no-search .search-open { display: flex; }

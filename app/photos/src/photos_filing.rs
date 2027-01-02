@@ -104,11 +104,13 @@ fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -
         return Ok(None);
     }
     let became = sitting.memory(|f: &mut Filing| f.became.get(&(w.adder, w.item)).copied()).ok_or("locked")?;
-    let kept = library_of(d)?.read().kept_in(&became.unwrap_or_else(|| photo_id(w)));
+    let (kept, sent) = { let lib = library_of(d)?; let lib = lib.read(); (lib.kept_in(&became.unwrap_or_else(|| photo_id(w))), lib.sent()) };
     match (kept, became) {
-        (Some(files), _) => {
-            // on its way up still: the next look finds it there
-            let Some(whole) = d.with_client(|c| c.read_back(&files).map_err(|e| e.to_string()))? else { return Ok(None) };
+        (Some(original), _) => {
+            // it, or what is written of it, is on its way up still: the next
+            // look finds it there
+            if !sent { return Ok(None); }
+            let Some(whole) = d.with_client(|c| c.read_back(&[original]).map_err(|e| e.to_string()))? else { return Ok(None) };
             d.by("photos").with_client_mut_bg(|c| c.note_in(&w.adder, w.ends, w.item, &whole).map(|_| ()).map_err(|e| d.write_failed(e)))?;
             Ok(None)
         }

@@ -6,6 +6,7 @@
 //! API as the engine uses it.
 use super::*;
 use crate::crypto::Compression;
+use crate::held;
 use commonty_storage_core::waiting::{self, Watch};
 
 // where backups live in the personal space; Files and the drive hide the
@@ -24,6 +25,8 @@ pub const SESSION_LAPSE: u64 = 14 * 86_400;
 const SESSIONS: &str = "backup-sessions";
 // how long this device has watched each deletion wait; its own, never synced
 const WATCHED: &str = "backup-deletions";
+// the same of deleted files whose history would be thinned
+const WATCHED_FILES: &str = "file-deletions";
 const WATCHED_MAGIC: &[u8; 8] = b"CTYBDEL1";
 const SESSION_MAGIC: &[u8; 8] = b"CTYBSES1";
 const LIST_MAGIC: &[u8; 8] = b"CTYBLST1";
@@ -773,30 +776,37 @@ impl Client {
 
     // the deletions this device has watched, and for how long. A file that does
     // not check is as none: the days are counted anew, so nothing goes sooner
-    fn watched(&self) -> Result<BTreeMap<VersionId, Watch>, Error> {
-        Ok(crate::kept::read(&self.dir.join(WATCHED))?.and_then(|b| decode_watched(&b)).unwrap_or_default())
+    fn watched(&self, file: &str) -> Result<BTreeMap<VersionId, Watch>, Error> {
+        Ok(crate::kept::read(&self.dir.join(file))?.and_then(|b| decode_watched(&b)).unwrap_or_default())
+    }
+
+    // one more look at these deletions, and which may go (held.rs)
+    fn look_at(&self, file: &str, waiting: &BTreeMap<VersionId, u64>, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
+        if waiting.is_empty() && !self.dir.join(file).exists() {
+            return Ok(BTreeSet::new());
+        }
+        let look = held::look(&self.watched(file)?, waiting, self.now());
+        if look.news && !self.copy {
+            crate::boxes::atomic_write(&self.dir, file, &encode_watched(&look.watched), None)?;
+        }
+        Ok(look.goes(heard))
+    }
+
+    /// Which of these deleted files may lose old versions
+    pub(super) fn may_thin(&self, waiting: &BTreeMap<VersionId, u64>, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
+        self.look_at(WATCHED_FILES, waiting, heard)
     }
 
     /// One more look at the backups that wait in "Recently deleted"; each sync
     /// takes one
     pub(super) fn watch_deleted(&self) -> Result<(), Error> {
-        self.look_at_deleted().map(drop)
+        self.look_at_deleted(false).map(drop)
     }
 
-    // which deletions have waited long enough, by this device's watch and by
-    // the date they carry
-    fn look_at_deleted(&self) -> Result<BTreeSet<VersionId>, Error> {
+    // which deletions may go for good (held.rs)
+    fn look_at_deleted(&self, heard: bool) -> Result<BTreeSet<VersionId>, Error> {
         let waiting: BTreeMap<VersionId, u64> = self.backup_heads().into_iter().filter(|(_, head, _)| head.deleted).map(|(_, head, _)| (head.id, head.time)).collect();
-        let before = if waiting.is_empty() && !self.dir.join(WATCHED).exists() { return Ok(BTreeSet::new()) } else { self.watched()? };
-        let now = self.now();
-        let after: BTreeMap<VersionId, Watch> = waiting.keys().map(|id| (*id, before.get(id).map_or(waiting::first_look(now), |w| waiting::look(w, now)))).collect();
-        // written when it says something new: an hour more is little of 30
-        // days, and a device that syncs all day writes no more than that
-        let news = !after.keys().eq(before.keys()) || after.iter().any(|(id, w)| before.get(id).is_none_or(|b| w.last < b.last || w.last - b.last >= 3600));
-        if news && !self.copy {
-            crate::boxes::atomic_write(&self.dir, WATCHED, &encode_watched(&after), None)?;
-        }
-        Ok(after.into_iter().filter(|(id, w)| waiting::goes(w, waiting[id], now)).map(|(id, _)| id).collect())
+        self.look_at(WATCHED, &waiting, heard)
     }
 
     // Forgets backups that waited in "Recently deleted" for long enough, and
@@ -808,9 +818,9 @@ impl Client {
         let now = self.now();
         let mut gone: Vec<VersionId> = Vec::new();
         let mut n = 0;
-        let over = self.look_at_deleted()?;
+        let over = self.look_at_deleted(heard)?;
         for (id, head, _) in self.backup_heads() {
-            if heard && over.contains(&head.id) {
+            if over.contains(&head.id) {
                 for path in [id.record_path(), id.list_path()] {
                     gone.extend(self.cat.index.versions.of_path(path.as_bytes()).iter().map(|v| v.id));
                 }

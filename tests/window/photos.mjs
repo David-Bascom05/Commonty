@@ -13,8 +13,10 @@ const APP = `(() => {
   const id = (m, i) => m.toString(16).padStart(32, "0") + i.toString(16).padStart(32, "0");
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
-  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", w: 4000, h: 3000, media: 0, duration: 0 }] };
-  const answers = { sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
+  const album = { album: "a1", name: "Trip", canAdd: false, entries: [{ id: id(1, 1), taken: 1764000000, by: "ann", width: 4000, height: 3000, media: 0, duration: 0 }] };
+  const answers = { sharedTalk: { likes: [], liked: false, lines: [], say: false }, sharedTalkCounts: {}, sharedNews: { on: true }, sharedFresh: { first: false, photos: [], comments: [], marks: [] }, sharedOpen: album, sharedSync: album, session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [], stage: "Done", total: 20000, done: 20000, failed: 1, waiting: 0, takeout: ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"],
+    outcome: { files: 20413, came: 19870, already: 210, copies: 300, elsewhere: 2, trash: 20, partner: 10, albums: 41, missing: ["takeout-20260102T030405Z-002.zip"], broken: [["takeout-20260102T030405Z-003.zip", "it ends before its list of files"]],
+      noFile: 1, noFileNames: ["IMG_20190704_183000_a_rather_long_name_as_phones_write_them.JPG"], bare: 12, lockedShown: 1, failed: 1, failures: [["VID_20200101_000000.MP4", "the file is empty"]], left: 0, again: true } }, deep: { width: 4000, height: 3000 } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
@@ -41,10 +43,14 @@ const APP = `(() => {
 
 // the photos that lie on the glass: in the window and hidden by nothing
 const SEEN = `(() => {
-  const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => [t, t.getBoundingClientRect()])
+  // each by the part of it the grid's own box shows: the last row is cut by it
+  const box = document.querySelector(".ph-scroll").getBoundingClientRect();
+  const on = [...document.querySelectorAll(".ph-tile:has(canvas, img)")].map((t) => { const r = t.getBoundingClientRect(), y = Math.max(r.y, box.y), bottom = Math.min(r.bottom, box.bottom); return [t, { x: r.x, y, width: r.width, height: bottom - y, bottom }]; })
+    .filter(([, r]) => r.height > 0)
     .filter(([t, r]) => { const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && t.contains(at); });
-  const menu = [...document.querySelectorAll(".ph-nav button")], one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
-  return { top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
+  const menu = [...document.querySelectorAll(".ph-nav button")].filter((b) => b.checkVisibility()), one = document.querySelector('.ph-nav [aria-selected="true"]')?.getBoundingClientRect();
+  const foot = menu.length > 0 && menu.every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.bottom > innerHeight - 20 && r.x >= 0 && r.right <= innerWidth; });
+  return { foot, top: Math.min(innerHeight, ...on.map(([, r]) => r.y)), menu: menu.length, rows: new Set(menu.map((b) => Math.round(b.getBoundingClientRect().y))).size, picked: Boolean(one) && one.x >= 0 && one.right <= innerWidth, n: on.length, ids: on.map(([t]) => t.dataset.id), end: Math.max(0, ...on.map(([, r]) => r.bottom)) };
 })()`;
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -67,16 +73,16 @@ const site = await serve(web), b = await browser(chromium);
   await go(p, "photoShared", { album: "a1" });
   await p.until("document.querySelector('.ph-sq')", "the shared album");
   await p.run("document.querySelector('.ph-sq').click()");
-  await p.until("document.querySelector('.ph-shared-stage')", "its photo");
+  await p.until("document.querySelector('.ph-viewer .ph-stage')", "its photo");
   const highs = await p.run(`[100, 700, 1500].map((h) => {
-    const stage = document.querySelector(".ph-shared-stage"), v = Object.assign(document.createElement("video"), { style: "max-width: none; max-height: none; width: 200px; height: " + h + "px" });
+    const stage = document.querySelector(".ph-viewer .ph-stage"), v = Object.assign(document.createElement("video"), { style: "max-width: none; max-height: none; width: 200px; height: " + h + "px" });
     stage.replaceChildren(v);
     return Math.round(stage.getBoundingClientRect().height);
   })`);
   hold(highs[0] > 200 && highs.every((h) => h === highs[0]), `a shared video's place is as high as the window lets it be: ${highs}`);
   // turned before its size is known, it takes no room; then it is fitted at once
   const turned = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
-    const stage = document.querySelector(".ph-shared-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+    const stage = document.querySelector(".ph-viewer .ph-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
     const v = Object.assign(new Image(1280, 720), { videoWidth: 0, videoHeight: 0 });
     stage.replaceChildren(v);
     fitTurned(stage, v, 270);
@@ -88,7 +94,7 @@ const site = await serve(web), b = await browser(chromium);
   })`);
   // read ahead, its size is known: the page never scrolls while it is measured
   const known = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
-    const stage = document.querySelector(".ph-shared-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
+    const stage = document.querySelector(".ph-viewer .ph-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
     const v = Object.assign(new Image(1280, 720), { videoWidth: 1280, videoHeight: 720 });
     stage.replaceChildren(v);
     v.style.transform = "rotate(270deg)";
@@ -102,6 +108,44 @@ const site = await serve(web), b = await browser(chromium);
   hold(turned.fits, `a turned video is fitted once its size is known: ${turned.after}`);
   await p.close();
 }
+// a shared album of 5,000 photos with 2,000 comments: only those near the window
+// are in the page, which is as long as with all of them; the last is there at
+// its end, and the person comes back to the photo they opened
+for (const [width, height] of [[390, 844], [1280, 800]]) {
+  const many = APP.replace(/entries: \[\{ id: id\(1, 1\)[^\]]*\]/, "entries: Array.from({ length: 5000 }, (_, i) => ({ id: id(1, i + 1), tile: 'ab', taken: 1764000000 - i * 7200, by: 'ann', width: 4000, height: 3000, media: 0, duration: 0 }))")
+    .replace("sharedTalkCounts: {}", "sharedTalkCounts: Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [id(1, i * 2 + 1), [1, 1]]))");
+  const p = await page(b, { width, height, coarse: width < 500, script: many });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  const where = `5,000 photos at ${width}x${height}`, tiles = [];
+  for (let i = 0; i < 5; i++) {
+    await go(p, "home");
+    await p.until("document.querySelector('.home-page .app')", "Home again");
+    tiles.push(await p.run(`import("./app.js").then(async (m) => {
+      const t = performance.now(), frame = () => new Promise(requestAnimationFrame);
+      m.go("photoShared", { album: "a1" });
+      while (!document.querySelector(".ph-sq img") || !document.querySelector(".ph-said")) await frame();
+      await frame();
+      return Math.round(performance.now() - t);
+    })`));
+  }
+  console.log(`${where}: shown in ${tiles.join(", ")} ms`);
+  hold(Math.min(...tiles) < 60, `${where}: shown in ${tiles.join(", ")} ms, never under 60 (the device has the other 40)`);
+  const at = () => p.run(`(() => { const s = [...document.querySelectorAll(".ph-sq")], r = s.map((x) => x.getBoundingClientRect()); return { n: s.length, high: document.querySelector(".ph-sq-grid").getBoundingClientRect().height, first: Number("0x" + s[0].dataset.id.slice(32)), last: Number("0x" + s.at(-1).dataset.id.slice(32)), seen: r.filter((x) => x.bottom > 0 && x.top < innerHeight).length, row: r[0].height, cols: r.filter((x) => x.top === r[0].top).length }; })()`);
+  const top = await at();
+  hold(top.first === 1 && top.n < 200 && top.seen > 5, `${where}: ${top.n} in the page, ${top.seen} seen, from ${top.first}`);
+  hold(Math.abs(top.high - Math.ceil(5000 / top.cols) * top.row) < 5000 * 4, `${where}: the page is ${top.high} high`);
+  await p.run(`(() => { const all = document.querySelectorAll(".ph-sq"); all[all.length - 1].scrollIntoView(); for (const e of document.querySelectorAll("*")) if (e.scrollHeight > e.clientHeight + 50000) e.scrollTop = e.scrollHeight; })()`);
+  await p.until("[...document.querySelectorAll('.ph-sq')].some((s) => s.dataset.id.endsWith((5000).toString(16).padStart(32, '0')))", `${where}: the last photo`);
+  const end = await at();
+  hold(end.last === 5000 && end.n < 200 && Math.abs(end.high - top.high) < 2, `${where}: at its end ${end.n} in the page, to ${end.last}, ${end.high} high`);
+  // into one of them and back
+  const id = await p.run("(() => { const s = [...document.querySelectorAll('.ph-sq')].at(-3); s.click(); return s.dataset.id; })()");
+  await p.until("document.querySelector('.ph-viewer .ph-pic')", `${where}: one opened`);
+  await p.run("document.querySelector('.ph-viewer .ph-act[aria-label=Back]').click()");
+  await p.until(`(() => { const r = document.querySelector('.ph-sq[data-id="${id}"]')?.getBoundingClientRect(); return r && r.top < innerHeight && r.bottom > 0; })()`, `${where}: back at the photo`);
+  await p.close();
+}
 for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [1000, 700]]) {
   const p = await page(b, { width, height, coarse: width < 500, script: APP });
   await p.open(site.url);
@@ -109,13 +153,14 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   for (const view of ["timeline", "favourites", "trash"]) {
     const where = `${view} at ${width}x${height}`;
     await go(p, "photos", { view });
-    await p.until("document.querySelector('.ph-count')?.textContent.replace(/[^0-9]/g, '') === '3600'", `${where}: the count`);
+    await p.until("window.__photos?.count === 3600", `${where}: the count`);
     const seen = await seenOnce(p, (s) => s.n > 2 && s.end > height * 0.8);
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
     hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
-    hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
-    if (width <= 720) hold(seen.menu > 5 && seen.rows === 1, `${where}: the menu takes ${seen.rows} rows`);
+    // on a phone Favourites and Trash are under the bar's More
+    if (width > 720 || view === "timeline") hold(seen.picked, `${where}: the menu's picked entry is not in the window`);
+    if (width <= 720) hold(seen.menu === 4 && seen.rows === 1 && seen.foot, `${where}: the bar at the foot has ${seen.menu} in ${seen.rows} rows, at the foot: ${seen.foot}`);
     if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${view}-${width}.png`), await p.shot()); }
     if (!seen.n) continue;
     await p.run("document.querySelector('.ph-scroll').scrollTop = 6000");
@@ -138,7 +183,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
   await p.close();
 }
-// the last album scrolls clear of Monty's corner: the page is as high as what
+// the last album scrolls clear of Monty's corner, or of a phone's bar: the page is as high as what
 // is on it, never squeezed into the window with its cards over its own end
 for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
   const p = await page(b, { width, height, script: APP });
@@ -152,9 +197,11 @@ for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
     grid.replaceChildren(...Array.from({ length: 9 }, (_, i) => { const c = document.createElement("button"); c.className = "ph-album"; c.innerHTML = '<span class="ph-cover"></span><span class="name">Album ' + i + "</span>"; return c; }));
     const view = document.querySelector("#view");
     view.scrollTop = view.scrollHeight;
-    return [grid.getBoundingClientRect().bottom, innerHeight - 84];
+    // Monty's corner, or on a phone the bar at the foot, which has him under More
+    const bar = document.querySelector("c-sidenav.foot"), low = bar && getComputedStyle(bar).position === "fixed";
+    return [grid.getBoundingClientRect().bottom, low ? bar.getBoundingClientRect().top : innerHeight - 84];
   })()`);
-  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, Monty begins at ${clear}`);
+  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, what lies over the page begins at ${clear}`);
   await p.close();
 }
 // narrow, then wide: at rest, and zoomed before the picture for the new size
@@ -186,6 +233,24 @@ for (const zoomed of [false, true]) {
   const at = await p.run(fills);
   hold(at > 0.99 && at < 1.01, `${what}: fitted, the photo fills ${Math.round(at * 100)}% of the window`);
   if (pictures) await writeFile(join(pictures, `refit-${zoomed}.png`), await p.shot());
+  await p.close();
+}
+// The Import page, all it can say of the last import on it: nothing is wider
+// than what it is in, and what can be pressed is whole
+for (const [width, height] of [[390, 800], [800, 600], [1000, 700], [1500, 900]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoImport", {});
+  await p.until("document.querySelector('.ph-outcome:not([hidden]) li')", "the last import");
+  await p.rest();
+  const out = await p.run(`[...document.querySelectorAll(".ph-cards.import button, .ph-cards.import input, .ph-cards.import li, .ph-cards.import .ph-line > *")].filter((e) => e.offsetWidth).flatMap((e) => {
+    const r = e.getBoundingClientRect(), card = e.closest(".ph-card").getBoundingClientRect();
+    return r.left < card.left || r.right > card.right - 1 || r.width < 20 ? [(e.textContent || e.type) + ": " + Math.round(r.left) + " to " + Math.round(r.right) + " in " + Math.round(card.left) + " to " + Math.round(card.right)] : [];
+  }).concat([...document.querySelectorAll(".ph-page, .ph-page *"), document.documentElement].filter((e) => !e.matches(".ph-nav, .ph-nav *, .ph-picked, input") && e.clientWidth && (e.scrollWidth > e.clientWidth + 1 || (e.matches("button") && e.scrollHeight > e.clientHeight + 1))).map((e) => (e.className || e.tagName) + " holds " + e.scrollWidth + " by " + e.scrollHeight + " in " + e.clientWidth + " by " + e.clientHeight))
+    .concat([...document.querySelectorAll(".ph-cards.import c-toggle")].filter((t) => !t.parentElement.innerText.trim()).map((t) => "a switch with no words"))`);
+  hold(out.length === 0, `Import at ${width}x${height}: ${out.join("; ")}`);
+  if (pictures) await writeFile(join(pictures, `import-${width}.png`), await p.shot());
   await p.close();
 }
 await b.close();

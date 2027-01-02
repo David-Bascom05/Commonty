@@ -27,6 +27,7 @@ const APP = `(() => {
     monty: (a) => { window.__asked.push(a); return { on: true, notes: full() ? [{ id: 1, text: "Short answers, and never more than three points in a list unless asked for more" }, { id: 2, text: "Anna is my cousin", new: true }] : [] }; },
     agent: () => ({ on: true, left: [], services: [{ name: "git", label: "Git", on: true, app: true }], programs: full() ? [{ key: "k", name: "kitty", path: "/usr/bin/kitty", services: ["Git", "Files"], last: now, allowed: true, levels: {} }] : [] }),
     storage_usage: () => ({ used: 4.1e9, limit: 189e9 }),
+    records: (a) => { if (a.do !== "shown") window.__asked.push(a); const gone = window.__asked.some((x) => x.do === "dismiss"); return { closed: full() && !window.__asked.some((x) => x.do === "recover") ? "a file of the store is damaged" : null, withheld: null, unsent: full() && !gone ? [{ app: "photos", count: 3 }] : [], here: full() ? 1 : 0, noBox: full(), lost: false }; },
     manage: () => ({ recovery: "CRK1-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", check: [1, 4] }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -58,7 +59,7 @@ await look({
     tab("apps", { full: [["Your apps", true]] }),
     tab("account", { full: [["Signing in", true], ["YubiKey", true], ["Removals waiting", true]], empty: [["Set", true], ["Removals waiting", false]] }),
     tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
-    tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]], refused: [["the disk does not answer", true]] }),
+    tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true], ["Repair", true], ["3 changes not kept", true], ["1 change is only on this device", true]], empty: [["Uploads", true], ["Changes", false], ["Protection", true], ["Shared storage protection", true]], refused: [["the disk does not answer", true]] }),
     tab("hardware", { full: [["Boxes you added to the fleet", true], ["cabin", true], ["Pause", true], ["Claim ticket for an install stick", true]], empty: [["No boxes yet", true], ["You have added no boxes to the fleet yet", true]], refused: [["the disk does not answer", true]] }),
     tab("monty", { full: [["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
     ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything?", true], ["Cancel", true]] }],
@@ -92,6 +93,14 @@ await look({
       if (own !== (width < 720 ? 0 : 1)) found.push(`${screen}: ${own} links back`);
       await p.run(width < 720 ? "window.__back()" : "document.querySelector('.flow .back-link').click()");
       await p.until("document.querySelector('c-settings')", `${screen}: Settings again`);
+    }
+    // what is wrong with the records is put right from its row, and leaves the page
+    await p.run(`import("./app.js").then((m) => { m.go("settings", { tab: "storage" }); })`);
+    for (const [label, what] of [["Repair", "recover"], ["Done", "dismiss"]]) {
+      const button = `[...document.querySelectorAll(".kept-changes button")].find((b) => b.textContent.trim() === "${label}")`;
+      await p.until(button, label);
+      await p.run(`${button}.click()`);
+      await p.until(`!${button} && window.__asked.some((a) => a.do === "${what}")`, `${label} done`);
     }
     // every licence that is shipped can be picked, and shows its words
     const shipped = (await readdir(join(process.argv[2], "licences"))).sort().join();

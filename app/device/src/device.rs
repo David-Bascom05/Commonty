@@ -221,6 +221,15 @@ pub type Served = (std::net::SocketAddr, Box<dyn Send>);
 #[derive(Clone)]
 pub struct Device(Arc<Parts>);
 
+/// The device for what it keeps itself: it does not keep the device
+pub(crate) struct Faint(std::sync::Weak<Parts>);
+
+impl Faint {
+    pub(crate) fn device(&self) -> Option<Device> {
+        self.0.upgrade().map(Device)
+    }
+}
+
 impl std::ops::Deref for Device {
     type Target = Parts;
     fn deref(&self) -> &Parts {
@@ -307,6 +316,8 @@ pub struct Parts {
     sitting: std::sync::atomic::AtomicU64,
     // what the apps hold of it (sitting.rs)
     pub(crate) memory: crate::sitting::Memory,
+    // the person's records, open for the sitting (records.rs)
+    pub(crate) records: crate::records::Records,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
@@ -731,6 +742,7 @@ impl Device {
             seen_session: seen.clone(),
             sitting: Default::default(),
             memory: Default::default(),
+            records: Default::default(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             unlocking: Mutex::new(()),
@@ -1189,7 +1201,7 @@ impl Device {
     // `wait`: another sync that has the client is waited for too, for a
     // caller whose news that sync may have read the boxes too early to see
     #[track_caller]
-    fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
+    pub(crate) fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let out = {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
@@ -1571,6 +1583,7 @@ impl Device {
         match &after {
             Ok(boxes) => {
                 crate::hooks::after_sync(self);
+                self.records_soon(std::time::Duration::ZERO);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
                 self.behind("tvs", |s| s.device().give_tvs());
@@ -1735,7 +1748,7 @@ impl Device {
             return;
         }
         let settings = self.settings();
-        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+        let notify = crate::notify::refresh(&me, &settings, &self.feed.readers());
         if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
             self.feed.set_push(handle);
         }
@@ -1889,6 +1902,7 @@ impl Device {
         // the services' open indexes read their records again after a signal of the member's own space
         if own {
             crate::hooks::records_changed(self);
+            self.records_soon(std::time::Duration::ZERO);
         }
         // an album read again into Photos' cache; a shared library or
         // repository is read when its screen looks again
@@ -1907,6 +1921,15 @@ impl Device {
             }
         }
         true
+    }
+
+    pub(crate) fn faint(&self) -> Faint {
+        Faint(Arc::downgrade(&self.0))
+    }
+
+    /// Whether the account may save new content, as last checked
+    pub(crate) fn may_save_content(&self) -> bool {
+        self.content_ok.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     // its tests run on Unix alone
@@ -2086,6 +2109,7 @@ impl Device {
         self.notes_at_lock();
         self.views.forget();
         self.lost.forget(ended);
+        self.records.forget(ended);
         // where Photos' and Movies' files are, with their keys
         crate::plans::forget(&self.dir);
     }
@@ -2752,10 +2776,11 @@ impl Device {
         if matches!(name, "cacheMb" | "keepMobile") {
             self.here_soon();
         }
-        // a service's previews turned on or off: its keys in or out of the store
+        // a service's previews turned on or off, or a space's news: its keys
+        // in or out of the store, or quiet in it
         #[cfg(target_os = "android")]
-        if name == "previews" {
-            crate::notify::again(&|s| next.preview_on(s), &self.feed.readers());
+        if matches!(name, "previews" | "notes") {
+            crate::notify::again(&next, &self.feed.readers());
         }
         Ok(next)
     }
@@ -5072,7 +5097,7 @@ pub(crate) mod tests {
                     std::thread::yield_now();
                 }
                 let timed = |f: &dyn Fn()| { let began = Instant::now(); f(); began.elapsed() };
-                let state = timed(&|| d.save_file("photos/settings", b"state").unwrap());
+                let state = timed(&|| d.save_file("movies/prefs", b"state").unwrap());
                 let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
                 let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
                 let save = timed(&|| d.save_file("saved", b"saved").unwrap());
@@ -5096,7 +5121,7 @@ pub(crate) mod tests {
                 assert!(t < most(hurried && matches!(what, "save" | "change")), "aged {aged}, hurried {hurried}: {what} took {t:?}");
             }
             crate::testing::until_whole(&d);
-            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("photos/settings", b"state")] {
+            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("movies/prefs", b"state")] {
                 assert_eq!(d.get_file(name).unwrap(), bytes);
             }
         }

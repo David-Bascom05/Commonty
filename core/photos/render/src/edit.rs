@@ -1,13 +1,19 @@
 //! A photo as edited (photos.md, Editing): its recipe applied the way the
-//! editor shows it, for an export. The editor's own order: flipped, then
-//! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
-//! then cropped; the four adjustments as CSS filters in their order
+//! editor shows it, for an export. The tools first, on the photo as taken
+//! (stages.rs). Then the editor's own order: flipped, then
+//! turned, corrected for perspective, straightened and cropped at once
+//! (warp.rs); the four adjustments as CSS filters in their order
 //! (brightness, contrast, saturate, sepia for warmth), then a filter's
 //! steps, CSS filters too; then what is blurred;
 //! then the rest of the markup drawn
 //! in fractions of what that leaves, its line width a fraction of its width.
 use commonty_photos_core::recipe::{Look, Mark, Point, Recipe};
-use image::{imageops, Rgb, RgbImage};
+use commonty_photos_pieces::{Bare, Kept};
+use crate::stages::{self, Photo};
+use image::{Rgb, RgbImage};
+
+/// Something in the photo is hidden in a way only a newer version can draw.
+pub const NEWER: &str = "this photo hides something in a way that needs a newer version of Commonty";
 
 // a stroke's piece: from, to, in pixels
 type Segment = ((f32, f32), (f32, f32));
@@ -19,6 +25,8 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
     let source: &[u8] = match kind {
         commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
         | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
+        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif
+        | commonty_photos_core::kept::Kind::Heic => return crate::taken::opened(original),
         k if commonty_photos_core::raw::is_raw(k) => commonty_photos_core::raw::preview(original).ok_or("a raw file without a preview")?,
         _ => return Err("not a picture this device draws".into()),
     };
@@ -27,77 +35,75 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 }
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
-/// device does not draw
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
-    let img = drawn(original, recipe)?;
+/// device does not draw. A photo's brighter part (Ultra HDR) goes with it.
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> { edited_with(original, recipe, None, &Bare) }
+
+/// The same of a smaller picture of the photo, whose original is `whole`.
+pub fn edited_of(picture: &[u8], recipe: &Recipe, whole: (u32, u32)) -> Result<Vec<u8>, String> { edited_with(picture, recipe, Some(whole), &Bare) }
+
+/// The same with what is `kept` on this device: the person's own stickers,
+/// fonts that do not come with the app. Without them a photo that has such a
+/// sticker is an error, never a picture that lacks it.
+pub fn edited_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<Vec<u8>, String> {
+    let img = drawn_with(original, recipe, whole, kept)?;
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, 92)
         .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok(crate::hdr::kept(original, recipe, out, commonty_photos_types::Space::Srgb, kept))
 }
 
-/// The same, its pixels.
-pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String> {
+/// The same, its pixels: the one way an edit is drawn, for a file, the deep
+/// zoom and a collage alike. `whole`: the original's size, where `original` is
+/// a smaller picture of it.
+pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Result<RgbImage, String> { drawn_with(original, recipe, whole, &Bare) }
+
+/// The same with what is `kept` on this device (`edited_with`).
+pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
     recipe.check()?;
-    let mut img = source(original)?;
-    if recipe.flip {
-        imageops::flip_horizontal_in_place(&mut img);
-    }
-    for _ in 0..recipe.turns % 4 {
-        img = imageops::rotate90(&img);
-    }
-    if recipe.straighten != 0.0 {
-        img = straighten(&img, recipe.straighten);
-    }
-    if recipe.crop.is_some() {
-        // (turned already)
-        let (x, y, w, h) = Recipe { turns: 0, ..recipe.clone() }.frame(img.width(), img.height());
-        img = imageops::crop_imm(&img, x, y, w, h).to_image();
-    }
+    if recipe.uncovers() { return Err(NEWER.into()); }
+    // the stages are given all that is in the file
+    let img = match whole {
+        _ if !stages::any(recipe) => source(original)?,
+        None => crate::taken(original, None)?.draw(recipe)?,
+        Some(whole) => Photo::of(&source(original)?, whole).draw(recipe)?,
+    };
+    finished(img, recipe, kept)
+}
+
+/// The same of pixels at hand: one picture of a film.
+pub fn drawn_on(mut img: RgbImage, recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
+    recipe.check()?;
+    if recipe.uncovers() { return Err(NEWER.into()); }
+    if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
+    finished(img, recipe, kept)
+}
+
+// what comes after the stages: its frame, light and colour, and the marks
+fn finished(img: RgbImage, recipe: &Recipe, kept: &dyn Kept) -> Result<RgbImage, String> {
+    let mut img = framed(img, recipe);
     adjust(&mut img, recipe);
-    let w = img.width() as f32;
-    // the photo is blurred, never the marks on it: under them all
-    for m in &recipe.markup {
-        if let Mark::Blur { rect, size } = m { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
-    }
-    for m in &recipe.markup {
-        draw(&mut img, m, w)?;
-    }
+    marked(&mut img, recipe, kept)?;
     Ok(img)
 }
 
-// turned by `deg` clockwise about the middle and drawn larger just enough
-// that no corner shows (the editor turns it within its frame)
-fn straighten(img: &RgbImage, deg: f32) -> RgbImage {
-    let (w, h) = (img.width() as f32, img.height() as f32);
-    let a = deg.to_radians();
-    let (s, c) = (a.sin().abs(), a.cos());
-    let zoom = c + s * (w.max(h) / w.min(h));
-    let (cx, cy) = (w / 2.0, h / 2.0);
-    let (sin, cos) = (a.sin(), a.cos());
-    RgbImage::from_fn(img.width(), img.height(), |x, y| {
-        // back from the output to the source: undo the zoom, then the turn
-        let (dx, dy) = ((x as f32 + 0.5 - cx) / zoom, (y as f32 + 0.5 - cy) / zoom);
-        let sx = dx * cos + dy * sin + cx - 0.5;
-        let sy = -dx * sin + dy * cos + cy - 0.5;
-        bilinear(img, sx, sy)
-    })
+/// What is covered and blurred in it, and its marks, on a picture that is `framed`.
+pub(crate) fn marked(img: &mut RgbImage, recipe: &Recipe, kept: &dyn Kept) -> Result<(), String> {
+    let w = img.width() as f32;
+    crate::put::cover(img, recipe);
+    // the photo is blurred, never the marks on it: under them all
+    for m in &recipe.markup {
+        if let Mark::Blur { rect, size } = m.plain() { blur(img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+    }
+    for m in &recipe.markup {
+        match m { Mark::Put(p) => crate::put::draw(img, p, kept)?, m => draw(img, m, w)? }
+    }
+    Ok(())
 }
 
-fn bilinear(img: &RgbImage, x: f32, y: f32) -> Rgb<u8> {
-    let (w, h) = (img.width() as i64 - 1, img.height() as i64 - 1);
-    let (x0, y0) = (x.floor() as i64, y.floor() as i64);
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let px = |x: i64, y: i64| img.get_pixel(x.clamp(0, w) as u32, y.clamp(0, h) as u32).0;
-    let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
-    let mut out = [0u8; 3];
-    for i in 0..3 {
-        let top = a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx;
-        let bottom = c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx;
-        out[i] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
-    }
-    Rgb(out)
+/// Turned, straightened, set upright and cropped as the edit says.
+pub(crate) fn framed(img: RgbImage, recipe: &Recipe) -> RgbImage {
+    crate::warp::placed(img, recipe)
 }
 
 // CSS filters' own formulas (Filter Effects 1), on 0..1 values: the
@@ -229,7 +235,8 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
             };
             ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w)
         }
-        Mark::Blur { .. } => return Ok(()), // done, under them all
+        Mark::Blur { .. } | Mark::Put(_) => return Ok(()), // done, under them all
+        Mark::Newer { near, .. } => return near.as_ref().map_or(Ok(()), |m| draw(img, m, w)),
         Mark::Text { at: p, text, color, size, .. } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color), alpha),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);

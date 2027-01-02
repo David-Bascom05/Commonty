@@ -31,8 +31,8 @@ pub fn mending_now(dir: &std::path::Path) -> bool {
 const BATCH: usize = 16;
 const PAUSE: Duration = Duration::from_millis(400);
 // the entries no frame could be made of here, by this device's folder:
-// asked again only by another device (or once this one has ffmpeg 7.1)
-const TRIED: &str = "frames-tried";
+// asked again only by another device
+const TRIED: &str = "frames-not-made";
 // the same for raw files with no preview this device draws, under the
 // version of the reader that tried: a newer reader asks again
 const RAW_TRIED: &str = "raw-tried";
@@ -47,6 +47,7 @@ impl Drop for Done {
 pub trait PhotosMendExt {
     fn photos_mend(&self);
     fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
+    fn photos_mend_moments(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
     fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
 }
 
@@ -77,8 +78,7 @@ impl PhotosMendExt for Device {
             std::thread::sleep(PAUSE);
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
-        if !self.photos_mend_undrawn(&p, &b) || !self.photos_mend_raw(&p, &b) { return; }
-        if !commonty_storage_ffmpeg::still::available() { return; }
+        if !self.photos_mend_moments(&p, &b) || !self.photos_mend_undrawn(&p, &b) || !self.photos_mend_raw(&p, &b) { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
         let ids: Vec<[u8; 32]> = p.read().pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
@@ -86,13 +86,16 @@ impl PhotosMendExt for Device {
         for (n, id) in ids.into_iter().enumerate() {
             if self.photos_unlocked().is_err() { return; }
             if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
-            let (src, total, want) = {
+            let (src, total, want, heic) = {
                 let lib = p.read();
                 let Some(item) = lib.get(&id, true) else { continue };
                 let want = (item.width, item.height);
-                match lib.frame_source(&b, &id) { Ok((s, t)) => (s, t, want), Err(e) => { eprintln!("photos: frames stopped: {e}"); return; } }
+                let heic = item.kind == "heic";
+                // (a video waits for a computer that can)
+                if !heic && !commonty_storage_ffmpeg::still::available() { continue; }
+                match lib.frame_source(&b, &id) { Ok((s, t)) => (s, t, want, heic), Err(e) => { eprintln!("photos: frames stopped: {e}"); return; } }
             };
-            let frame = commonty_storage_ffmpeg::still::frame_of(src, total).filter(|j| shaped_like(j, want));
+            let frame = if heic { commonty_photos_render::make(&src).ok().map(|r| r.screen) } else { commonty_storage_ffmpeg::still::frame_of(src, total) }.filter(|j| shaped_like(j, want));
             let Some(jpeg) = frame else {
                 tried.insert(hex::encode(id));
                 let _ = std::fs::write(&tried_at, tried.iter().cloned().collect::<Vec<_>>().join("\n"));
@@ -106,9 +109,36 @@ impl PhotosMendExt for Device {
         }
         if made > 0 { eprintln!("photos: {made} videos and HEIC given pictures of their own"); }
     }
+    // Live Photos that came in as two, each joined: first the films are asked
+    // for their mark, then the pictures one may belong to
+    fn photos_mend_moments(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
+        loop {
+            let ids: Vec<[u8; 32]> = p.read().library().unasked().into_iter().take(BATCH).collect();
+            if ids.is_empty() { return true; }
+            for id in ids {
+                if self.photos_unlocked().is_err() { return false; }
+                let m = match p.read().own_moment(b, &id) { Ok(m) => m, Err(e) => { eprintln!("photos: Live Photos not joined, a file not read: {e}"); return false; } };
+                let _one = crate::photos::writer();
+                if let Err(e) = p.write().asked(b, &id, &m, commonty_app_device::device::now() as i64) { eprintln!("photos: Live Photos not joined: {e}"); return false; }
+            }
+            std::thread::sleep(PAUSE);
+        }
+    }
     // Photos whose grid picture was lost, given it again from their screen
     // picture; whether the pass went to its end
     fn photos_mend_undrawn(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
+        // one put back after it was deleted for good has no picture at all
+        let bare = match p.read().unpictured(b) { Ok(ids) => ids, Err(e) => { eprintln!("photos: pictures not looked at: {e}"); return false; } };
+        for (n, id) in bare.into_iter().enumerate() {
+            if self.photos_unlocked().is_err() { return false; }
+            if n > 0 { std::thread::sleep(PAUSE); }
+            let original = match p.read().original(b, &id, true) {
+                Ok(o) => o,
+                Err(e) => { eprintln!("photos: a picture not made again: {e}"); continue; }
+            };
+            let _one = crate::photos::writer();
+            if let Err(e) = p.add_frame(b, &id, &original) { eprintln!("photos: a picture not made again: {e}"); }
+        }
         let ids = match p.read().undrawn(b) { Ok(ids) => ids, Err(e) => { eprintln!("photos: grid pictures not looked at: {e}"); return false; } };
         let mut made = 0usize;
         for (n, id) in ids.into_iter().enumerate() {
@@ -169,7 +199,7 @@ impl PhotosMendExt for Device {
 
 // a frame the shape of the whole picture: never one tile of a HEIC's grid
 // when the entry says how large it is
-fn shaped_like(jpeg: &[u8], want: (u32, u32)) -> bool {
+pub(crate) fn shaped_like(jpeg: &[u8], want: (u32, u32)) -> bool {
     if want.0 == 0 || want.1 == 0 { return true; }
     let Some((w, h)) = jpeg_size(jpeg) else { return false };
     let (w, h) = (f64::from(w), f64::from(h));

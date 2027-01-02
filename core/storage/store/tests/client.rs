@@ -2,6 +2,7 @@ use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::stripe::piece_name;
+use commonty_storage_core::history::Policy;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::Ordering;
@@ -617,12 +618,54 @@ fn history_thins_by_the_rules() {
         w.c.put("small.txt", format!("{i}").as_bytes()).unwrap();
     }
     w.c.clock = Some(t0 + 60 * day);
-    let gone = w.c.thin_history().unwrap();
+    let gone = w.c.thin_history(true).unwrap();
     let big = w.c.history("big.bin").unwrap();
     // the last 30 days whole (90 saves), one a day before that (30)
     assert_eq!(big.len(), 90 + 30, "forgot {gone}");
     assert_eq!(w.c.history("small.txt").unwrap().len(), 180);
     assert!(w.c.get("big.bin").unwrap()[0] == 179);
+}
+
+// A folder that keeps its history for a day: a file deleted there keeps every
+// version until the deletion has waited its whole time, whatever the clock of
+// the device that deleted it said
+#[test]
+fn a_deleted_files_history_waits_as_long_as_its_deletion() {
+    let mut w = world(3);
+    let (day, t0) = (86_400, 10_000 * 86_400);
+    w.c.set_keep("d", Policy::KeepFor { secs: day }).unwrap();
+    for (name, clock) in [("d/there", t0), ("d/gone", t0), ("d/long", t0 - 900 * day)] {
+        w.c.clock = Some(clock);
+        w.c.put(name, b"one").unwrap();
+        w.c.put(name, b"two").unwrap();
+        if name != "d/there" { w.c.delete(name).unwrap(); }
+    }
+    let left = |w: &mut World, name: &str| w.c.history(name).map_or(0, |h| h.len());
+    let mut went = None;
+    for n in 2..60 {
+        w.c.clock = Some(t0 + n * day);
+        w.c.thin_history(n < 40 && n != 35).unwrap();
+        if n == 2 { assert_eq!(left(&mut w, "d/there"), 1, "a file that is there is thinned as before"); }
+        let now = (left(&mut w, "d/gone"), left(&mut w, "d/long"));
+        if now != (3, 3) { went = Some((n, now)); break; }
+    }
+    // no sooner than core holds any deletion, and the two alike
+    assert_eq!(went, Some((36, (1, 1))));
+}
+
+#[test]
+fn a_deleted_files_history_stays_while_a_device_is_not_heard() {
+    let mut w = world(3);
+    let (day, t0) = (86_400, 10_000 * 86_400);
+    w.c.set_keep("d", Policy::KeepFor { secs: day }).unwrap();
+    w.c.clock = Some(t0);
+    w.c.put("d/f", b"one").unwrap();
+    w.c.delete("d/f").unwrap();
+    for n in 1..100 {
+        w.c.clock = Some(t0 + n * day);
+        assert_eq!(w.c.thin_history(false).unwrap(), 0);
+    }
+    assert_eq!(w.c.thin_history(true).unwrap(), 1);
 }
 
 // the places holding data pieces of each stored bundle
@@ -717,7 +760,7 @@ fn large_files_that_rarely_change_keep_every_version() {
         w.c.put("movie.mkv", &v).unwrap();
     }
     w.c.clock = Some(t0 + 26 * 14 * day);
-    assert_eq!(w.c.thin_history().unwrap(), 0);
+    assert_eq!(w.c.thin_history(true).unwrap(), 0);
     assert_eq!(w.c.history("movie.mkv").unwrap().len(), 26);
 }
 

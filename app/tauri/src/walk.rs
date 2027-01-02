@@ -508,7 +508,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
         "translate" => true,
-        "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
+        "list_things" | "find" | "findable" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -521,6 +521,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "emoji" => true,
+        "fonts" => what != "get",
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
         // its chats and settings are records on the device; an answer is not
@@ -544,6 +545,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
+        "find" => crate::walk_find::find(args),
+        "findable" => Ok(json!(crate::walk_find::APPS)),
         "open_thing" => open_thing(text("name")),
         "files" => crate::walk_files::files(&args["action"]),
         "here" => crate::walk_here::here(&args["action"]),
@@ -576,6 +579,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             boxes().retain(|b| b["id"] != text("id"));
             Ok(Value::Null)
         }
+        "records" => Ok(json!({ "closed": null, "withheld": null, "unsent": [], "here": 0, "noBox": false, "lost": false })),
         "storage_usage" => Ok(json!({ "used": 4_120_000_000_u64, "limit": 189_000_000_000_u64 })),
         "set_setting" => set_setting(text("name"), args["value"].clone()),
         "change_pin" => {
@@ -643,6 +647,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
+        // the list as it is, with none of the large ones here
+        "fonts" => Ok(json!({ "fonts": commonty_app_device::fonts::listed(|f| matches!(f.at, commonty_fonts::Where::Here(_))) })),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "backups" => crate::walk_backups::backups(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
@@ -711,8 +717,8 @@ fn agent(action: &Value) -> Value {
         Some("answer") if ph.0 => {
             ph.0 = false;
             if action["allow"] == true {
-                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true,
-                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
+                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true, edit: action["edit"] == true,
+                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), people: action["people"] == true });
             }
         }
         Some("answer") if AGENT_CARD.lock().is_ok_and(|mut c| c.take().is_some()) => {}
@@ -721,7 +727,7 @@ fn agent(action: &Value) -> Value {
         _ => {}
     }
     let question = if ph.0 {
-        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
+        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true, "people": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
     } else if AGENT_PIN.load(Ordering::SeqCst) {
         Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
@@ -2144,6 +2150,18 @@ fn desktop() -> Vec<Step> {
         // opened again, the folders are as they were left
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
+        // one search (docs/design/search.md): inside an app it begins with that
+        // app's chip; taken off, the same words are looked for everywhere
+        s("SearchChipBegins", "import('./app.js').then((a) => a.go('photos'))", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos' && !!document.querySelector('.ph-row')"),
+        s("SearchChipOff", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').setSelectionRange(0, 0); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true }))", "=!document.querySelector('c-header .chip') && document.querySelector('c-header .search input').value === 'lake' && document.activeElement === document.querySelector('c-header .search input') && document.querySelectorAll('.results .shots img').length > 1 && document.querySelector('.results .sect h2').textContent === 'Files'"),
+        // as one types, and narrowed by a chip that is chosen
+        s("SearchTypes", "__w.type('c-header .search input', 'plan')", "=document.querySelector('.results h1').textContent === 'Results for “plan”' && !!document.querySelector('.results .hit') && document.activeElement === document.querySelector('c-header .search input')"),
+        s("SearchOneApp", "__w.type('c-header .search input', 'lake'); setTimeout(() => __w.click('.offers button', 'Photos'), 400)", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Photos' && document.querySelector('c-header .search input').value === 'lake'"),
+        // an app's name and a space is its chip, the words beside it kept
+        s("SearchNamed", "(() => { const f = document.querySelector('c-header .search input'); f.value = 'files plan'; f.dispatchEvent(new InputEvent('input', { data: ' ', bubbles: true })); })()", "=[...document.querySelectorAll('c-header .chip')].map((c) => c.textContent).join() === 'Photos,Files' && document.querySelector('c-header .search input').value === 'plan' && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files'"),
+        // nothing in this app: how many there are in the others
+        s("SearchElsewhere", "import('./app.js').then((a) => { a.go('photos'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'plan'); }, 500); })", "=document.querySelector('.ph-sizer .elsewhere:not([hidden])')?.textContent === '1 in other apps'"),
+        s("SearchLeft", "__w.click('c-header .home')", "=!!document.querySelector('.home-page .apps') && !document.querySelector('c-header .chip')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // all mail kept on this device, and let go of
         s("MailKeep", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep.kept')?.textContent.startsWith('Downloaded')"),
@@ -2269,7 +2287,7 @@ fn desktop() -> Vec<Step> {
         // once on CI, 2026-12-20)
         s("PhotoOpen", "(async () => { window.__gridReady = false; for (let i = 0; i < 2000; i++) { const p = window.__photos; if (p.aheadAt > p.scrolledAt && p.aheadAt > p.resizedAt && p.readying() === 0) { window.__gridReady = true; break; } await new Promise((done) => setTimeout(done, 10)); } const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms (${JSON.stringify(window.__photoPhases ?? {})})${window.__gridReady ? '' : ', the grid never got ready'}`) && window.__gridReady && window.__photoPhases?.had === 'decoded' && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         // the arrows come as the pointer moves, and go on to the next photo
-        s("PhotoArrows", "(async () => { window.__arrows = -1; const m = await import('./app.js'); m.go('photo', { view: 'timeline', month: 202512, id: (202512).toString(16).padStart(32, '0') + (20).toString(16).padStart(32, '0') }); while (document.querySelectorAll('.ph-step:not([hidden])').length < 2 || !document.querySelector('.ph-stage img')) await new Promise((done) => setTimeout(done, 10)); const rest = document.querySelectorAll('.ph-left.awake').length; document.querySelector('.ph-stage').dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true })); window.__arrows = document.querySelectorAll('.ph-left.awake .ph-step').length - rest; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); })()", "=window.__arrows === 2 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        s("PhotoArrows", "(async () => { window.__arrows = -1; const m = await import('./app.js'); m.go('photo', { view: 'timeline', month: 202512, id: (202512).toString(16).padStart(32, '0') + (20).toString(16).padStart(32, '0') }); while (document.querySelectorAll('.ph-step:not([hidden])').length < 2 || !document.querySelector('.ph-stage img')) await new Promise((done) => setTimeout(done, 10)); document.querySelector('.ph-stage').dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true })); window.__arrows = document.querySelectorAll('.ph-left.awake .ph-step').length; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); })()", "=window.__arrows === 2 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         // zoomed where it was double-clicked: the original's own pixels, one
         // for one, in pieces, none larger than one; 0 fits it again
         s("PhotoZoom", "(async () => { window.__zoomed = ''; const b = document.querySelector('.ph-stage').getBoundingClientRect(); document.querySelector('.ph-stage').dispatchEvent(new MouseEvent('dblclick', { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true })); const pieces = () => [...document.querySelectorAll('.ph-deep img')]; for (let i = 0; i < 500 && !(document.querySelector('.ph-much')?.textContent === '100 %' && pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0)); i++) await new Promise((done) => setTimeout(done, 10)); window.__zoomed = `${document.querySelector('.ph-much')?.textContent}, ${pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513) ? 'pieces' : 'no pieces'}, ${((off) => (off < 0.05 ? 'one for one' : `not one for one: ${off.toFixed(3)} of a pixel off`))(Math.max(...pieces().map((p) => { const r = p.getBoundingClientRect(), d = devicePixelRatio, on = (n) => Math.abs(n - Math.round(n)); return Math.max(Math.abs(r.width * d - p.naturalWidth), Math.abs(r.height * d - p.naturalHeight), on(r.left * d), on(r.top * d)); })))}`; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = window.__zoomed) === '100 %, pieces, one for one' && document.querySelector('.ph-much').textContent === 'Fit' && (() => { const p = document.querySelector('.ph-pic').getBoundingClientRect(), t = document.querySelector('.ph-stage').getBoundingClientRect(); return p.width <= t.width + 1 && p.height <= t.height + 1; })()"),
@@ -2285,14 +2303,16 @@ fn desktop() -> Vec<Step> {
         #[cfg(target_os = "linux")]
         s("PhotoPinchBar", PINCH, PINCHED),
         // the details are under the photo, which fills the window
-        s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); const says = [...document.querySelectorAll('.ph-info .ph-fact')].map((r) => [...r.children].map((c) => c.textContent).join(': ')).join('; '); window.__note = says; return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight && ['Lens: NIKKOR Z DX 16-50mm f/3.5-6.3 VR, 35 mm (52 mm on 35 mm film)', 'Exposure: 1/125 s, f/6.3, ISO 400', 'Size: 6048 x 4024, 24 megapixels, 27.4 MB', 'Place: Near New York (40.7100, -74.0000)'].every((t) => says.includes(t)) && !says.includes('program'); })()"),
+        s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); const says = [...document.querySelectorAll('.ph-info .ph-fact')].map((r) => [...r.children].map((c) => c.textContent).join(': ')).join('; '); window.__note = says; return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight && ['Camera: NIKON Z 50, 35 mm, f/6.3, 1/125, ISO 400', 'Lens: NIKKOR Z DX 16-50mm f/3.5-6.3 VR, as 52 mm on 35 mm film', 'Size: 6048 x 4024, 24 megapixels, 27.4 MB', 'Place: New York'].every((t) => says.includes(t)) && !says.includes('program'); })()"),
         // kept on this device from the viewer, and let go of again
-        s("PhotoKeep", "document.querySelector('.ph-bar button[aria-label=\"Keep on this device\"]').click()", "=!!document.querySelector('.ph-bar .ph-act.here[aria-label=\"On this device. Stop keeping it\"]')"),
-        s("PhotoLetGo", "document.querySelector('.ph-bar .ph-act.here').click()", "=!!document.querySelector('.ph-bar button[aria-label=\"Keep on this device\"]') && !document.querySelector('.ph-bar .ph-act.here')"),
+        s("PhotoKeep", "(async () => { window.__kept = null; const until = async (f) => { for (let i = 0; i < 300; i++) { const r = f(); if (r) return r; await new Promise((d) => setTimeout(d, 10)); } return null; }; const line = async () => { document.querySelector('.ph-bar [aria-label=More]').click(); return until(() => [...document.querySelectorAll('[role=menuitemcheckbox]')].find((b) => /this device/.test(b.textContent))); }; const shut = async () => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => !document.querySelector('[role=menuitemcheckbox]')); }; (await line()).click(); for (let i = 0; i < 50; i++) { await until(() => !document.querySelector('[role=menuitemcheckbox]')); const b = await line(), says = `${b.textContent.trim()} ${b.ariaChecked}`; await shut(); if (says === 'On this device true') { window.__kept = says; break; } await new Promise((d) => setTimeout(d, 60)); } })()", "=(window.__note = window.__kept) === 'On this device true' && !!document.querySelector('.ph-viewer')"),
+        s("PhotoLetGo", "(async () => { window.__kept = null; const until = async (f) => { for (let i = 0; i < 300; i++) { const r = f(); if (r) return r; await new Promise((d) => setTimeout(d, 10)); } return null; }; const line = async () => { document.querySelector('.ph-bar [aria-label=More]').click(); return until(() => [...document.querySelectorAll('[role=menuitemcheckbox]')].find((b) => /this device/.test(b.textContent))); }; const shut = async () => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => !document.querySelector('[role=menuitemcheckbox]')); }; (await line()).click(); for (let i = 0; i < 50; i++) { await until(() => !document.querySelector('[role=menuitemcheckbox]')); const b = await line(), says = `${b.textContent.trim()} ${b.ariaChecked}`; await shut(); if (says === 'Keep on this device false') { window.__kept = says; break; } await new Promise((d) => setTimeout(d, 60)); } })()", "=(window.__note = window.__kept) === 'Keep on this device false' && !!document.querySelector('.ph-viewer')"),
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
-        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); if (!v) return; const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),
+        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); if (!v) return; const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),        // its trimmer: a bar with two ends, and the video shown upright above it
+        s("VideoTrim", "__w.click('.ph-act[aria-label=Edit]')", "=((v) => v && (window.__note = `trim ${document.querySelector('.ph-trim-time')?.textContent}, ${v.clientWidth}x${v.clientHeight}`) && document.querySelectorAll('.ph-trim c-slider').length === 2 && v.clientHeight > 100 && !document.querySelector('.ph-cannot'))(document.querySelector('.ph-trims video'))"),
+
         // Music (music.md, The screens): the library drawn from this device
         // in one call (first paint under 100 ms), an album, Play on a song
         // (the player answers under 200 ms), pause, Queue and Lyrics, and
@@ -3004,18 +3024,22 @@ fn desktop() -> Vec<Step> {
         s("PhotoCropKept", "(async () => { const q = (s) => document.querySelector(s), wait = () => new Promise((done) => setTimeout(done, 450)), stage = q('.ph-ed-stage'), b = q('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: b.left + b.width * x, clientY: b.top + b.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); for (const [x, y, u, v] of [[0, 0, 0.3, 0.2], [1, 1, 0.8, 0.9]]) { to('pointerdown', x, y); to('pointermove', u, v); to('pointerup', u, v); await wait(); } const px = q('.ph-pixels').textContent, over = []; for (const tab of ['Adjust', 'Crop']) { __w.click('.ph-ed-parts button', tab); await wait(); over.push(getComputedStyle(q('.ph-ed-frame')).overflow, getComputedStyle(q('.ph-ed-cut')).display, q('.ph-ed-whole').offsetWidth > q('.ph-ed-frame').offsetWidth * 1.2); } window.__kept = [...over, q('.ph-pixels').textContent === px, !q('.ph-act[aria-label=Undo]').disabled].join(' '); while (!q('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); })()", "=(window.__note = window.__kept) === 'hidden none true visible block true true true' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // the dial goes by tenths of a degree, over a fine grid
         s("PhotoDial", "(() => { const d = document.querySelector('.ph-dial'); d.focus(); for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight']) d.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); window.__dial = [d.ariaValueNow, document.querySelector('.ph-ed-stage').classList.contains('turning'), /rotate\\(0.3deg\\)/.test(document.querySelector('.ph-ed-src').style.transform)].join(' '); setTimeout(() => { while (!document.querySelector('.ph-act[aria-label=Undo]').disabled) __w.click('.ph-act[aria-label=Undo]'); }, 700); })()", "=window.__dial === '0.3 true true' && document.querySelector('.ph-dial').ariaValueNow === '0' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
-        // its four adjustments; the editor's controls are measured at each size
+        // perspective by its slider, drawn at once; a line drawn along what should
+        // be upright, which the device follows; a press on it is not one more line;
+        // a fifth line refused in words; and each a step back
+        s("PhotoPerspective", "(async () => { window.__persp = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 60) => new Promise((done) => setTimeout(done, n)), until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await wait(); return Boolean(f()); }, check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const drawn = () => q('.ph-ed-src').style.transform, stage = q('.ph-ed-stage'); __w.click('.ph-ed-strip .ph-act[aria-label=Perspective]'); await wait(); check('its tools', document.querySelectorAll('.ph-persp c-slider input').length === 2 && !q('.ph-shapes')); const i = q('.ph-persp c-slider input'); i.value = '40'; i.dispatchEvent(new Event('input')); check('drawn at once', drawn().startsWith('matrix3d'), drawn()); i.dispatchEvent(new Event('change')); __w.click('.ph-act[aria-label=Undo]'); check('undone', !drawn().startsWith('matrix3d') && q('.ph-persp c-slider input').value === '0', drawn()); const line = (x, y, u, v) => { const b = q('.ph-ed-frame').getBoundingClientRect(), to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: b.left + b.width * x, clientY: b.top + b.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointerdown', x, y); to('pointermove', (x + u) / 2, (y + v) / 2); to('pointermove', u, v); check('seen larger', !q('.ph-glass').hidden); to('pointerup', u, v); check('and put away', q('.ph-glass').hidden); }; line(0.3, 0.1, 0.34, 0.9); check('followed', await until(() => /rotate\\(-?[1-9]/.test(drawn())), drawn()); check('one line', document.querySelectorAll('.ph-guide').length === 1 && document.querySelectorAll('.ph-guide-end').length === 2); line(0.6, 0.1, 0.6, 0.9); await until(() => document.querySelectorAll('.ph-guide').length === 2 && !q('.ph-act[aria-label=Undo]').disabled); await wait(300); line(0.5, 0.2, 0.5, 0.8); check('refused in words', await until(() => q('.ph-ed-waits').textContent.includes('two upright')), q('.ph-ed-waits').textContent); check('two lines still', document.querySelectorAll('.ph-guide').length === 2); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('two steps', steps === 2 && !document.querySelectorAll('.ph-guide').length, steps); __w.click('.ph-persp .ph-act'); await wait(); check('back in Crop', q('.ph-shapes') && !q('.ph-persp')); window.__persp = said; })()", "=window.__persp && (window.__note = window.__persp.join('; ')) === ''"),
+        // its tools, a group at a time; the editor's controls are measured at each size
         // (walk_layout.js): none is pressed flat
-        s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=[...document.querySelectorAll('.ph-ed-strip .ph-act')].map((b) => b.ariaLabel).join() === 'Brightness,Contrast,Warmth,Saturation' && document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 1"),
+        s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=[...document.querySelectorAll('.ph-ed-strip .ph-act')].map((b) => b.ariaLabel).join() === 'Auto,Exposure,Contrast,Highlights,Shadows,Whites,Blacks' && document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 1 && document.querySelector('.ph-compare').hidden"),
         // each adjustment by its symbol, marked once it is not at 0; every tab
         // and tool a symbol with a tooltip; and the ways out never move,
         // whatever the tab
-        s("PhotoEditorBar", "(async () => { const wrong = [], wait = () => new Promise((done) => setTimeout(done, 60)); const outs = () => ['Cancel', 'Undo', 'Redo', 'Reset'].map((n) => document.querySelector(`.ph-ed-top .ph-act[aria-label=${n}]`)).concat([...document.querySelectorAll('.ph-ed-top c-button')].filter((b) => b.textContent === 'Save')).map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; }).join(' '); for (const name of ['Contrast', 'Saturation']) { __w.click(`.ph-ed-strip .ph-act[aria-label=${name}]`); const i = document.querySelector('.ph-ed-strip c-slider input'); if (!document.querySelector('.ph-ed-strip c-slider').textContent.includes(name)) wrong.push(`${name}: another slider`); i.value = '40'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); if (!document.querySelector(`.ph-act[aria-label=${name}]`).classList.contains('set')) wrong.push(`${name}: not marked`); } if (!/contrast\\(1.4\\) saturate\\(1.4\\)/.test(document.querySelector('.ph-ed-src').style.filter)) wrong.push(document.querySelector('.ph-ed-src').style.filter); const first = outs(); for (const tab of document.querySelectorAll('.ph-ed-parts button')) { tab.click(); await wait(); if (!tab.querySelector('.icon')) wrong.push(`${tab.textContent}: no symbol`); if (outs() !== first) wrong.push(`${tab.textContent}: ${outs()}, not ${first}`); for (const b of document.querySelectorAll('.ph-ed-strip .ph-act, .ph-ed-top .ph-act')) if (!b.title || !b.querySelector('.icon, .ph-shape, canvas')) wrong.push(`${b.ariaLabel}: no symbol or no tooltip`); } __w.click('.ph-ed-parts button', 'Adjust'); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); if (document.querySelector('.ph-act.set')) wrong.push('undone, and still marked'); window.__bars = wrong; })()", "=window.__bars && (window.__note = window.__bars.join('; ')) === '' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        s("PhotoEditorBar", "(async () => { const wrong = [], wait = () => new Promise((done) => setTimeout(done, 60)); const outs = () => ['Cancel', 'Undo', 'Redo', 'Reset'].map((n) => document.querySelector(`.ph-ed-top .ph-act[aria-label=${n}]`)).concat([...document.querySelectorAll('.ph-ed-top c-button')].filter((b) => b.textContent === 'Save')).map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; }).join(' '); for (const [group, name] of [['Light', 'Contrast'], ['Colour', 'Saturation']]) { __w.click('.ph-groups button', group); __w.click(`.ph-ed-strip .ph-act[aria-label=${name}]`); const i = document.querySelector('.ph-ed-strip c-slider input'); if (!document.querySelector('.ph-ed-strip c-slider').textContent.includes(name)) wrong.push(`${name}: another slider`); i.value = '40'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); if (!document.querySelector(`.ph-act[aria-label=${name}]`).classList.contains('set')) wrong.push(`${name}: not marked`); } for (let i = 0; i < 100 && !/\\/l\\//.test(document.querySelector('.ph-ed-src > img').src); i++) await wait(); if (!/\\/l\\//.test(document.querySelector('.ph-ed-src > img').src)) wrong.push('not drawn by the device'); if (document.querySelector('.ph-compare').hidden) wrong.push('nothing to compare'); const first = outs(); for (const tab of document.querySelectorAll('.ph-ed-parts button')) { tab.click(); await wait(); if (!tab.querySelector('.icon')) wrong.push(`${tab.textContent}: no symbol`); if (outs() !== first) wrong.push(`${tab.textContent}: ${outs()}, not ${first}`); for (const b of document.querySelectorAll('.ph-ed-strip .ph-act, .ph-ed-top .ph-act')) if (!b.title || !b.querySelector('.icon, .ph-shape, canvas')) wrong.push(`${b.ariaLabel}: no symbol or no tooltip`); } __w.click('.ph-ed-parts button', 'Adjust'); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); if (document.querySelector('.ph-act.set')) wrong.push('undone, and still marked'); window.__bars = wrong; })()", "=window.__bars && (window.__note = window.__bars.join('; ')) === '' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // the filters, each seen on a small picture of this photo as it is
         // adjusted; one picked is over the adjustments, by its strength, one
         // step each. (Their pixels cannot be read back, the photo comes by the
         // app's own scheme: what is drawn on each is watched instead.)
-        s("PhotoFilters", "(async () => { window.__looks = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 80) => new Promise((done) => setTimeout(done, n)), check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const look = () => q('.ph-ed-src').style.filter, slide = async (v) => { const i = q('.ph-ed-strip c-slider input'); i.value = v; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await wait(); }; __w.click('.ph-ed-parts button', 'Adjust'); __w.click('.ph-ed-strip .ph-act[aria-label=Brightness]'); await slide('20'); const drawn = [], g = CanvasRenderingContext2D.prototype, draws = g.drawImage; g.drawImage = function (from, ...at) { drawn.push({ from: from.src ?? from, on: this.canvas }); return draws.call(this, from, ...at); }; const t = performance.now(); __w.click('.ph-ed-parts button', 'Filters'); const took = performance.now() - t; g.drawImage = draws; const tiles = [...document.querySelectorAll('.ph-look')]; check('ten of them', tiles.length === 10, tiles.length); check('this photo in each', drawn.length === 11 && drawn[0].from === q('.ph-ed-src > img').src && tiles.every((b, i) => drawn[i + 1].from === drawn[0].on && drawn[i + 1].on === b.querySelector('canvas')), drawn.length); check('adjusted too, no two alike', new Set(tiles.map((b) => b.querySelector('canvas').style.filter)).size === 10 && tiles.every((b) => b.querySelector('canvas').style.filter.startsWith('brightness(1.2)'))); check('none has no strength', q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=Mono]'); await wait(); check('over the adjustments', /^brightness\\(1.2\\).*grayscale\\(1\\)$/.test(look()), look()); await slide('50'); check('by its strength', /grayscale\\(0.5\\)$/.test(look()), look()); check('picked', q('.ph-look[aria-pressed=true]').ariaLabel === 'Mono' && !q('.ph-ed-strip c-slider input').disabled); __w.click('.ph-look[aria-label=\"No filter\"]'); await wait(); check('and off', !look().includes('grayscale'), look()); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('undone', steps === 4 && look().startsWith('brightness(1)'), steps); window.__took = Math.round(took); window.__looks = said; })()", "=window.__looks && (window.__note = `filters up in ${window.__took} ms ${window.__looks.join('; ')}`) && !window.__looks.length"),
+        s("PhotoFilters", "(async () => { window.__looks = null; const said = [], q = (s) => document.querySelector(s), wait = (n = 80) => new Promise((done) => setTimeout(done, n)), until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await wait(); return Boolean(f()); }, check = (name, ok, more = '') => { if (!ok) said.push(`${name} ${more}`); }; const shown = () => q('.ph-ed-src > img').src, slide = async (v) => { const i = q('.ph-ed-strip c-slider input'), was = shown(); i.value = v; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); return until(() => shown() !== was); }, pick = async (name) => { const was = shown(); __w.click(`.ph-look[aria-label=\"${name}\"]`); return until(() => shown() !== was); }; const taken = shown(), t = performance.now(); __w.click('.ph-ed-parts button', 'Filters'); const tiles = () => [...document.querySelectorAll('.ph-look')], made = (b) => { const c = b.querySelector('canvas'), d = c.getContext('2d').getImageData(c.width / 2, 0, 1, c.height).data; return d.some((v) => v) ? d.join() : ''; }; await until(() => tiles().length && made(tiles()[0])); const took = performance.now() - t; check('none and twenty', tiles().length === 21, tiles().length); check('no two alike', new Set(tiles().map(made)).size === 21, new Set(tiles().map(made)).size); check('none has no strength', q('.ph-ed-strip c-slider input').disabled); check('a look is drawn', await pick('Mono')); check('picked', q('.ph-look[aria-pressed=true]').ariaLabel === 'Mono' && !q('.ph-ed-strip c-slider input').disabled); check('by its strength', await slide('150')); __w.click('.ph-ed-strip .ph-act[aria-label=More]'); await until(() => q('.c-menu')); [...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === 'Save as a look').click(); await until(() => q('.c-popup input')); q('.c-popup input').value = 'Old street'; [...document.querySelectorAll('.c-popup c-button button')].find((b) => b.textContent === 'Save').click(); check('saved as one of mine', await until(() => tiles().some((b) => b.ariaLabel === 'Old street')) && !q('.c-popup')); __w.click('.ph-ed-strip .ph-act[aria-label=\"Match a photo\"]'); check('photos to match', await until(() => q('.ph-one .ph-sq'))); { const was = shown(); q('.ph-one .ph-sq').click(); check('matched', await until(() => shown() !== was) && await until(() => q('.ph-look[aria-pressed=true]')?.ariaLabel === 'Match')); } check('and off', await pick('No look') && shown() === taken); let steps = 0; while (!q('.ph-act[aria-label=Undo]').disabled && steps < 9) { __w.click('.ph-act[aria-label=Undo]'); steps++; } check('undone', steps === 4 && await until(() => shown() === taken), steps); window.__took = Math.round(took); window.__looks = said; })()", "=window.__looks && (window.__note = `looks up in ${window.__took} ms ${window.__looks.join('; ')}`) && !window.__looks.length"),
         // the eyedropper's glass, and the colour it took and copied (the walk's
         // press is no person's, which the clipboard asks for: what is written is read here)
         s("PhotoDropper", "(async () => { window.__copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.__copied = await (await item.getType('text/plain')).text(); } } }); __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act[aria-label=\"Pick a colour from the photo\"]'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && window.__copied === window.__glass && (window.__told ||= document.querySelector('.ph-ed-waits').textContent === `${window.__glass} copied`) && !document.querySelector('.ph-lens') && (() => { __w.click('.ph-chip'); const took = document.querySelector('.c-col-numbers input[aria-label=HEX]')?.value; __w.click('.ph-chip'); return took === window.__glass; })()"),
@@ -3030,7 +3054,7 @@ fn desktop() -> Vec<Step> {
         // line in two and takes the blur whole, and each is one step to undo
         s("PhotoMarkupMore", "(async () => { window.__more = null; const wait = () => new Promise((done) => setTimeout(done, 60)); const stage = document.querySelector('.ph-ed-stage'), r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); const drag = async (tool, ...at) => { __w.click(`.ph-mk [aria-label=${tool}]`); to('pointerdown', ...at[0]); for (const p of at.slice(1)) to('pointermove', ...p); to('pointerup', ...at.at(-1)); await wait(); }; const inked = (x, y) => { const c = document.querySelector('.ph-mark'), b = c.getBoundingClientRect(); return c.getContext('2d').getImageData(Math.round((r.left + r.width * x - b.left) * devicePixelRatio), Math.round((r.top + r.height * y - b.top) * devicePixelRatio), 1, 1).data[3] > 0; }; const panes = () => document.querySelectorAll('.ph-blur').length, said = []; await drag('Line', [0.1, 0.3], [0.9, 0.3]); said.push(inked(0.2, 0.3), inked(0.5, 0.3)); await drag('Blur', [0.4, 0.5], [0.6, 0.8]); const p = document.querySelector('.ph-blur').getBoundingClientRect(); said.push(Math.abs(p.left - r.left - r.width * 0.4) < 2 && Math.abs(p.width - r.width * 0.2) < 2 && Math.abs(p.height - r.height * 0.3) < 2, /blur\\([\\d.]+px\\)/.test(document.querySelector('.ph-blur > div').style.filter), document.querySelector('.ph-chip').disabled); await drag('Eraser', [0.5, 0.2], [0.5, 0.6]); said.push(inked(0.2, 0.3), inked(0.5, 0.3), inked(0.8, 0.3), panes()); __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.5, 0.3), panes()); for (let i = 0; i < 2; i++) __w.click('.ph-act[aria-label=Undo]'); await wait(); said.push(inked(0.2, 0.3), panes()); __w.click('.ph-mk [aria-label=Pen]'); window.__more = said.join(' '); })()", "=(window.__note = window.__more) === 'true true true true true true false true 0 true 1 false 0' && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
         // the eyedropper stands beside the colour, to be seen without opening it
-        s("PhotoMarkupTools", "", "=[...document.querySelectorAll('.ph-mk .ph-act')].map((b) => b.ariaLabel).join() === 'Select,Pen,Highlighter,Arrow,Line,Rectangle,Ellipse,Text,Blur,Eraser,Pick a colour from the photo,Delete' && document.querySelector('.ph-chip').nextElementSibling.ariaLabel === 'Pick a colour from the photo' && !document.querySelector('.c-col-numbers')"),
+        s("PhotoMarkupTools", "", "=[...document.querySelectorAll('.ph-mk .ph-act')].map((b) => b.ariaLabel).join() === 'Select,Pen,Highlighter,Arrow,Line,Rectangle,Ellipse,Text,Sticker,Cover,Blur,Eraser,Pick a colour from the photo,Delete' && document.querySelector('.ph-chip').nextElementSibling.ariaLabel === 'Pick a colour from the photo' && !document.querySelector('.c-col-numbers')"),
         // the editor at every size of window, tab by tab: nothing stands in
         // Monty's corner or on another control, nothing is squashed or cut,
         // and the photo keeps a place to be seen. Looked at as the window
@@ -3101,9 +3125,9 @@ fn desktop() -> Vec<Step> {
         // the boxes as they are drawn, the visible screen first
         s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
         s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
-        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
+        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = window.__photos.count; const look = () => { const now = window.__photos.count; if (now === start || now !== 12 * 300 + 21) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${window.__photos.count} photos, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
-        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
+        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && /20\\d\\d$/.test(document.querySelector('.ph-head h1')?.textContent) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.firstChild?.data === 'Not up to date' && Boolean(document.querySelector('.ph-note .c-again'))"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
         // a month whose newest photos and videos have no picture the grid
         // can draw (videos, HEIC: David's library, 2026-12-14, a screen of
@@ -3117,7 +3141,7 @@ fn desktop() -> Vec<Step> {
         s("PhotosSearchPhoto", "document.querySelector('.ph-tile').click()", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0"),
         s("PhotosSearchBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.ph-head h1')?.textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.querySelectorAll('.ph-tile').length >= 20"),
         s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
-        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
+        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=/20\\d\\d$/.test(document.querySelector('.ph-head h1').textContent) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // the person's own album: its page, and back
         s("PhotoAlbumPage", "__w.click('.ph-album[data-own]')", "=document.querySelector('.ph-album-page c-inline-field input')?.value === 'Grandma 90' && document.querySelectorAll('.ph-album-page .ph-sq img').length >= 12"),
@@ -3126,26 +3150,26 @@ fn desktop() -> Vec<Step> {
         // adding and taking out photos, and who sees it, each timed
         s("SharedAlbums", "", "=(window.__note = `shared covers ${Math.round(window.__albums.first)} ms`) && document.querySelector('.ph-album[data-album] .ph-cover img') && window.__albums.first >= 0 && window.__albums.first < 100"),
         s("SharedOpen", "__w.click('.ph-album[data-album]')", "=(window.__note = `album paint ${Math.round(window.__shared.first)} ms`) && document.querySelectorAll('.ph-sq img').length >= 12 && window.__shared.first >= 0 && window.__shared.first < 100"),
-        s("SharedPhoto", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.ph-sq'); const tick = () => { if (document.querySelector('.ph-shared-stage img')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=(window.__note = `shared photo ${Math.round(window.__sp)} ms`) && window.__sp >= 0 && window.__sp < 100"),
+        s("SharedPhoto", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.ph-sq'); const tick = () => { if (document.querySelector('.ph-viewer .ph-stage img')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=(window.__note = `shared photo ${Math.round(window.__sp)} ms`) && window.__sp >= 0 && window.__sp < 100"),
         // a shared video plays as the library's do, from the adder's copy by
         // ranges, under 300 ms (photos.md, Browsing)
-        s("SharedVideo", "(() => { window.__videoStarted = -1; __w.click('.ph-shared-view .ph-next'); })()", "=(window.__note = `shared video starts ${Math.round(window.__videoStarted)} ms ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-shared-stage video')"),
+        s("SharedVideo", "(() => { window.__videoStarted = -1; __w.click('.ph-viewer .ph-next'); })()", "=(window.__note = `shared video starts ${Math.round(window.__videoStarted)} ms ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-viewer .ph-stage video')"),
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
-        s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-pick'); window.__squares = [document.querySelectorAll('.ph-pick').length, document.querySelectorAll('.ph-pick img').length, (await import('./screens/photos/photos.js')).tileStats.thumbsMost]; document.querySelectorAll('.ph-pick')[1].click(); await __w.press('.ph-pick-bar c-button button', 'Add'); while (!document.querySelector('.c-popup')) await new Promise((r) => setTimeout(r, 20)); window.__whole = document.querySelector('.c-popup').textContent; await __w.press('.c-popup button', 'Add without the blur'); })()", "=(window.__note = `to pick from ${window.__squares[0]}, drawn ${window.__squares[1]}, ${window.__squares[2]} at once`) && window.__squares[2] > 0 && window.__squares[2] <= 6 && window.__whole.includes('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-viewer .ph-act[aria-label=${n}]`); __w.click('.ph-viewer .ph-next'); await wait(); const view = document.querySelector('.ph-viewer .ph-left').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-viewer .ph-stage img')"),
+        s("SharedAdd", "(async () => { const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await __w.press('.ph-viewer .ph-act[aria-label=Back]'); await new Promise((r) => setTimeout(r, 300)); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); window.__back = getComputedStyle(albums).color === getComputedStyle(document.querySelector('.ph-head h1')).color; await tool('Add photos'); await __w.press('.ph-pick'); window.__squares = [document.querySelectorAll('.ph-pick').length, document.querySelectorAll('.ph-pick img').length, (await import('./screens/photos/photos.js')).tileStats.thumbsMost]; document.querySelectorAll('.ph-pick')[1].click(); await __w.press('.ph-pick-bar c-button button', 'Add'); })()", "=(window.__note = `to pick from ${window.__squares[0]}, drawn ${window.__squares[1]}, ${window.__squares[2]} at once`) && window.__squares[2] > 0 && window.__squares[2] <= 6 && window.__back && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
         s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove'); setTimeout(() => { if (document.querySelector('c-pin#album-pin-remove')) { __w.type('#album-pin-remove input', '123456'); __w.click('.ph-person .ph-btn', 'Confirm'); } }, 300)", "=document.querySelectorAll('.ph-person').length === 2"),
         // the family's space: its library, everyone's photos by month, one
         // of one's own added and taken out, and its albums alone
-        s("FamilySpace", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelector('.ph-count')?.textContent === '60 photos' && document.querySelectorAll('.ph-family-month').length === 6 && document.querySelectorAll('.ph-sq img').length >= 6 && [...document.querySelectorAll('.ph-nav button')].map((b) => b.querySelector('.label').textContent).join() === 'Photos,Albums'"),
-        s("FamilyPhoto", "__w.click('.ph-sq[data-id]')", "=document.querySelector('.ph-shared-stage :is(img, video)') && document.querySelector('.ph-tools-row .ph-count')?.textContent.includes('added by You')"),
-        s("FamilyAdd", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Back to photos'); await __w.press('.ph-tools-row .ph-btn', 'Add photos'); await __w.press('.ph-pick'); await __w.press('.ph-pick-bar c-button button', 'Add'); await __w.press('.c-popup button', 'Add without the blur'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '61 photos' && !document.querySelector('.ph-pick')"),
-        s("FamilyRemove", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Select'); await __w.press('.ph-sq'); await __w.press('.ph-tools-row .ph-btn', 'Remove 1'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '60 photos' && !document.querySelector('.ph-sq.picked')"),
+        s("FamilySpace", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelector('.ph-count')?.textContent.startsWith('60 photos') && document.querySelectorAll('.ph-family-month').length === 6 && document.querySelectorAll('.ph-sq img').length >= 6 && [...document.querySelectorAll('.ph-nav button')].filter((b) => b.offsetParent).map((b) => b.querySelector('.label').textContent).join() === 'Photos,Albums'"),
+        s("FamilyPhoto", "__w.click('.ph-sq[data-id]')", "=document.querySelector('.ph-viewer .ph-stage :is(img, video)') && document.querySelector('.ph-bar .ph-by')?.textContent.startsWith('You')"),
+        s("FamilyAdd", "(async () => { await __w.press('.ph-viewer .ph-act[aria-label=Back]'); await __w.press('.ph-tools-row .ph-btn', 'Add photos'); await __w.press('.ph-pick'); await __w.press('.ph-pick-bar c-button button', 'Add'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-pick')"),
+        s("FamilyRemove", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Select'); await __w.press('.ph-sq'); await __w.press('.ph-tools-row .ph-btn', 'Remove 1'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent.startsWith('60 photos') && !document.querySelector('.ph-sq.picked')"),
         s("FamilyAlbums", "__w.click('.ph-nav button', 'Albums')", "=[...document.querySelectorAll('.ph-album .name')].map((n) => n.textContent).join() === 'Lake house 2025' && !document.querySelector('.ph-main c-tabs')?.getClientRects().length"),
-        s("FamilyBack", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-tile :is(canvas, img)') && [...document.querySelectorAll('.ph-nav button')].length === 8"),
+        s("FamilyBack", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-tile :is(canvas, img)') && [...document.querySelectorAll('.ph-nav button')].filter((b) => b.offsetParent).length === 8"),
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
         s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
@@ -3154,7 +3178,7 @@ fn desktop() -> Vec<Step> {
         s("HiddenTrash", "__w.click('.ph-head c-button button', 'Trash')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden photos in Trash' && document.querySelector('.ph-count').textContent === '1 photo' && document.querySelector('.ph-tile :is(canvas, img)')"),
         s("HiddenRestore", "document.querySelector('.ph-tile').click(); setTimeout(() => document.querySelector('.ph-act[aria-label=Restore]').click(), 800)", "=document.querySelector('.ph-scroll .empty')?.textContent === 'Trash is empty' && window.__hiddenClosed === false"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
-        s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
+        s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Google Photos|Ente|Commonty|Last import' && /Missing.*takeout-20260102T030405Z-002\\.zip/.test(document.querySelector('.ph-outcome').textContent) && document.querySelector('.ph-outcome .ph-btn').textContent === 'Try again' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // Trash is emptied only once the question is answered
         s("PhotoTrashAsk", "(async () => { const inv = window.__TAURI__.core.invoke, pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__emptied = async () => (await inv('photos', { action: { do: 'walkEmptied' } })).times; window.__trash = null; __w.click('.ph-nav button', 'Trash'); await pause(600); __w.click('.ph-head .ph-btn', 'Empty Trash'); await pause(500); window.__trash = { times: await window.__emptied() }; })()", "=(window.__note = `emptied ${window.__trash?.times} times unasked`) && window.__trash?.times === 0 && /for good: [0-9,.]+ photos/.test(document.querySelector('.c-popup-text')?.textContent) && document.activeElement?.textContent === 'Cancel'"),
         s("PhotoTrashCancel", "(async () => { window.__trash = null; __w.click('.c-popup .c-btn', 'Cancel'); await new Promise((r) => setTimeout(r, 300)); window.__trash = { times: await window.__emptied() }; })()", "=window.__trash?.times === 0 && !document.querySelector('.c-popup') && document.querySelector('.ph-head h1')?.textContent === 'Trash'"),
@@ -3170,7 +3194,7 @@ fn desktop() -> Vec<Step> {
         // a photo opened from the map is the library's like any other: its
         // month around it, and what is done to it is done
         s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
-        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
+        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && document.querySelector('.ph-act[aria-label=Favourite]').ariaPressed === 'true'"),
         // Back is to the library; the map is opened again for the steps after
         s("PhotoMapBack", "(() => { window.__back = false; document.querySelector('.ph-act[aria-label=Back]').click(); setTimeout(() => { window.__back = Boolean(document.querySelector('.ph-nav button')) && !document.querySelector('.ph-viewer'); __w.click('.ph-nav button', 'Map'); }, 400); })()", "=window.__back && document.querySelector('.ph-map canvas') && document.querySelector('.ph-map-zoom button')"),
         // the way back to it: the same map, where it was left
@@ -3180,12 +3204,27 @@ fn desktop() -> Vec<Step> {
         // land drawn, and it zooms
         s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
-        s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "=(window.__note = `shows ${document.querySelector('#trash-days')?.value} days of 90`) && document.querySelector('#trash-days')?.value === '90'"),
-        s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days'); d.value = '365'; d.dispatchEvent(new Event('change')); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Backup and Trash'), 800); }", "=document.querySelector('#trash-days')?.value === '365'"),
+        s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Trash'))", "=(window.__note = `shows ${document.querySelector('#trash-days select')?.value} days of 90`) && document.querySelector('#trash-days select')?.value === '90'"),
+        s("PhotoTrashDays", "{ const d = document.querySelector('#trash-days select'); d.value = '365'; d.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Import'), 400); setTimeout(() => __w.click('.ph-nav button', 'Trash'), 800); }", "=document.querySelector('#trash-days select')?.value === '365'"),
+        // Memories off takes its parts' lines away, and on brings them back as they were
+        s("PhotoOwnSettings", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.menu('Photos settings'), 400)", "=document.querySelector('c-settings[data-app=photos] .page-title')?.textContent === 'Photos settings' && document.querySelectorAll('.ph-switches .part').length === 5"),
+        s("PhotoSwitches", "document.querySelector('.ph-switches [data-key=\"trips\"] button').click(); setTimeout(() => document.querySelector('.ph-switches [data-key=\"memories\"] button').click(), 300)", "=(window.__note = [...document.querySelectorAll('.ph-switches [data-key]')].map((l) => l.dataset.key).join()) && !document.querySelector('.ph-switches .part') && document.querySelector('.ph-switches [data-key=\"memories\"] button').ariaChecked === 'false' && document.querySelector('.ph-switches [data-key=\"looks\"]')"),
+        s("PhotoSwitchesBack", "document.querySelector('.ph-switches [data-key=\"memories\"] button').click()", "=document.querySelectorAll('.ph-switches .part').length === 5 && document.querySelector('.ph-switches [data-key=\"trips\"] button').ariaChecked === 'false'"),
+        // a day with memories: a row above the grid; one goes on by itself
+        // until it is touched, and put away in one press it is gone
+        s("PhotoMemories", "(async () => { const m = await import('./app.js'); await m.invoke('photos', { action: { do: 'walkMemories', on: true } }); m.go('photos', {}); })()", "=document.querySelectorAll('.ph-memory img').length === 2 && document.querySelector('.ph-month').offsetTop > 150"),
+        s("PhotoMemory", "__w.click('.ph-memory', 'Lisbon')", "=document.querySelector('.ph-memory-page.playing') && document.querySelector('.ph-memory-stage .in')"),
+        s("PhotoMemoryStops", "document.querySelector('.ph-memory-stage').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))", "=document.querySelector('.ph-memory-page:not(.playing) [aria-label=Play]')"),
+        s("PhotoMemoryNever", "document.querySelector('.ph-memory-head [aria-label=More]').click(); setTimeout(() => __w.click('.c-menu button', 'Lisbon'), 300)", "=document.querySelectorAll('.ph-memory').length === 1 && document.querySelector('.ph-memory b').textContent === '2 years ago'"),
+        s("PhotoMemoryBack", "import('./app.js').then((m) => m.go('photosSettings'))", "=document.querySelector('.ph-away .ph-line')?.textContent.startsWith('Lisbon')"),
+        s("PhotoMemoriesOver", "document.querySelector('.ph-away .ph-line button').click(); import('./app.js').then((m) => m.invoke('photos', { action: { do: 'walkMemories', on: false } }))", "=!document.querySelector('.ph-away .ph-line')"),
+        s("PhotosExport", "import('./app.js').then((m) => m.go('photoSettings')); setTimeout(() => __w.click('.ph-cards button', 'Export'), 400)", "=document.querySelector('.ph-head h1')?.textContent === 'Export' && document.querySelector('.ph-main').innerText.includes('18,516 photos, 84.3 GB')"),
+        s("PhotosExportFolder", "__w.click('.ph-main button', 'Choose')", "=document.querySelector('.ph-picked')?.textContent === '/home/ann/Documents' && [...document.querySelectorAll('.ph-main button')].some((b) => b.textContent.trim() === 'Export' && !b.disabled)"),
+        s("PhotosExportBack", "__w.click('.ph-nav button', 'Backup')", "=document.querySelector('.ph-head h1')?.textContent === 'Backup' && document.querySelector('.ph-cards c-keep')"),
         s("PhotosKeepAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'kept,none'"),
         s("PhotosLetGoAll", "document.querySelector('.ph-cards c-keep button').click()", "=[...document.querySelectorAll('.ph-cards c-keep')].map((k) => k.className).join() === 'none,none'"),
         // a phone's own card: its switches, folders and what is up already; and the computer's again after it
-        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => !document.querySelector('#trash-days')); __w.click('.ph-nav button', 'Backup and Trash'); await wait(() => document.querySelector('#trash-days')); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), document.querySelector('.ph-phone .how').textContent); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} are in Photos. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
+        s("PhotoPhoneBackup", "(async () => { window.__phoneBackup = null; const wait = async (f) => { for (let i = 0; i < 300 && !f(); i++) await new Promise((d) => setTimeout(d, 10)); return f(); }; const act = (action) => window.__TAURI__.core.invoke('photos', { action, pin: null }); const there = async () => { __w.click('.ph-nav button', 'Import'); await wait(() => document.querySelector('.ph-head h1')?.textContent === 'Import'); __w.click('.ph-nav button', 'Backup'); await wait(() => document.querySelector('.ph-head h1')?.textContent === 'Backup'); }; const lines = () => [...document.querySelectorAll('.ph-phone .ph-line')].map((l) => `${l.querySelector('span').textContent}${l.querySelector('small') ? ` ${l.querySelector('small').textContent}` : ''} ${l.querySelector('[role=switch]')?.getAttribute('aria-checked') ?? ''}`.trim()).join(', '); const said = []; await act({ do: 'walkPhoneBackup', view: { phone: true, allowed: 'all', on: false, wifi: true, charging: false, running: false, total: 1210, there: 840, waits: 'wifi', folders: [{ at: 1, name: 'Camera', camera: true, count: 1210, on: true }, { at: 0, name: 'Screenshots', camera: false, count: 96, on: false }] } }); Object.defineProperty(navigator, 'userAgent', { value: 'Android', configurable: true }); try { await there(); await wait(() => lines()); said.push(lines()); document.querySelector('.ph-phone [role=switch]').click(); await wait(() => document.querySelectorAll('.ph-phone .ph-line').length === 5); said.push(lines(), [...document.querySelector('.ph-phone .ph-far').children].map((e) => e.textContent).filter(Boolean).join('. ')); document.querySelectorAll('.ph-phone [role=switch]')[4].click(); await wait(() => /Screenshots 96 true/.test(lines())); said.push(lines().split(', ').at(-1)); } finally { delete navigator.userAgent; await act({ do: 'walkPhoneBackup', view: null }); } await there(); await wait(() => /^Camera/.test(document.querySelector('.ph-folders .ph-line')?.textContent ?? '')); said.push(document.querySelector('.ph-card h2').textContent, document.querySelector('.ph-folders').textContent); window.__phoneBackup = said.join(' | '); })()", "=(window.__note = window.__phoneBackup) === `Back up new photos and videos false | Back up new photos and videos true, Only on Wi-Fi true, Only while charging false, Camera ${(1210).toLocaleString()} true, Screenshots 96 false | 840 of ${(1210).toLocaleString()} backed up. The rest go up on Wi-Fi | Screenshots 96 true | Backup from this computer | CameraStop`"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row"),
         s("FilesInManager", "document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => __w.click('.fs-pane c-button button', 'Show in the file manager'), 200)", "=document.querySelector('c-settings[data-app=files] c-toggle') && document.querySelector('c-settings[data-app=files] c-row').textContent.includes('fuse3')"),
         s("FilesInManagerBack", "__w.click('c-settings .to button', 'Files')", ".fs-list .fs-row"),
@@ -3682,7 +3721,7 @@ fn desktop() -> Vec<Step> {
         s("FriendsAway", "__w.menu('Settings')", "=document.querySelector('.settings c-sidenav') && !document.querySelector('.home-page')"),
         s("FriendsHomeTile", "__w.click('c-header .home')", "=document.querySelector('.home-page .app[data-key=friends] .count')?.textContent === '1'"),
         s("FriendsNotLive", "__w.world({ friendsLive: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=!document.querySelector('c-header .me .dot') && !document.querySelector('.home-page [data-key=friends]') && ![...document.querySelectorAll('c-header [role=menuitem]')].some((b) => b.textContent.startsWith('Friends'))"),
-        s("FriendsNotLiveSearch", "__w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.results .sect') && ![...document.querySelectorAll('.results h2')].some((h) => h.textContent === 'People') && !document.querySelector('.results').textContent.includes('Lindqvist')"),
+        s("FriendsNotLiveSearch", "__w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.results .empty') && ![...document.querySelectorAll('.results h2')].some((h) => h.textContent === 'People') && !document.querySelector('.results').textContent.includes('Lindqvist')"),
         s("FriendsNotLiveGames", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Games'), 300)", "=document.querySelector('.games-page .mine:not(.friends-servers) .server') && [...document.querySelectorAll('.friends-servers')].every((n) => n.hidden) && !document.querySelector('.games-page').innerText.includes('Friend')"),
         s("FriendsNotLiveServer", "__w.click('.games-page .server', 'midgard')", "=document.querySelector('.server-page .addmember') && document.querySelector('.show-friends').hidden && !document.querySelector('.server-page').innerText.includes('riend')"),
         s("FriendsNotLiveDocs", "__w.menu('Docs'); (() => { const go = () => (document.querySelector('.doc-page h1') ? __w.type('.doc-side input', 'add friends') : setTimeout(go, 50)); go(); })()", "=document.querySelector('.doc-results, .doc-list .empty') && !document.querySelector('.doc-found[data-page$=\"/friends\"]')"),
@@ -3693,8 +3732,8 @@ fn desktop() -> Vec<Step> {
         // from Home's tile, back where it was, and from Home's search: a friend by the name they
         // set, anybody else by their whole username and no part of it
         s("FriendsFromHome", "window.__tiles = [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join(); __w.click('.home-page .app', 'Friends')", "=window.__tiles === __w.homeWithout() && document.querySelector('.friends #friend-name') && document.querySelector('.friends .hint').textContent.startsWith('Your own username is ')"),
-        s("FriendsSearchPart", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'be'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const c = [...document.querySelectorAll('.results .sect')].find((x) => x.querySelector('h2').textContent === 'People'); const h = [...(c?.querySelectorAll('.hit') ?? [])]; return h.length === 1 && h[0].textContent.startsWith('Add a friend') && !c.querySelector('.empty'); })()"),
-        s("FriendsSearchAdd", "__w.click('.results .hit', 'Add a friend')", ".friends #friend-name"),
+        s("FriendsSearchPart", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'be'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const c = [...document.querySelectorAll('.results .sect')].find((x) => x.querySelector('h2').textContent === 'People'); return !c && document.querySelector('.results h1')?.textContent.includes('be'); })()"),
+        s("FriendsSearchAdd", "__w.type('c-header .search input', 'nobodyhere'); setTimeout(() => __w.click('.results .add-friend button', 'Add a friend'), 500)", ".friends #friend-name"),
         s("FriendsSearchName", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Ann Lindqvist') && h.textContent.includes('ann') && h.textContent.includes('Your friend'))"),
         s("FriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'ben'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Add as a friend'))"),
         s("FriendsSearchGo", "[...document.querySelectorAll('.results .hit')].find((h) => h.textContent.includes('Add as a friend')).click()", "=document.querySelector('.friends .looked-up .name')?.textContent === 'ben' && document.querySelector('#friend-name input').value === 'ben'"),
@@ -3851,7 +3890,7 @@ fn desktop() -> Vec<Step> {
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout('Git') ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         still("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'", "an app that is off has no screen: Home stays"),
         s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
-        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Games,People,Files,Photos' && document.querySelector('.results c-tabs [aria-selected=true]')?.textContent === 'david'"),
+        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Photos' && document.querySelector('.results c-tabs [aria-selected=true]')?.textContent === 'david'"),
         s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
         s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('.c-toast:last-child').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
         s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout() ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
@@ -5603,6 +5642,11 @@ fn phone() -> Vec<Step> {
     vec![
         // from wherever the section before it ended: inside a screen the arrow is the screen's own way back
         s("PhoneHome", "__w.world({ empty: false, needsPin: false }).then(() => import('./app.js')).then((m) => { m.go('home'); __w.click('c-header .home'); window.__homeAsked = true; })", "=window.__homeAsked && document.querySelector('.home-page .apps')"),
+        // one search on a phone: the field fills the bar, its chip in it; taken
+        // off, the same words everywhere
+        s("PhoneSearchChip", "__w.home('Photos'); setTimeout(() => __w.click('c-header .search-open'), 500)", "=document.querySelector('c-header .chip')?.textContent === 'Photos' && document.querySelector('c-header .chip').checkVisibility() && document.activeElement === document.querySelector('c-header .search input')"),
+        s("PhoneSearchAll", "__w.type('c-header .search input', 'lake'); __w.click('c-header .chip')", "=document.querySelectorAll('.results .shots img').length > 1 && document.querySelector('c-header .search input').checkVisibility() && document.querySelector('c-header .search input').value === 'lake' && document.documentElement.scrollWidth <= innerWidth"),
+        s("PhoneSearchLeft", "__w.click('c-header .home')", ".home-page .apps"),
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         // no folder pane there: an address by the menu, and back by the tab
         s("PhoneMailPick", "setTimeout(() => { __w.click('.phone-tabs c-iconbutton button'); setTimeout(() => __w.click('.c-menu button', 'shopping'), 400) }, 400)", "=document.querySelector('.list-head h1')?.checkVisibility() && document.querySelector('.list-head h1').textContent.startsWith('shopping.')"),
@@ -5790,7 +5834,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
-    ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${document.querySelector('.ph-count').textContent}, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && document.querySelector('.ph-count').textContent.replace(/\\D/g, '') === '3600' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
+    ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${window.__photos.count} photos, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && window.__photos.count === 3600 && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
     // a photo open again, as the steps after these find it
     ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
 ];
@@ -5815,7 +5859,9 @@ const MANY_OPEN: &str = r#"(async () => {
     await visit('trash', () => __w.click('.ph-nav button', 'Trash'));
     await visit('fromTrash', () => __w.click('.ph-nav button', 'Photos'));
     const s = q('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; await wait(1500);
-    q('.ph-tile').click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
+    // one on the screen: the first in the page stands over it, and back from
+    // that one the grid goes elsewhere, which is another thing to measure
+    [...document.querySelectorAll('.ph-tile')].find((t) => t.getBoundingClientRect().top >= s.getBoundingClientRect().top).click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
     await visit('fromPhoto', () => q('.ph-act[aria-label=Back]').click());
     out.kept = Math.round(q('.ph-scroll').scrollTop / q('.ph-scroll').scrollHeight * 100);
     // scrolled steadily for two seconds, at a reading and at a searching pace
@@ -6004,7 +6050,7 @@ const PINCHED: &str = "=(window.__note = window.__pinched) === '2.00 times, the 
 // the steps with a touchpad's pinch, and where on the page: on the photo, on
 // the bar over it
 #[cfg(target_os = "linux")]
-const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPinchBar", 640.0, 90.0)];
+const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPinchBar", 640.0, 30.0)];
 
 const CROP_MARKS: &str = r#"(async () => {
     window.__cropped = null;
@@ -6050,7 +6096,7 @@ const CROP_MARKS: &str = r#"(async () => {
 
 // the steps that show the photo editor's controls
 #[cfg(not(target_os = "android"))]
-const EDITOR: [&str; 14] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDial", "PhotoAdjust", "PhotoEditorBar", "PhotoFilters", "PhotoDropper", "PhotoMarkup", "PhotoMarkupMore", "PhotoMarkupTools", "PhotoColour", "PhotoTyping", "PhotoPicked"];
+const EDITOR: [&str; 15] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDial", "PhotoPerspective", "PhotoAdjust", "PhotoEditorBar", "PhotoFilters", "PhotoDropper", "PhotoMarkup", "PhotoMarkupMore", "PhotoMarkupTools", "PhotoColour", "PhotoTyping", "PhotoPicked"];
 
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
@@ -6214,14 +6260,14 @@ pub fn run(app: tauri::AppHandle) {
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
                 // three more for a Projects popup, and a small laptop's window
-                // for the photo editor
+                // and a common phone for the photo editor
                 #[cfg(not(target_os = "android"))]
                 let more: &[(u32, u32)] = if projects_popup(&st) {
                     &POPUP_SIZES
                 } else if matches!(st.name, "MusicWideHome" | "MusicWideRow" | "MusicWideRecord") {
                     &WIDE_SIZES
                 } else if !sizes.is_empty() && EDITOR.contains(&st.name) {
-                    &[(1280, 720)]
+                    &[(1280, 720), (412, 870)]
                 } else if st.name.starts_with("PhoneFriends") {
                     // the narrowest phones
                     &[(360, 740)]
@@ -6317,7 +6363,17 @@ fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) 
 // the newest month's photos: more as the walk's import brings them
 fn month_count(k: u32) -> u32 { let each = months_and_each().1; if k == 0 { each + IMPORTED.load(Ordering::SeqCst) } else { each } }
 fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
-    json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k) })).collect::<Vec<_>>())
+    json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k), "days": walk_days(month_count(k)) })).collect::<Vec<_>>())
+}
+// a month's photos in days of 1 to 24, the last day first
+fn walk_days(count: u32) -> Vec<(u32, u32)> {
+    let (mut left, mut out) = (count, Vec::new());
+    for day in (1..=28).rev() {
+        let n = if day == 1 { left } else { left.min(1 + (day * 7) % 24) };
+        if n > 0 { out.push((day, n)); }
+        left -= n;
+    }
+    out
 }
 fn walk_month_of(k: u32) -> u32 { 202512 - (k / 12) * 100 - (k % 12) }
 fn walk_glances() -> Result<(Vec<u8>, &'static str, bool), String> {
@@ -6356,10 +6412,14 @@ fn photos(action: &Value) -> Result<Value, String> {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
         "addedLater" => Ok(json!([])),
+        "exportLook" => Ok(json!({ "photos": 18_516, "bytes": 84_300_000_000u64, "people": true, "years": [2026, 2025, 2024], "albums": [{ "id": "a1", "name": "Hallstatt" }] })),
+        "exportPick" => Ok(json!({ "folder": "/home/ann/Documents" })),
+        what if what.starts_with("export") => Ok(json!({ "there": false, "running": false })),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
-            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
-                "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [] }))
+            Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": ["takeout-20260102T030405Z-001.zip", "takeout-20260102T030405Z-003.zip"], "own": [], "running": running, "total": if running { IMPORT_TOTAL } else { 0 },
+                "done": if running { IMPORTED.load(Ordering::SeqCst) } else { 0 }, "stage": if running { "Importing" } else { "" }, "failed": 0, "failures": [], "outcome": if running { Value::Null } else { json!({ "files": 19_030, "copies": 417, "elsewhere": 0, "left": 0, "lockedShown": 0, "came": 18_204, "already": 312, "albums": 41, "trash": 96, "partner": 0, "missing": ["takeout-20260102T030405Z-002.zip"],
+                    "broken": [["takeout-20260102T030405Z-003.zip", "not whole: download it again"]], "noFile": 2, "noFileNames": ["IMG_2071.JPG", "IMG_2072.JPG"], "bare": 7, "failed": 1, "failures": [["MVI_0007.MOV", "damaged: download it again"]], "again": true }) } }))
         }
         "open" if PHOTOS_OPEN_FAILS.load(Ordering::SeqCst) => Err("Photos is catching up with your other devices; try again in a moment".into()),
         "ahead" => {
@@ -6375,6 +6435,17 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
+        // the walk's own video, where a cut of it can begin (photos_trim.rs)
+        "trim" => {
+            let b = std::fs::read(std::env::var_os("WALK_VIDEO").ok_or("no such video")?).map_err(|e| e.to_string())?;
+            let film = commonty_photos_core::trim::Film::read(&mut |at, n| b.get(at as usize..at as usize + n).map(<[u8]>::to_vec).ok_or_else(|| "past its end".into()), b.len() as u64)?;
+            Ok(json!({ "duration": film.duration_ms(), "starts": film.starts() }))
+        }
+        // the editor's picture through its tools, and its looks, as the app answers them
+        what @ ("look" | "graph" | "auto") => WALK_LOOK.ask(what, &[0; 32], &serde_json::from_value(action["recipe"].clone()).unwrap_or_default(), action, || Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(walk_screen(commonty_photos_core::pack::Size::Screen))?, (6048, 4024))), || true),
+        "filters" if action["id"].is_null() => commonty_app_photos::photos_filters::general(action, &WALK_LOOKS),
+        "filters" => commonty_app_photos::photos_filters::of_photo(action, &WALK_LOOKS, (6048, 4024), || Ok(walk_screen(commonty_photos_core::pack::Size::Screen).clone()), &WalkSeen),
+        "crop" => commonty_app_photos::photos_crop::crop(action, &commonty_photos_render::Looked::new((6048, 4024), || photo(&format!("walk/s/{}", action["id"].as_str().unwrap_or(""))).map(|p| p.0))),
         // the account's colours, as photos-store answers them: the saved ones
         // are kept, so they are there in an editor opened again
         c if c.starts_with("colour") => {
@@ -6384,11 +6455,11 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "recent": if c == "colourUsed" { vec![&action["color"]] } else { vec![] }, "saved": *saved }))
         }
         // the editor's save, kept for the export below
-        "edit" => {
+        "edit" | "copy" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
             let mut at = SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner());
             if at.0 { at.1 = Some((action["id"].as_str().unwrap_or("").into(), at.1.as_ref().map_or(1, |e| e.1 + 1), serde_json::from_value(action["recipe"].clone()).unwrap_or_default())); }
-            Ok(json!({ "ok": true, "edit": at.1.as_ref().map(|e| e.1) }))
+            Ok(json!({ "ok": true, "id": action["id"], "edit": at.1.as_ref().map(|e| e.1) }))
         }
         "walkTextExport" => text_export(action),
         // how far from grey the picture at an address is: the page may not
@@ -6410,7 +6481,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
-        "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "ok": true })) }
+        "many" if action["what"] == "restore" => { HIDDEN_IN_TRASH.store(false, Ordering::SeqCst); Ok(json!({ "changed": action["ids"], "undo": "1" })) }
         "open" | "month" if action["view"] == "hiddenTrash" => {
             let there = if HIDDEN_IN_TRASH.load(Ordering::SeqCst) { json!([walk_month(202512)[0]]) } else { json!([]) };
             if action["do"] == "month" { return Ok(there); }
@@ -6457,12 +6528,35 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkPhoneBackup" => { *PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner()) = action["view"].clone(); Ok(json!({ "ok": true })) }
         "backupSet" => {
             let mut b = PHONE_BACKUP.lock().unwrap_or_else(|e| e.into_inner());
+            // a switch answered after the walk was a computer again changes nothing:
+            // the page asked for its folders without end
+            if b.is_null() { return Ok(json!({ "ok": true })); }
             for k in ["on", "wifi", "charging"] { if let Some(v) = action[k].as_bool() { b[k] = json!(v); } }
             if let (Some(at), Some(chosen)) = (action["at"].as_u64(), action["chosen"].as_bool()) {
                 for f in b["folders"].as_array_mut().into_iter().flatten() { if f["at"] == at { f["on"] = json!(chosen); } }
             }
             Ok(b.clone())
         }
+        // memories, on the walk's own steps alone: a row would move the grid
+        // that the others measure
+        "walkMemories" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = if action["on"] == true { vec!["Lisbon", "2 years ago"] } else { vec![] }; Ok(json!({ "ok": true })) }
+        "memories" => {
+            let there = MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            Ok(json!(there.iter().enumerate().map(|(n, title)| json!({ "key": title, "kind": if n == 0 { "trips" } else { "onThisDay" }, "title": title, "under": "9 to 16 August 2025", "days": "9 to 16 August 2025", "from": "2025-08-09", "to": "2025-08-16", "seen": false,
+                "place": { "lat": 38.7, "lon": -9.1, "km": 9, "name": "Lisbon" }, "photos": (0..5).map(|i| json!({ "id": photo_id(202512, n as u32 * 5 + i) })).collect::<Vec<_>>() })).collect::<Vec<_>>()))
+        }
+        "memoryVideoState" => Ok(json!({ "can": true, "running": false, "done": 0, "total": 0, "made": null, "failed": null })),
+        "memorySeen" => Ok(json!({ "ok": true })),
+        "memoryAway" => { MEMORIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| *t != "Lisbon"); Ok(json!({ "key": "place" })) }
+        "memoryBack" => { *MEMORIES.lock().unwrap_or_else(|e| e.into_inner()) = vec![]; Ok(json!([])) }
+        "memoriesAway" => { let there = MEMORIES.lock().unwrap_or_else(|e| e.into_inner()); Ok(if there.len() == 1 { json!([{ "key": "place", "name": "Lisbon" }]) } else { json!([]) }) }
+        // every line there will be, whether it is built or not
+        "switches" | "switch" => {
+            let mut off = SWITCHED_OFF.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(key) = action["key"].as_str() { off.retain(|k| k != key); if action["on"] == false { off.push(key.into()); } }
+            Ok(json!(commonty_photos_store::switches::SWITCHES.iter().map(|s| json!({ "key": s.key, "name": s.name, "of": s.of, "on": !off.iter().any(|k| k == s.key) })).collect::<Vec<_>>()))
+        }
+        "dayTowns" => Ok(json!([[202512, 28, "Bar Harbor"], [202512, 20, "Boston"]])),
         "trashKept" => Ok(json!({ "days": TRASH_DAYS.load(Ordering::SeqCst) })),
         "trashDays" => { TRASH_DAYS.store(action["days"].as_u64().unwrap_or(0), Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "albums" => {
@@ -6557,6 +6651,9 @@ fn walk_album(what: &str, action: &Value) -> Result<Value, String> {
 }
 // the phone's backup as the page is given it, null for a computer
 static PHONE_BACKUP: Mutex<Value> = Mutex::new(Value::Null);
+// the memories there are, by their titles
+static MEMORIES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+static SWITCHED_OFF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static TRASH_DAYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90);
 const NO_TILES: u32 = 120;
 // an opening of its own while it lasts: no picture the window decoded
@@ -6580,6 +6677,16 @@ impl commonty_photos_store::Blobs for MemBlobs {
         Ok(self.0.lock().unwrap_or_else(|e| e.into_inner()).range(prefix.to_string()..).take_while(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// the person's own looks, and the editor's picture drawn last
+static WALK_LOOKS: MemBlobs = MemBlobs(Mutex::new(std::collections::BTreeMap::new()));
+static WALK_LOOK: std::sync::LazyLock<commonty_app_photos::photos_look::Looks> = std::sync::LazyLock::new(Default::default);
+struct WalkSeen;
+impl commonty_photos_render::ask::Seen for WalkSeen {
+    fn picture(&self) -> Result<&commonty_photos_render::RgbImage, String> { Err("no such photo".into()) }
+    fn look(&self, name: &str) -> Result<commonty_photos_core::recipe::Recipe, String> { commonty_photos_store::looks::read(&WALK_LOOKS).find(name).map(|l| l.edit()) }
+    fn other(&self, id: &str) -> Result<commonty_photos_render::RgbImage, String> { commonty_photos_render::source(&photo(&format!("walk/g/{id}"))?.0) }
 }
 
 fn walk_arrive() {
@@ -6609,7 +6716,7 @@ fn walk_import(on: bool) {
             // a fresh library every so often: the walk keeps no 100 GB
             let dir = std::env::temp_dir().join(format!("walk-import-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let Ok(mut lib) = commonty_photos_store::Photos::open(&dir, [7; 32], [9; 32]) else { return };
+            let Ok(mut lib) = commonty_photos_store::facts::Facts::alone(&dir.join("records")).and_then(|f| commonty_photos_store::Photos::open(&dir, [7; 32], [9; 32], f)) else { return };
             let blobs = MemBlobs::default();
             for k in 0..40 {
                 if !IMPORTING.load(Ordering::SeqCst) { break; }
@@ -6689,7 +6796,7 @@ fn text_export(action: &Value) -> Result<Value, String> {
 
 // The walk's shared album (photos_albums.rs, made up): the family's, with
 // photos Lingyun and David added; Ravi may be asked in
-struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str> }
+struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str>, talk: Vec<Value>, liked: Vec<String> }
 // the album, and the family's library
 static SHARED_WALK: Mutex<Option<[SharedWalk; 2]>> = Mutex::new(None);
 const WALK_FAMILY: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
@@ -6700,6 +6807,8 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     let [album, library] = g.get_or_insert_with(|| [900, 960].map(|from| SharedWalk {
         entries: (0..60).map(|i| (photo_id(202507, from + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
+        talk: vec![json!({ "on": photo_id(202507, from), "id": "1".repeat(32), "by": "02".repeat(32), "name": "lingyun", "text": "The best day", "at": 1_752_000_000, "edited": false, "mine": false, "remove": true, "waiting": false })],
+        liked: vec![],
     }));
     let w = if family { library } else { album };
     let (name, every) = if family { ("ourfamily", 60 * 3600) } else { ("Lake house 2025", 3600) };
@@ -6724,8 +6833,6 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         "sharedFamily" => Ok(json!({ "album": WALK_FAMILY, "view": view(w) })),
         "sharedOpen" | "sharedSync" | "sharedNew" | "sharedFamilySync" => Ok(view(w)),
         "sharedAdd" => {
-            // one of them has a blur: asked first, as the device does
-            if action["whole"] != true { return Ok(json!({ "blurred": 1 })); }
             for id in ids().into_iter().rev() { w.entries.insert(0, (id, "You")); }
             Ok(view(w))
         }
@@ -6737,6 +6844,36 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         "sharedMembers" => Ok(members(w)),
         "sharedInvite" => { w.ravi = Some(if action["rung"] == "write" { "write" } else { "read" }); Ok(members(w)) }
         "sharedUninvite" => { w.ravi = None; Ok(members(w)) }
+        "sharedTalk" | "sharedTalkDo" => {
+            let on = action["on"].as_str().unwrap_or_default();
+            match action["act"].as_str() {
+                Some("like") => { w.liked.retain(|x| x != on); if action["yes"] == true { w.liked.push(on.into()); } }
+                Some("say") => { let id = format!("{:032x}", w.talk.len() + 2); w.talk.push(json!({ "on": on, "id": id, "by": "01".repeat(32), "name": "You", "text": action["text"], "at": 1_764_000_000, "edited": false, "mine": true, "remove": true, "waiting": false })); }
+                Some("change") => for l in w.talk.iter_mut().filter(|l| l["id"] == action["id"]) { l["text"] = action["text"].clone(); l["edited"] = json!(true); },
+                Some(_) => w.talk.retain(|l| l["id"] != action["id"]),
+                None => {}
+            }
+            let liked = w.liked.iter().any(|x| x == on);
+            Ok(json!({ "likes": if liked { json!(["You"]) } else { json!([]) }, "liked": liked, "say": true, "unsaid": 0, "lines": w.talk.iter().filter(|l| l["on"] == on).collect::<Vec<_>>() }))
+        }
+        "sharedNews" => Ok(json!({ "on": true })),
+        "sharedNewsSet" => Ok(json!({ "on": action["on"] == true })),
+        "sharedGiving" | "sharedGivingSet" => Ok(json!({ "on": action["on"] == true, "since": action["since"], "albums": action["albums"].as_array().cloned().unwrap_or_default() })),
+        "sharedGivingWould" => Ok(json!({ "count": 3, "edited": 1 })),
+        "sharedDetails" => Ok(json!({ "camera": "NIKON Z 6", "bytes": 4_200_000, "shot": { "aperture": 6.3 } })),
+        "sharedDeep" => Err("no original in the walk".into()),
+        "sharedDeepDone" => Ok(json!({ "ok": true })),
+        "sharedSave" => Ok(json!({ "id": action["id"], "trashed": false })),
+        "sharedFresh" => Ok(json!({ "first": false, "photos": [], "comments": [], "marks": [] })),
+        "sharedLooked" => Ok(json!({ "ok": true })),
+        "sharedTalkCounts" => {
+            let mut all = serde_json::Map::new();
+            for (on, i) in w.liked.iter().map(|x| (x.clone(), 0)).chain(w.talk.iter().map(|l| (l["on"].as_str().unwrap_or_default().to_string(), 1))) {
+                let n = all.entry(on).or_insert_with(|| json!([0, 0]));
+                n[i] = json!(n[i].as_u64().unwrap_or(0) + 1);
+            }
+            Ok(Value::Object(all))
+        }
         _ => Err("not a Photos request".into()),
     }
 }
@@ -6916,6 +7053,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         }
         // a view's photos in 16 colours each, as photos_glance.rs gives them
         "gl" => walk_glances(),
+        "l" => rest.split('/').next().and_then(|n| WALK_LOOK.file(&[0; 32], n.parse().ok()?)).map(|f| (f.to_vec(), "image/bmp", false)).ok_or_else(|| "no such picture".into()),
         // a screen of tiles as one small picture, as photos.rs makes it
         "gs" => {
             let tiles: Vec<_> = rest.split('-').map(|id| photo(&format!("/walk/g/{id}")).ok().map(|t| t.0)).collect();
@@ -6963,6 +7101,13 @@ mod sections {
 
     // an app the build lists has steps of its own, and no app is walked that
     // the build does not list; Backups is a page of the account menu, not an app
+    #[test]
+    fn a_phones_switch_that_comes_late_leaves_the_computers_folders() {
+        photos(&json!({ "do": "walkPhoneBackup", "view": null })).unwrap();
+        photos(&json!({ "do": "backupSet", "at": 0, "chosen": true })).unwrap();
+        assert_eq!(photos(&json!({ "do": "backupView" })).unwrap()["folders"][0]["name"], "Camera");
+    }
+
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
         let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "home", "settings", "org", "backups"].contains(s)).collect();

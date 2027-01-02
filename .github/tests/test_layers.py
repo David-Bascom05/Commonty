@@ -120,6 +120,7 @@ KEEPS = {
     "app/photos/src/photos_backup.rs": (["KEEPING", "ONE"], "no: turns, and nothing in them"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_export.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["ALL", "W"], "no: the world map built into the app, and the towns it names"),
     "core/passwords/src/recent.rs": (["CHANGING"], "no: a turn, and nothing in it"),
@@ -150,6 +151,9 @@ KEEPS = {
     "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
+    "core/photos/collage/src/size.rs": (["ALL"], "no: public data built into the app, the sizes a page can have"),
+    "core/photos/collage/src/template.rs": (["ALL"], "no: public data built into the app, the templates"),
+    "core/photos/pieces/src/set.rs": (["ALL"], "no: public data built into the app, the drawn stickers"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
@@ -165,7 +169,7 @@ KEEPS = {
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
-NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/speed.rs", "/livecheck.rs", "/preview.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
 
 
 class Threads(unittest.TestCase):
@@ -239,10 +243,11 @@ WRITES = {
     "core/git/keys/src/server.rs": (6, 0, "no: one fetch or push, until git is answered"),
     "core/git/remote/src/about.rs": (2, 0, "no: a repository's languages, counted from it"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (1, 10, "no: a photo saved where the person picked; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos.rs": (1, 12, "no: a photo saved where the person picked; an original let go or put back, which the next daily pass does again; an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos_export.rs": (3, 0, "no: the zips, in the folder the person picked; what is in them is in the library"),
     "app/photos/src/photos_filing.rs": (0, 1, "no: which of a phone's uploads are in the library; without it they are looked at again"),
     "app/photos/src/photos_locked.rs": (2, 1, "no: a lock file, and how far a locked phone's backup is: its photos stay on the phone; which uploads were given up is told again"),
-    "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
+    "app/photos/src/photos_albums.rs": (0, 5, "no: a shared album points at its adder's own copy; one only asks for this device's key; a collage made in one is in the window until storage has it, and refused and told if not"),
     "app/movies/src/movies.rs": (1, 6, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
     "app/passwords/src/folders.rs": (2, 3, "no: the form holds what is typed until the folder has it, and its sealed draft (core/passwords/src/draft.rs) over a lock; the file: a copy of what was read"),
     "app/passwords/src/passwords.rs": (1, 4, "no: an attachment brought back from the storage's own history; an import, or a large attachment, is still at its source until storage has it, and files let go; the file: made from the keys"),

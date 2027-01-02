@@ -615,9 +615,12 @@ import Passwords
 #print axioms Control.Claim.no_secret_no_claim
 #print axioms Control.Claim.bound_only_that_box
 #print axioms Control.Claim.pending_is_the_holders
-#print axioms Photos.Devices.written_before_seen
-#print axioms Photos.Devices.seen_by_the_freer
-#print axioms Photos.Devices.never_freed_while_referred
+#print axioms Photos.Devices.order_is_nothing
+#print axioms Photos.Devices.putting_back_wins
+#print axioms Photos.Devices.freed_only_unwanted
+#print axioms Photos.Devices.never_lost
+#print axioms Photos.Devices.comes_back
+#print axioms Photos.Devices.settled_none_unaware
 
 #print axioms Compute.Placement.mine_only_stays_home
 #print axioms Compute.Placement.others_genuine_and_willing

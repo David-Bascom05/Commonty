@@ -961,15 +961,19 @@ fingerprint collision keeps both (`upload_new_good`); entries leaving Trash take
 another's (`purge_good`); bytes are freed only when no entry refers to them, counted from the
 entries (`free_good`), and freeing stopped after any number of keys keeps the rest
 (`frees_good`). So any run of uploads, purges and frees leaves every remaining entry its own
-original (`step_good`, `never_loses`). The rules are `Library::place`, `add`, `purge` and
-`unreferenced` in `core/photos/core/src/library.rs`.
+original (`step_good`, `never_loses`). The rules are `Library::place` and `add` in
+`core/photos/core/src/library.rs`, and `originals` in `core/photos/store/src/facts.rs`.
 
-Several devices with stale views (`Photos/Devices.lean`): a device writes an entry referring to
-an original only while it sees no freeing mark on it, and its view is at most `lag` old, so such
-an entry was written less than `lag` after the mark (`written_before_seen`). The freeing pass
-re-reads storage and frees only `grace` after the mark; with `grace` at least twice `lag` it
-sees every such entry (`seen_by_the_freer`), so no original any entry refers to is freed
-(`never_freed_while_referred`). The code uses LAG one day and GRACE seven.
+Several devices (`Photos/Devices.lean`; photos-records.md, When an original may go): keeping a
+photo is an adding of its own, and a deletion for good takes the addings it knew of. So
+devices that heard the same agree in whatever order it came (`order_is_nothing`), and a putting
+back that no deletion knew of keeps the photo (`putting_back_wins`). A pass frees a file only
+by all that was sent, into storage's history: it goes only while nothing sent wants the photo
+(`freed_only_unwanted`), its bytes are there or in the history after any run (`never_lost`), and
+one wanted by a device that was away has its file again after one putting back (`comes_back`).
+Once every device agreed after it knew of the deletion, no wish made without knowing of it is
+unheard (`settled_none_unaware`): the history's old version may go only then. No clock is in
+it; that the code is this model is what `core/photos/store/tests/model.rs` tests.
 
 ## Movies: who sees a library, private progress, converting boxes (`Movies/`; movies.md)
 

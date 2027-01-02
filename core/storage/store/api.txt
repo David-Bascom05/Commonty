@@ -32,6 +32,7 @@ crate: pub mod dropped
 crate: pub mod erasure
 crate: pub mod folder
 crate: pub mod health
+crate: pub mod held
 crate: pub mod homes
 crate: pub mod inbox
 crate: pub mod keeps
@@ -742,7 +743,7 @@ crate::client: impl Client :: pub fn sync_take(&mut self) -> Result<Taken, Error
 crate::client: impl Client :: pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error>
 crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
-crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
+crate::client: impl Client :: pub fn thin_history(&mut self, heard: bool) -> Result<usize, Error>
 crate::client: impl Client :: pub fn turn(&self) -> Turn
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
@@ -1080,6 +1081,7 @@ crate::client::missing: pub struct Resend
 crate::client::plan: #[derive(Default)] pub struct Plans
 crate::client::plan: impl Client
 crate::client::plan: impl Client :: pub fn plan(&self, name: &str) -> Result<Arc<FilePlan>, Error>
+crate::client::plan: impl Client :: pub fn plan_version(&self, path: &str, version: crate::VersionId) -> Result<Arc<FilePlan>, Error>
 crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Plans
 crate::client::plan: impl Drop for Ctx
 crate::client::plan: impl Drop for FilePlan
@@ -1323,6 +1325,13 @@ crate::health: impl Health :: pub fn history_percent(&self) -> u64
 crate::health: impl Health :: pub fn sign(&mut self, by: &dyn KeySigner)
 crate::health: impl Health :: pub fn valid(&self, signers: &Signers) -> bool
 crate::health: pub const HEALTH: &str
+crate::held: impl<K> Look<K>
+crate::held: impl<K> Look<K> :: pub fn goes(self, heard: bool) -> BTreeSet<K>
+crate::held: pub fn look<K: Ord + Clone>(before: &BTreeMap<K, Watch>, deleted: &BTreeMap<K, u64>, now: u64) -> Look<K>
+crate::held: pub struct Look<K>
+crate::held: pub struct Look<K> :: pub news: bool
+crate::held: pub struct Look<K> :: pub watched: BTreeMap<K, Watch>
+crate::held: pub use commonty_storage_core::waiting::
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Same
 crate::homes: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Saw

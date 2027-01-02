@@ -51,5 +51,20 @@ jobs:
         env:
           RUN: ${{ github.run_number }}
         run: STORE_SEEDS=12000 STORE_FROM=$((RUN * 1000000)) cargo test --release --locked -p commonty-records-store --test histories
+      - name: Processes killed, threads, damaged files, changing keys
+        run: KILL_ROUNDS=3000 THREAD_ROUNDS=1000 DAMAGE_SEEDS=200000 KEY_SEEDS=20000 cargo test --release --locked -p commonty-records-store --test killed --test damage --test changing
+      - name: One call to a box goes wrong, each in turn, and pairs of them
+        run: |
+          FAULT_STEP=1 cargo test --release --locked -p commonty-records-store --test one_fault
+          FAULT_PAIRS=5000 cargo test --release --locked -p commonty-records-store --test one_fault
+      - name: Others act in the middle of a sync
+        run: BETWEEN_FROM=$((GITHUB_RUN_NUMBER * 100000)) BETWEEN_SEEDS=20000 cargo test --release --locked -p commonty-records-store --test between
+      - name: Boxes that go wrong, and each sync to the disk that fails
+        env:
+          RUN: ${{ github.run_number }}
+        run: BOX_SEEDS=4000 BOX_FROM=$((RUN * 1000000)) SYNC_FROM=0 SYNC_EVERY=1 cargo test --release --locked -p commonty-records-store --test boxes --test power
+      # all that three devices can do in five steps: about 10 minutes
+      - name: Every short history
+        run: EVERY_STEPS=5 cargo test --release --locked -p commonty-records-sim --test every
       - name: Hostile bytes into every decoder
         run: RECORDS_FUZZ=5000000 cargo test --release --locked -p commonty-records --test hostile

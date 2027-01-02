@@ -27,7 +27,7 @@ fn photos_app(view: &str) -> Photos {
         let mut it = item(name, taken, n as u8 + 1);
         it.hidden = name == "secret.jpg";
         ids.push(it.id);
-        lib.items.insert(hex_of(&it.id), it);
+        lib.items.insert(it);
     }
     lib.albums.insert("alb1".into(), Album { name: "Lisbon 2026".into(), items: ids.clone(), created: 5, other: Default::default() });
     let names: Vec<String> = ids.iter().map(hex_of).collect();

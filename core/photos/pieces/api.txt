@@ -1,0 +1,100 @@
+# commonty-photos-pieces: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub h: f32
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub turn: f32
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub w: f32
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub x: f32
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub y: f32
+crate: #[derive(Clone, Debug, PartialEq)] pub enum What
+crate: #[derive(Clone, Debug, PartialEq)] pub enum What :: Month(Month)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum What :: Newer(Map<String, Value>)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum What :: Sticker(Sticker)
+crate: #[derive(Clone, Debug, PartialEq)] pub enum What :: Words(Words)
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub at: Place
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub by: Option<String>
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub locked: bool
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub mirror: bool
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub opacity: f32
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub what: What
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Piece :: pub z: f32
+crate: impl Kept for Bare
+crate: impl Piece
+crate: impl Piece :: pub fn check(&self) -> Result<(), String>
+crate: impl Piece :: pub fn draw(&self, side: f32, kept: &dyn Kept) -> Result<Drawn, String>
+crate: impl Place
+crate: impl Place :: pub fn check(&self) -> Result<(), String>
+crate: impl Serialize for Piece
+crate: impl Shelf for Bare
+crate: impl<'de> Deserialize<'de> for Piece
+crate: pub fn colour(c: &str) -> Option<[u8; 4]>
+crate: pub fn put(img: &mut RgbImage, d: &Drawn, x: f32, y: f32)
+crate: pub struct Bare
+crate: pub trait Kept: Shelf
+crate: pub trait Kept: Shelf :: fn sticker(&self, of: &str) -> Option<Arc<[u8]>>
+crate: pub use commonty_fonts::
+crate: pub use month::Month
+crate: pub use own::
+crate: pub use set::
+crate: pub use sticker::Sticker
+crate: pub use words::
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub accent: Option<String>
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub color: String
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub first: u8
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub font: String
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub month: u8
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub other: serde_json::Map<String, serde_json::Value>
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub weight: u16
+crate::month: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Month :: pub year: i32
+crate::month: impl Month
+crate::month: impl Month :: pub fn check(&self) -> Result<(), String>
+crate::month: impl Month :: pub fn height(&self) -> f32
+crate::own: pub const MOST_SIDE: u32
+crate::own: pub fn check(bytes: &[u8]) -> Result<RgbaImage, String>
+crate::set: impl Shape
+crate::set: pub fn names() -> impl Iterator<Item = &'static str>
+crate::set: pub fn sets() -> &'static[Shape]
+crate::set: pub struct Shape
+crate::set: pub struct Shape :: pub name: String
+crate::set: pub struct Shape :: pub set: String
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker :: pub of: String
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker :: pub other: serde_json::Map<String, serde_json::Value>
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker :: pub outline: Option<Outline>
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker :: pub shadow: bool
+crate::sticker: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Sticker :: pub tall: f32
+crate::sticker: impl Sticker
+crate::sticker: impl Sticker :: pub fn check(&self) -> Result<(), String>
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Outline
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Outline :: pub color: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Outline :: pub width: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shadow
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shadow :: pub color: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shadow :: pub soft: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shadow :: pub x: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Shadow :: pub y: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Under
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Under :: pub color: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Under :: pub more: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Under :: pub round: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub align: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub color: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub curve: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub fit: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub font: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub line: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub other: serde_json::Map<String, serde_json::Value>
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub outline: Option<Outline>
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub shadow: Option<Shadow>
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub size: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub spacing: f32
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub text: String
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub under: Option<Under>
+crate::words: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Words :: pub weight: u16
+crate::words: impl Default for Words
+crate::words: impl Words
+crate::words: impl Words :: pub fn box_of(&self, shelf: &dyn Shelf) -> Result<(f32, f32), String>
+crate::words: impl Words :: pub fn check(&self) -> Result<(), String>

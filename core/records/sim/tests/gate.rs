@@ -53,3 +53,16 @@ fn with_faults() {
 fn with_removals_and_faults() {
     seeds(Config::default(), 1000);
 }
+
+/// Disks that fail and go on, and deleted records put back
+#[test]
+fn with_failing_disks_and_restores() {
+    seeds(Config { errors: true, restores: true, ..Config::default() }, 600);
+}
+
+/// One member that keeps to no rule. Each lie found has a test of its own too
+/// (rules.rs)
+#[test]
+fn with_a_hostile_member() {
+    seeds(Config { hostile: true, known: true, errors: true, ..Config::default() }, 200);
+}
