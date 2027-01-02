@@ -9,10 +9,10 @@
 /* a page has the foot of the window for something of its own */
 :root.monty-away { --corner-w: 0px; --corner-h: 0px; }
 :root.monty-away #monty > :is(.m-btn, .m-arrow) { display: none; }
-/* or a phone's page has its sections there, and him under More (kit/sidenav.js) */
+/* or is photos down to its foot, on a phone: he is in Photos' list there (photos.js) */
 @media (max-width: 720px) {
-  :root.foot-nav { --corner-w: 0px; --corner-h: var(--foot-h); }
-  :root.foot-nav #monty > :is(.m-btn, .m-arrow) { display: none; }
+  :root:has(.ph-nav) { --corner-w: 0px; --corner-h: env(safe-area-inset-bottom, 0px); }
+  :root:has(.ph-nav) #monty > :is(.m-btn, .m-arrow) { display: none; }
 }
 
 /* the ends of pages and lists: room to scroll the last row clear of him. A
