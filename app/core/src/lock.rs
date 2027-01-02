@@ -121,9 +121,10 @@ impl Lock {
 pub const OFF_SCREEN_MOST: u64 = 30 * 60;
 
 /// An iPhone stops an app about 30 s after it leaves the screen, its memory
-/// kept as it was: it is locked before that, and not at once, so that a look
-/// at another app costs no Face ID
-pub const OFF_SCREEN_MOST_IPHONE: u64 = 20;
+/// kept as it was, and its page after about 15, from when the app runs slowly
+/// too: it is locked before both, while the page can still hand over what was
+/// typed last. Not at once, so that a look at another app costs no Face ID
+pub const OFF_SCREEN_MOST_IPHONE: u64 = 10;
 
 /// On a phone, each second: the phone locked (or its screen went off, or it
 /// could not say) locks the app at once; off the screen longer than
@@ -192,8 +193,8 @@ mod tests {
         // an iPhone's shorter while
         let mut o = OffScreen::default();
         assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 200), None);
-        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 219), None);
-        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 220), Some(Why::Idle));
+        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 209), None);
+        assert_eq!(o.check_within(OFF_SCREEN_MOST_IPHONE, false, false, 210), Some(Why::Idle));
         // the clock going back
         let mut o = OffScreen::default();
         o.check(false, false, 1000);

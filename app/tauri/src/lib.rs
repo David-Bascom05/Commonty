@@ -718,9 +718,12 @@ pub fn run() {
                                 leaving::lock(&handle, why);
                                 eprintln!("lock: {why:?}, done in {} ms", began.elapsed().as_millis());
                             }
-                        } else {
+                        }
+                        // at once, not a second later: iOS runs an app off the
+                        // screen so slowly that the second can be its last
+                        if !device.is_unlocked() {
                             off = Default::default();
-                            if !front {
+                            if !commonty_app_device::ios::in_front() {
                                 commonty_app_device::ios::rest();
                             }
                         }
