@@ -102,6 +102,9 @@ for (const [width, height] of [[390, 844], [1100, 800]]) {
   // on a phone the results' own field is there without a press
   await go("search", { query: "lake" });
   hold(await p.run("__field().checkVisibility() && document.querySelector('c-header .home').checkVisibility()"), `the field and the way Home are there${at}`);
+  // and the button of the spaces does not lie on it
+  await p.run("document.querySelector('c-header').update({ spaces: { list: [{ id: null, title: 'ann', kind: 'own', colour: 'green' }, { id: 'f', title: 'ourfamily', kind: 'family', colour: 'navy' }], current: null } })");
+  hold(await p.run("(() => { const r = document.querySelector('c-header .search').getBoundingClientRect(); return [0.1, 0.5, 0.9].every((x) => document.querySelector('c-header .search').contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2))); })()"), `the field is free of the spaces${at}`);
 
   // narrowed by what an app offers, and by two apps; the last is taken first
   await go("search", { query: "lake" });
