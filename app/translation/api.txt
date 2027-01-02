@@ -34,6 +34,7 @@ crate: pub trait Host: Send + Sync :: fn free(&self) -> Option<u64>
 crate: pub trait Host: Send + Sync :: fn language(&self) -> String
 crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Fresh, Error> + Send + Sync>
+crate: pub use host::pack
 crate::computer: impl Computer
 crate::computer: impl Translator for Computer
 crate::computer: pub fn open(folder: &Path, file: &File) -> Result<Fresh, Error>
@@ -79,6 +80,7 @@ crate::files: pub struct Fetch<'a> :: pub got: &'a AtomicU64
 crate::files: pub struct Fetch<'a> :: pub manifest: &'a Manifest
 crate::files: pub struct Fetch<'a> :: pub metered: &'a dyn Fn() -> bool
 crate::host: impl Host for Here
+crate::host: pub fn pack(memory: Option<u64>) -> Option<Pack>
 crate::host: pub fn this_device(device: &Device) -> Translation
 crate::one: #[derive(Default)] pub struct One
 crate::one: impl From<Engine> for Fresh

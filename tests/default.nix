@@ -1216,6 +1216,13 @@ in
     cat log
     mv log $out
   '';
+  # Translate as every app has it, in a real Chromium, on a desktop and a phone
+  # (tests/window/translate.mjs)
+  translate-window = inBrowser "translate-window" [ ] ''
+    node ${./window}/translate.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # the browser extension in a real Chromium, a small set of its tests in four
   # browsers side by side, in a real Firefox (firefox.mjs), and its finder on every form of ours: under two
   # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so

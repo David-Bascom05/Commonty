@@ -60,6 +60,7 @@ const allowed = new Set([
   "files",
   "tv",
   "translate",
+  "translation",
   "here",
 ]);
 // Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the

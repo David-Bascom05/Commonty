@@ -275,6 +275,25 @@ knows no app.
 - **The files for text** are `translate.gguf` alone, 1.0 GB, the same file in the
   same place as the Translate app's, fetched by the same code. A program that
   asks before they are here is told so: it begins no download.
+- **On the screen** there is one action, `app/web/kit/translate.js`, used by
+  Mail, Pages and an open file. A screen hands it `invoke` once
+  (`const words = translating(invoke)`), and asks `words.ready()` when it opens:
+
+  | Call | What it does |
+  | --- | --- |
+  | `words.item(() => node, { text })` | a menu's item, "Translate" or "Show original", or null where this device can't |
+  | `words.node(node, { text, onclose })` | the translation in `node`'s place; again: the original. `text` where the words can't be read from it (a drawn mail's frame) |
+  | `words.lines(lines, { draw, onclose })` | gives `{ bar, close }`. `draw(out, done)` has one translation for each line, `""` where there is none yet; `bar` is put on the page |
+
+  `node` is never changed: a copy with the translation stands before it, without
+  its ids, its fields and its buttons, and is taken away again. Only what is
+  selected is translated, where something in it is. A bar says from which
+  language and into which, both to be changed there, and has "Show original";
+  for the files it says how far they are, and why it stopped if it did.
+  Headings, lists and tables stay so; bold within a sentence is lost; code stays
+  as it is. A mail's subject is not translated yet.
+- **The person's language** is one setting, Settings, This device, Translate
+  into. It is kept on this device and is English until changed.
 - **Which devices.** A computer with 6 GB of memory: the engine was measured at
   1.9 GB while it works, half of it the file itself. A phone as for a talk, 11 GB.
 
@@ -293,6 +312,8 @@ Threats of its own, beside those below:
 | A swapped or damaged model | HTTPS only; size and sha256 before the file takes its name | `a_file_that_is_not_the_right_one_is_never_run` |
 | Two engines at once fill the memory | One slot; the old one is let go before the next is read | `a_talks_engine_takes_the_place_of_the_texts_and_there_are_never_two`, `the_memory_is_given_back_when_nobody_asked_for_a_while` |
 | A picture's lines shown at each other's places | As many lines come back as went in, whatever the model writes | `a_list_of_lines_has_one_translation_for_each`, `typed::tests::as_many_lines_come_out_as_went_in` |
+| Markup in a translation runs in the page | It is set as text, never as HTML | `tests/window/translate.mjs`, "no mark-up in a translation is drawn or runs" |
+| A translation saved in the original's place | The original is not touched, and the copy has no field and no button | the same, "nothing is saved, and its words go", "and is as it was" |
 | A program makes the device fetch a gigabyte | Only a person's press fetches | `the_first_press_fetches_the_files_once_for_all_and_then_translates` |
 
 ## On the phone
