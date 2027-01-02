@@ -298,6 +298,11 @@ MAY = {
         ASKED: "delete_folder delete_grant delete_send put_joined",
         OWN: "add_attachment_record",
     },
+    "core/photos/store/src/copies.rs": {
+        "the pictures of a copy whose entry could not be written: nothing names them": "copy",
+        # (it takes the mark away, never the file: the error is a file kept too long)
+        "a mark that a stored original may go, once the entry that names it was written or read": "one_file write_out",
+    },
     "core/photos/store/src/library.rs": {
         ASKED: "album",
         OWN: "write_packs",
