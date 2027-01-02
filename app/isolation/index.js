@@ -61,6 +61,7 @@ const allowed = new Set([
   "files",
   "tv",
   "translate",
+  "reading",
   "translation",
   "here",
 ]);

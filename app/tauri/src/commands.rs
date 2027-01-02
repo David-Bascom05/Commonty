@@ -1525,6 +1525,18 @@ pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_j
     device.backups(&app, &action)
 })}
 
+/// Reading the text in an open picture, for every app (app/reading)
+#[tauri::command(async)]
+pub fn reading(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let reader = commonty_app_reading::of(&device)?;
+    // a page of an open PDF that has no words of its own: a scan
+    if action["do"] == "page" {
+        return reader.shown(&action, || crate::pdf::page(&device, &action));
+    }
+    reader.handle(&action)
+})}
+
 /// Translating a text, for every app (app/translation)
 #[tauri::command(async)]
 pub fn translation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {

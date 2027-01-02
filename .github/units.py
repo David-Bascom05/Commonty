@@ -34,6 +34,8 @@ WALKED = {
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-translate": ["translate"],
+    # what reads the text in an open picture, where one is open
+    "commonty-app-reading": ["photos", "files", "mail"],
     "commonty-app-translation": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],

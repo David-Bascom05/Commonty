@@ -3,7 +3,7 @@
 // knows none of them, and is handed the picture's box, the lines read in it
 // and what can be done with them. The letters are there and not seen; what
 // is pressed over is marked, and the picture shows through.
-//   const text = over(box, lines, { search, translate, open });
+//   const text = over(box, lines, { search, open, words, host });
 //   text.all(); text.leave();
 "use strict";
 
@@ -26,6 +26,10 @@ adopt("reading-over", `
 .rt-fit { cursor: pointer; }
 .rt-fit:hover, .rt-over.on .rt-fit { box-shadow: 0 .09em 0 rgba(90, 160, 255, .95); }
 .rt-fit:focus-visible { outline: 2px solid #fff; }
+.rt-said { position: absolute; display: flex; align-items: center; transform-origin: 0 0; white-space: pre; overflow: hidden; border-radius: 2px;
+  font-family: var(--sans); background: rgba(255, 255, 255, .94); color: #16202c; pointer-events: none; }
+.rt-tells { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; max-width: 560px; margin: 0 auto; }
+.rt-tells .c-tr-bar { margin: 0; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
 .rt-bar { display: flex; padding: 4px; gap: 2px; }
 .rt-whole { max-width: min(340px, 90vw); }
 .rt-whole .group { overflow-wrap: anywhere; white-space: normal; font-weight: 500; font-size: var(--t-sm); color: var(--ink); }
@@ -46,16 +50,19 @@ function measured(text, font) {
 }
 
 /** `box`: what the picture fills, whatever its size; `shape`: the picture's
- * width by its height. `acts`: `search(text)`, `translate(text, button)`,
- * `open(kind, value)`; one left out is not offered */
+ * width by its height. `acts`: `search(text)`, `open(kind, value)`, and
+ * `words`, the app's Translate (kit/translate.js), whose bar stands at the
+ * foot of `host`; one left out is not offered */
 export function over(box, lines, acts = {}, shape = box.offsetWidth / box.offsetHeight) {
   const font = getComputedStyle(box).getPropertyValue("--sans") || "sans-serif";
   const root = el("div", { className: "rt-over" });
-  const drawn = lines.map((l) => {
+  const drawn = lines.map((l, n) => {
     // in heights of the picture
     const [a, b, , d] = l.at.map(([x, y]) => [x * shape, y]);
     const long = Math.hypot(b[0] - a[0], b[1] - a[1]), high = Math.hypot(d[0] - a[0], d[1] - a[1]);
     const size = high * LETTERS, line = el("div", { className: l.found ? "rt-line found" : "rt-line" });
+    line.n = n;
+    line.high = high; line.long = long;
     line.style.cssText = `left:${(a[0] / shape) * 100}%;top:${a[1] * 100}%;width:${long * 100}cqh;height:${high * 100}cqh;line-height:${high * 100}cqh;font-size:${size * 100}cqh;transform:rotate(${Math.atan2(b[1] - a[1], b[0] - a[0])}rad)`;
     for (const p of cut(l)) {
       const n = Array.from(p.text).length;
@@ -104,19 +111,42 @@ export function over(box, lines, acts = {}, shape = box.offsetWidth / box.offset
     menu(part, items, { label: what, at }).el.classList.add("rt-whole");
   };
 
+  // the translation lies over the lines it is of, each in its place and no
+  // longer than it; the picture under it is as it was
+  let told = null;
+  const translate = (them) => {
+    told?.close();
+    const over = them.map((line) => { const s = el("div", { className: "rt-said" }); s.style.cssText = line.style.cssText; return s; });
+    const t = acts.words.lines(them.map((line) => lines[line.n].text), {
+      draw: (out) => out.forEach((text, i) => {
+        if (!text || over[i].textContent === text) return;
+        const { high, long } = them[i], pad = high * 0.12;
+        over[i].textContent = text;
+        over[i].style.fontSize = `${Math.min(high * LETTERS, (long - pad * 2) / (measured(text, font) || 1)) * 100}cqh`;
+        over[i].style.padding = `0 ${pad * 100}cqh`;
+        over[i].style.boxSizing = "border-box";
+        if (!over[i].isConnected) root.append(over[i]);
+      }),
+      onclose: () => { for (const s of over) s.remove(); told = null; foot.remove(); },
+    });
+    const foot = el("div", { className: "rt-tells" }, t.bar);
+    (acts.host ?? box.parentElement).append(foot);
+    told = t;
+  };
+
   let bar = null;
   const noBar = () => { const b = bar; bar = null; b?.(false); };
   const showBar = () => {
     noBar();
     const t = text();
     if (!t) return;
-    const does = (label, name, f) => el("c-button", { label, icon: name, size: "small", variant: "quiet", onclick: (e) => { const b = e.currentTarget; f(t, b); } });
+    const does = (label, name, f) => el("c-button", { label, icon: name, size: "small", variant: "quiet", onclick: () => f(t) });
     const s = getSelection().getRangeAt(0);
     const fit = [...root.querySelectorAll(".rt-fit")].filter((x) => s.intersectsNode(x));
     const row = el("div", { className: "rt-bar", role: "toolbar", ariaLabel: "Text" },
       does("Copy", "copy", (x) => { copyText(x); noBar(); }),
       acts.search ? does("Search", "search", (x) => { noBar(); acts.search(x.replace(/\s+/g, " ").slice(0, 200)); }) : null,
-      acts.translate ? does("Translate", "translate", (x, b) => acts.translate(x, b)) : null,
+      acts.words?.can ? does("Translate", "translate", () => { const them = drawn.filter((l) => s.intersectsNode(l)); api.none(); translate(them); }) : null,
       fit.length === 1 && acts.open ? does(OFFERS[fit[0].fit.kind][0], OFFERS[fit[0].fit.kind][1], () => { noBar(); offer(fit[0]); }) : null);
     // a press in it leaves what is taken taken
     row.addEventListener("pointerdown", (e) => e.preventDefault());
@@ -174,6 +204,7 @@ export function over(box, lines, acts = {}, shape = box.offsetWidth / box.offset
     leave() {
       clearTimeout(rests);
       noBar();
+      told?.close();
       document.removeEventListener("pointerup", up);
       document.removeEventListener("selectionchange", changed);
       document.removeEventListener("copy", copied);

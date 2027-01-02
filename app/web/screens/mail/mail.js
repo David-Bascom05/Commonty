@@ -11,6 +11,8 @@ import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
 import { pickEmoji } from "../../shared/emoji/picker.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
+import { openFit } from "../../fits.js";
+import { readings } from "../../shared/reading/open.js";
 import { translating } from "../../kit/translate.js";
 import { blocksOf } from "../../kit/blocks.js";
 import { moreRows, rows } from "../../kit/rows.js";
@@ -30,6 +32,7 @@ import * as device from "../../here.js";
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
 const words = translating(invoke);
+const reading = readings(invoke, { words, open: openFit, search: (query) => go("mail", { query }) });
 function park() {
   $("frames").append(frame);
   $("mail-html").srcdoc = "";
@@ -942,7 +945,7 @@ function look(m, a) {
   const step = (d) => { if (all[at + d]) { at += d; show(); } };
   const prev = barButton("Previous", "back", () => step(-1)), next = barButton("Next", "back", () => step(1));
   prev.classList.add("prev"); next.classList.add("next");
-  const v = fileViewer({ back: shutFile, before: all.length > 1 ? [prev, next] : [], words });
+  const v = fileViewer({ back: shutFile, before: all.length > 1 ? [prev, next] : [], words, reading });
   const show = () => {
     prev.disabled = at === 0; next.disabled = at === all.length - 1;
     v.show({ ...had(m, all[at]), note: all.length > 1 ? `${at + 1} of ${all.length}` : "" });

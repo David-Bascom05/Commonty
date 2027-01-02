@@ -26,6 +26,7 @@ fn a_photo_is_read_when_it_is_opened_and_found_by_its_words() {
     let _one = common::alone();
     let _ = worker::INSTEAD.set(std::sync::Arc::new(common::as_engine));
     commonty_app_photos::register();
+    commonty_app_reading::register();
     let dir = tempfile::tempdir().unwrap();
     let d = alone(dir.path());
     d.unlock(Some(PIN)).unwrap();

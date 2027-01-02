@@ -152,6 +152,7 @@ crate::commands: pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, ac
 crate::commands: pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String>
 crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn reading(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
 crate::commands: pub fn scan_code() -> Result<String, String>
@@ -280,6 +281,7 @@ crate::pdf: pub fn link(device: &Device, action: &Value) -> Result<String, Strin
 crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
+crate::pdf: pub fn page(device: &Device, action: &Value) -> Result<Vec<u8>, String>
 crate::pdf: pub fn picture(device: &Device, action: &Value, file: &[u8]) -> Result<Value, String>
 crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
 crate::pdf: pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String>

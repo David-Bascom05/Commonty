@@ -5,8 +5,9 @@
 use crate::photos::{library_of, parts, Store};
 use crate::photos_after::After;
 use crate::photos_parts::Part;
-use commonty_ai_reading::{fits::fits, Line, Text};
+use commonty_ai_reading::Text;
 use commonty_app_device::device::Device;
+use commonty_app_reading::line as line_of;
 use commonty_photos_core::{library::Item, pack::Size};
 use commonty_photos_store::words::{Plan, Words};
 use commonty_photos_store::{Photos, Shared};
@@ -157,13 +158,6 @@ pub fn said(device: &Device, p: &Shared, ids: &[Id], typed: &str) -> Value {
     json!({ "said": ids.iter().filter_map(|id| Some((hex::encode(id), json!(line(&w, lib.get(id, false)?, typed)?)))).collect::<serde_json::Map<_, _>>() })
 }
 
-fn shown(l: &Line, found: bool) -> Value {
-    let fits: Vec<Value> = fits(&l.text).into_iter().map(|f| json!({ "kind": format!("{:?}", f.kind).to_lowercase(), "from": f.from, "to": f.to, "value": f.value, "or": f.or })).collect();
-    let mut v = json!({ "text": l.text, "at": l.corners, "ends": l.ends, "sure": l.sure, "fits": fits });
-    if found { v["found"] = json!(true); }
-    v
-}
-
 /// What is read in one photo, in the order it is read: for the window, which
 /// draws it over the photo, and for programs. `lines` is null for one that
 /// has not been read yet. `edit`: the edits their places are in, for the editor. `found`: what the search was, its lines marked
@@ -173,7 +167,7 @@ pub fn of(device: &Device, item: &Item, found: Option<&str>) -> Value {
     let words: Vec<String> = found.unwrap_or_default().split_whitespace().map(str::to_lowercase).filter(|t| t.chars().count() >= least(t)).collect();
     let marked: Vec<usize> = w.as_ref().map(|w| words.iter().flat_map(|t| w.lines(item, t)).collect()).unwrap_or_default();
     let text = w.as_ref().and_then(|w| w.text(item));
-    json!({ "edit": item.edits, "lines": text.map(|t| t.lines.iter().enumerate().map(|(n, l)| shown(l, marked.contains(&n))).collect::<Vec<_>>()) })
+    json!({ "edit": item.edits, "lines": text.map(|t| t.lines.iter().enumerate().map(|(n, l)| line_of(l, marked.contains(&n))).collect::<Vec<_>>()) })
 }
 
 /// The same for the window, whose photo is open (`read`): one that was not read yet is read now. `soon`: the model is on its

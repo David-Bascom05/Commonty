@@ -78,6 +78,8 @@ LAYERS = {
     "app/updater": DEVICE,
     # a text in, its translation out, for every app (docs/design/translator-app.md)
     "app/translation": DEVICE,
+    # a picture in, its lines of text out, for every app (docs/design/photos-text.md)
+    "app/reading": DEVICE,
     "app/org": DEVICE,
     "app/tauri": SHELL,
     # the box's program for computers, with the games on them

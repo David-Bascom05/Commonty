@@ -23,6 +23,7 @@ const stands = {
     export const monthsOf = async () => Object.keys(globalThis.page.months).map((m) => ({ month: m }));
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "web/fits.js": `export const openFit = () => {};`,
   "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/people.js": `export const peopleIn = () => null;`,
   "photos/search.js": `export const searched = {};`,

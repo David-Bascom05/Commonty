@@ -433,6 +433,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-reading" = rec {
+      packageId = "commonty-app-reading";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-reading";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-translate" = rec {
       packageId = "commonty-app-translate";
       build = internal.buildRustCrateWithFeatures {
@@ -6615,6 +6625,10 @@ rec {
             packageId = "commonty-app-projects";
           }
           {
+            name = "commonty-app-reading";
+            packageId = "commonty-app-reading";
+          }
+          {
             name = "commonty-app-translate";
             packageId = "commonty-app-translate";
           }
@@ -9048,6 +9062,10 @@ rec {
             packageId = "commonty-app-org";
           }
           {
+            name = "commonty-app-reading";
+            packageId = "commonty-app-reading";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -9137,6 +9155,11 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-reading";
+            packageId = "commonty-app-reading";
+            features = [ "stand-in" ];
           }
           {
             name = "image";
@@ -9275,6 +9298,68 @@ rec {
           }
         ];
 
+      };
+      "commonty-app-reading" = rec {
+        crateName = "commonty-app-reading";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/reading; };
+        libName = "commonty_app_reading";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-ai-reading";
+            packageId = "commonty-ai-reading";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
       };
       "commonty-app-translate" = rec {
         crateName = "commonty-app-translate";

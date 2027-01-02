@@ -21,6 +21,8 @@
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
 //   (arrange.js), Edit text (retype.js), Edit pictures (shift.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
 // - saves: false where the app has a Save of its own over the viewer; it calls save()
+// - scanned(box, { session, page, scale }): the page being read has no words of its own, and they are to be read in its
+//   picture, and laid on `box`; with nothing, no such page is being read (shared/reading/open.js)
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
@@ -68,6 +70,7 @@ const MOST = 16e6;       // pixels of one page's picture, at most
 // how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; below
 // which the two lists are under More, and the search is a symbol too
 const ROW = 1280, ROW_READ = 800, LISTS = 800, SMALL = 720;
+const LONG = 2600;       // pixels of a scanned page's longer side, to be read: small print on A4
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -80,7 +83,7 @@ export const roomOf = (host) => [host.clientWidth, window.devicePixelRatio || 1]
 
 const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src });
 
-export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null, found: sought = null }) {
+export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null, scanned = null, found: sought = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   // with the marks, which are drawn over the pages here and nowhere else
@@ -361,6 +364,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     const is = large(), n = String(here + 1);
     headed();
     if (where.value !== n && !where.contains(document.activeElement)) where.value = n;
+    scan();
     less.disabled = is <= ZOOMS[0] + 0.01;
     more.disabled = is >= ZOOMS.at(-1) - 0.01;
   }
@@ -641,6 +645,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     }).catch(() => {}); // a page whose links cannot be read is read without them
     ask({ do: "text", page: i }).then((r) => {
       if (closed) return;
+      if (!r.lines.length) { st.scan = true; scan(); }
       st.text.replaceChildren(...r.lines.map((l, k) => {
         const [x0, y0, x1, y1] = l.box;
         const w = sizes[i].w, h = sizes[i].h;
@@ -657,6 +662,18 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       }).flat());
       mark();
     }).catch(() => { st.texted = false; });
+  }
+
+  // a page with no words in the file is read in its picture, the one being read alone
+  let scanning = null; // that page, as it was asked for
+  function scan() {
+    if (!scanned || closed) return;
+    const st = mode ? null : state.get(here), next = st?.scan ? st : null;
+    if (next === scanning) return;
+    scanning = next;
+    if (!next) { scanned(); return; }
+    const { w, h } = sizes[here];
+    scanned(pages.children[here], { session, page: here, scale: Math.min(8, LONG / Math.max(w, h)) });
   }
 
   function unload(box, i) {
@@ -827,6 +844,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   function reading(key = null, by = null) {
     mode = key && { key, by };
     root.classList.toggle("pdfv-busy", Boolean(mode));
+    scan();
     // what was changed may be a comment
     if (!mode && listed === "comments") listTo(listed);
     for (const it of groups.flatMap((g) => g.things)) if (it.key) it.button.pressed = it.key === key;

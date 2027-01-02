@@ -1602,6 +1602,7 @@ dependencies = [
  "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
+ "commonty-app-reading",
  "commonty-app-translate",
  "commonty-app-translation",
  "commonty-app-updater",
@@ -2182,6 +2183,7 @@ dependencies = [
  "commonty-app-device",
  "commonty-app-keystore",
  "commonty-app-org",
+ "commonty-app-reading",
  "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-import",
@@ -2232,6 +2234,22 @@ dependencies = [
  "tokio",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-reading"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-device",
+ "commonty-ai-reading",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "image",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

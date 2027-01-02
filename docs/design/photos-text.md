@@ -42,9 +42,10 @@ text goes from storage and the model from the disk.
 
 ## When a photo is read
 
-`app/photos/src/photos_reader.rs` is what reads on a device: the model of the one list (`core/ai/reading/src/models.rs`),
-fetched by its hash as People's is, in a process of its own that ends with a lock, with the switch, and a minute after the
-last photo was opened.
+`app/reading` is what reads on a device, one for every app, as `app/translation` is for translating: the model of the one
+list (`core/ai/reading/src/models.rs`), fetched by its hash as People's is, in a process of its own that ends with a lock, with
+Photos' switch, and a minute after the last picture was asked for. What is open comes before what is read in the background.
+`app/photos/src/photos_reader.rs` is Photos' side of it:
 
 - **The open photo** is read when it is opened, if it has not been (`{ do: "words", id, read: true }`). The next one opened ends
   it. While the model is still being fetched the answer says `soon`, and the page asks again.
@@ -59,9 +60,28 @@ Linux first, as the engine is built there; other computers and phones show what 
 | Threat | Met by | Test |
 | --- | --- | --- |
 | A hidden photo, or one in Trash, is given to the model | `picture` gives none of them, and `wants` names none | `a_hidden_photo_or_one_in_trash_is_never_given_to_the_model` |
-| The model is another file than the list names, or was changed on the disk | each file is checked against its hash as it comes and before it is opened | `the_model_that_reads_waits_for_wifi_and_is_only_the_file_the_list_names` |
+| The model is another file than the list names, or was changed on the disk | each file is checked against its hash as it comes and before it is opened | `the_model_waits_for_wifi_and_is_only_the_file_the_list_names` (`app/reading`) |
 | 31 MB over a network that costs money | it waits | the same |
-| A photo in the process after a lock | the lock ends the process, and nothing starts one until the unlock | `a_photo_is_read_when_it_is_opened_and_found_by_its_words` |
+| A photo in the process after a lock | the lock ends the process, and nothing starts one until the unlock | `a_photo_is_read_when_it_is_opened_and_found_by_its_words`, `a_lock_ends_it_and_nothing_reads_after_it` (`app/reading`) |
+
+## A picture open in any other app
+
+The one viewer of files (`app/web/shared/file/`), which Files, Mail and Git open a file in, shows the text of a picture and of a
+scanned page by `app/web/shared/reading/open.js`. Nothing of it is kept.
+
+- A picture is sent as the window drew it, 3072 pixels long at most (`reading`, `picture`). A page of a PDF with no words of its own is
+  drawn by the device (`page`): the page being read and no other. Opening the next ends the one before.
+- Where the model is on the device it reads by itself. Where it is not, "Read the text" in the bar fetches it: a picture that
+  was only looked at fetches nothing, and who switched it off in Photos does not get it back by opening a file.
+- "Select the text" takes all. "Translate" on what is taken lays the translation over its lines, each in its place, by the one
+  Translate (`kit/translate.js`); the picture stays as it is. The same in Photos.
+
+Not yet: the words of a scan in the PDF's own search, in the one search of files, and for programs.
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| What the window hands over is no picture, or fills the memory | 24 MB, 4096 pixels a side at most, PNG or JPEG | `what_is_no_picture_or_too_large_a_one_reaches_no_model` |
+| A model is fetched because a mail was opened | only at a press | `the_model_waits_for_wifi_and_is_only_the_file_the_list_names`, `reading.mjs` |
 
 ## The model
 
@@ -110,8 +130,8 @@ On 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the o
 ## Taken in the photo
 
 `app/web/shared/reading/over.js` lays the lines over a picture: letters that are there and not seen, each word as wide as it is
-in the picture, turned as its line is. It knows no app. Photos uses it in the viewer (`screens/photos/phototext.js`); Files and
-Mail can hand it a picture's box, its lines and what can be done with them.
+in the picture, turned as its line is. It knows no app. Photos uses it in the viewer (`screens/photos/phototext.js`), and
+the viewer of files in every other app (below).
 
 - The mouse pressed over words takes them, and moves the picture everywhere else. A finger moves the picture, and takes words
   once it rests on one. "Select the text", under More, takes all. Then: copy, search, and what fits.

@@ -59,6 +59,7 @@ commonty-app-games = { path = "../games" }
 commonty-app-dictation = { path = "../dictation" }
 commonty-voice = { path = "../../core/voice" }
 commonty-app-translate = { path = "../translate" }
+commonty-app-reading = { path = "../reading" }
 commonty-app-translation = { path = "../translation" }
 commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }

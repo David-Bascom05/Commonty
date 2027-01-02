@@ -146,6 +146,7 @@ members = [
     "app/games",
     "app/dictation",
     "app/translate",
+    "app/reading",
     "app/translation",
     "app/updater",
     "app/tauri",
@@ -220,6 +221,8 @@ opt-level = 0
 [profile.test.package.commonty-app-photos]
 opt-level = 0
 [profile.test.package.commonty-app-projects]
+opt-level = 0
+[profile.test.package.commonty-app-reading]
 opt-level = 0
 [profile.test.package.commonty-app-translate]
 opt-level = 0

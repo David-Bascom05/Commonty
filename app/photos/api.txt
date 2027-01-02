@@ -334,25 +334,16 @@ crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, pho
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_view(&self, phone: &dyn Phone) -> Result<Value, String>
 crate::photos_phone: pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
-crate::photos_reader: impl Drop for Waits<'_>
-crate::photos_reader: impl Part for Reader
-crate::photos_reader: impl Reader
 crate::photos_reader: impl Step
 crate::photos_reader: impl Step :: pub fn begin(device: &Device) -> Result<Option<Step>, String>
 crate::photos_reader: impl Step :: pub fn keep(&mut self, device: &Device) -> Result<(), String>
 crate::photos_reader: impl Step :: pub fn look(&mut self, device: &Device, item: Item, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<bool, String>
 crate::photos_reader: impl Step :: pub fn wants(&self, device: &Device) -> Result<Vec<Id>, String>
 crate::photos_reader: pub fn lines(device: &Device, rgb: &commonty_photos_render::RgbImage) -> Result<Vec<[Point; 4]>, String>
+crate::photos_reader: pub fn reads(device: &Device) -> bool
 crate::photos_reader: pub struct Step
 crate::photos_reader: pub struct Step :: pub model: String
-crate::photos_reader: pub trait Reads: Send + Sync
-crate::photos_reader: pub trait Reads: Send + Sync :: fn read(&self, w: usize, h: usize, rgb: &[u8], go_on: &dyn Fn() -> bool) -> Result<Option<Text>, Blind>
-crate::photos_reader: pub trait Reads: Send + Sync :: fn rest(&self)
-crate::photos_reader: pub use crate::photos_people_look::Blind
-crate::photos_reader::process: impl Reads for Process
-crate::photos_reader::process: pub const HERE: bool
-crate::photos_reader::process: pub fn open(_: &Store, _: &Model, _: commonty_app_device::sitting::Sitting) -> Result<Option<Arc<dyn Reads>>, String>
-crate::photos_reader::process: pub fn open(s: &Store, m: &Model, sitting: Sitting) -> Result<Option<Arc<dyn Reads>>, String>
+crate::photos_reader: pub use commonty_app_reading::Blind
 crate::photos_search: #[derive(Default)] pub struct Last(pub Option<(String, Found)>)
 crate::photos_search: impl OfSitting for Last
 crate::photos_search: impl Query

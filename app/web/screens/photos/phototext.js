@@ -3,7 +3,8 @@
 // viewer as any part of Photos says its own (one.js)
 "use strict";
 
-import { fail, go, invoke, toast } from "../../app.js";
+import { go, invoke } from "../../app.js";
+import { openFit } from "../../fits.js";
 import { adopt } from "../../kit/style.js";
 import { near } from "../../shared/reading/lines.js";
 import { addViewAct, drawAgain, onShown } from "./one.js";
@@ -22,7 +23,7 @@ let seen = null;
 
 const acts = {
   search: (t) => go("photos", { view: `search/${t}` }),
-  open: (kind, value, line) => (kind === "mail" ? go("compose", { to: value, title: "New email" }) : invoke("open_fit", { asked: { kind, value, line } }).then((r) => r?.saved && toast("Saved. Open it to add it to your calendar.", "long"), fail)),
+  open: openFit,
 };
 
 const clear = () => { text?.leave(); text = null; };
@@ -61,7 +62,12 @@ onShown(async (one) => {
   } while (r.soon);
   if (asked !== of || !r.lines?.length) return;
   lines = r.lines;
-  over ??= (await import("../../shared/reading/over.js")).over; // (the start has no need of it)
+  if (!over) { // (the start has no need of it, nor of Translate)
+    const [{ over: lay }, { translating }] = await Promise.all([import("../../shared/reading/over.js"), import("../../kit/translate.js")]);
+    acts.words = translating(invoke);
+    acts.words.ready(); // (the text does not wait for it)
+    over = lay;
+  }
   if (asked === of) drawAgain(one.id);
 });
 

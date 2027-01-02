@@ -511,7 +511,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
-        "translate" | "translation" => true,
+        "translate" | "translation" | "reading" => true,
         "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave" | "sendWaiting"),
         "photos" => matches!(what, "open" | "month"),
@@ -637,6 +637,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "translate" => crate::walk_translate::translate(&args["action"]),
+        // as a device on which nothing reads
+        "reading" => Ok(json!({ "can": false, "lines": null })),
         "translation" => crate::walk_translate::translation(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
