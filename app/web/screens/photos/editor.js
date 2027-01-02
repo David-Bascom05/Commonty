@@ -21,6 +21,7 @@ import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 import { TABS } from "./tabs.js";
 import { looked } from "./looked.js";
+import { pen } from "./pen.js";
 
 // the room left around the photo, on the page
 const EDGE = 16;
@@ -209,7 +210,7 @@ export const photoEdit = {
       const [w, h] = [stage.clientWidth, stage.clientHeight];
       const [pw, ph] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
-      const g = canvas.getContext("2d");
+      const g = pen(canvas);
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, pw, ph);
       const on = { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio };

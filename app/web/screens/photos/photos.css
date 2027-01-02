@@ -226,7 +226,8 @@
   .ph-timeline .ph-head { padding-right: 0; }
   .ph-timeline .ph-sizer { margin-right: 0; }
   /* above Monty's corner, in as many rows as it takes */
-  .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
+  /* (and the photo keeps 200 px of a low window, such as over the keyboard: more tools than that are scrolled to) */
+  .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; max-height: max(124px, calc(100% - 385px)); overflow-y: auto; }
   .ph-trims .ph-ed-stage { margin-bottom: 196px; }
   .ph-trim { order: 9; flex: 1 0 100%; width: auto; } .ph-trim-time { margin-left: auto; }
   .ph-persp c-slider { order: 1; width: calc(50% - 2px); padding: 0 8px; }

@@ -28,7 +28,7 @@ globalThis.ImageData = class { constructor(w, h) { this.data = new Uint8ClampedA
 // the device: a layer as large as the words, answered when the test lets it
 let waits = [], asked = [], picked = 0, stopped = 0;
 globalThis.page = {
-  ...marks, ...colours, el, fail(e) { throw e; }, iconButton: (label, icon, onclick) => el("button", { label, onclick }), colourMenu() {},
+  pen: (c) => c.getContext("2d"), ...marks, ...colours, el, fail(e) { throw e; }, iconButton: (label, icon, onclick) => el("button", { label, onclick }), colourMenu() {},
   invoke: async (_, { action: a }) => {
     if (a.do !== "textLayer") return { recent: [], saved: [] };
     asked.push(a);

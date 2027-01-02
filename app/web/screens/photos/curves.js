@@ -5,6 +5,7 @@
 
 import { el } from "../../kit/dom.js";
 import { moved, pieces, plainCurve, put, straight, taken } from "./sums.js";
+import { pen } from "./pen.js";
 
 const SIDE = 190;
 const EACH = [["light", "Light"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"]];
@@ -51,7 +52,7 @@ export function curves(ed) {
 
       function show() {
         picks.forEach((b, i) => { b.ariaPressed = String(EACH[i][0] === which); b.classList.toggle("set", Boolean(ed.tool("curves")?.[EACH[i][0]])); });
-        const d = devicePixelRatio, g = canvas.getContext("2d"), p = points();
+        const d = devicePixelRatio, g = pen(canvas), p = points();
         canvas.width = canvas.height = SIDE * d;
         const look = getComputedStyle(board), to = ([x, y]) => [x * SIDE, (1 - y) * SIDE];
         g.scale(d, d);

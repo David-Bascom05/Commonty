@@ -7,6 +7,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke } from "../../app.js";
 import { newest } from "./looked.js";
+import { pen } from "./pen.js";
 
 const WIDE = 256, HIGH = 88;
 const part = (v) => (v < 0.1 ? "" : `${v < 10 ? v.toFixed(1) : Math.round(v)}%`);
@@ -20,7 +21,7 @@ export function graph(ed) {
       where = el("c-button", { label: "Show where", kind: "quiet", size: "tiny", onclick: () => { ed.over = ed.over ? null : { lost: true }; where.label = ed.over ? "Hide" : "Show where"; ed.paint(); } });
       const row = el("div", { className: "ph-lost" }, dark, where, bright);
       draw = (g) => {
-        const d = devicePixelRatio, c = canvas.getContext("2d");
+        const d = devicePixelRatio, c = pen(canvas);
         canvas.width = WIDE * d;
         canvas.height = HIGH * d;
         c.scale(d, d);

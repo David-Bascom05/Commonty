@@ -9,6 +9,7 @@ import { invoke, fail } from "../../app.js";
 import { copyText } from "../../kit/failure.js";
 import { pixelAt } from "./frame.js";
 import { hex, seenPixels, turnedBy } from "./pixels.js";
+import { pen } from "./pen.js";
 
 const SEEN = 11, CELL = 12; // the glass: pixels across, and each one's size
 
@@ -45,7 +46,7 @@ export function dropper(ed, done) {
     const ly = e.pointerType === "touch" ? y - low - 24 : y + 20 + low > r.height ? y - 20 - low : y + 20;
     lens.style.left = `${Math.max(4, Math.min(r.width - side - 4, lx))}px`;
     lens.style.top = `${Math.max(4, ly)}px`;
-    const g = glass.getContext("2d"), half = (SEEN - 1) / 2;
+    const g = pen(glass), half = (SEEN - 1) / 2;
     let missing = false;
     for (let j = 0; j < SEEN; j++) for (let i = 0; i < SEEN; i++) {
       // the glass is turned as the picture is, by quarters

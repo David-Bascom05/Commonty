@@ -256,6 +256,15 @@ window.__layoutCheck = (scope = document.body) => {
     parts.forEach((e, i) => { if (are[i] < own[i] - 1) out.add(`pressed flat: ${say(e)} is ${Math.round(are[i])} high, its own height is ${Math.round(own[i])}`); });
   }
 
+  // on a phone the whole photo is seen while a tool is used: above the tools,
+  // with 200 px for it, over a keyboard too (a strip of 84 px was left of it)
+  const photo = editor?.querySelector(".ph-ed-stage:not(.zoomed) .ph-ed-frame"), tools = editor?.querySelector(".ph-ed-strip");
+  if (photo && tools && shown(photo) && shown(tools) && window.innerWidth <= 720 && window.innerHeight >= 560) {
+    const [p, t, st] = [photo, tools, photo.closest(".ph-ed-stage")].map((e) => e.getBoundingClientRect());
+    if (p.top < st.top || p.left < st.left || p.right > st.right || p.bottom > t.top) out.add("the photo is not seen whole over its tools");
+    if (t.top - st.top < 199) out.add(`the photo has ${Math.round(t.top - st.top)} px over its tools`);
+  }
+
   // a menu or pop-up past the window's sides
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
