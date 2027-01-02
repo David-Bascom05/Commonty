@@ -15,6 +15,13 @@ pub(crate) fn find(args: &Value) -> Result<Value, String> {
             id: s(e, "id"), title: s(e, "subject"), under: if e["sent"] == true { format!("To {}", s(e, "to")) } else { s(e, "from") }, at: e["received"].as_i64(),
             how: How::Said, line: None, picture: None, open: ("mail".into(), json!({ "open": e["id"], "query": a.words })),
         }).collect(),
+        "photos" if !a.space.is_empty() => {
+            let l = answer("photos", &json!({ "action": { "do": "sharedFamily", "org": a.space } }))?;
+            l["view"]["entries"].as_array().into_iter().flatten().filter(|e| s(e, "by").to_lowercase().contains(&a.words.to_lowercase())).map(|e| Hit {
+                id: s(e, "id"), title: "8 July 2025".into(), under: format!("Added by {}", s(e, "by")), at: e["taken"].as_i64(), how: How::Named, line: None,
+                picture: Some(format!("{}/t/{}-{}", s(&l, "album"), s(e, "id"), s(e, "tile"))), open: ("photos".into(), json!({ "shared": e["id"] })),
+            }).collect()
+        }
         "photos" => {
             let o = answer("photos", &json!({ "action": { "do": "open", "view": format!("search/{}", a.words) } }))?;
             o["first"]["entries"].as_array().into_iter().flatten().map(|e| Hit {

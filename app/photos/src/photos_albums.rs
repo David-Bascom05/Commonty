@@ -96,14 +96,14 @@ pub fn family(record: &str) -> Result<Namespace, String> {
     Ok(Namespace { record: hex::encode(r), service: "photos".into(), thing: hex::encode(blake3::derive_key("commonty photos family library v1", &r)) })
 }
 fn is_family(ns: &Namespace) -> bool { family(&ns.record).is_ok_and(|f| f.thing == ns.thing) }
-fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
+pub(crate) fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
 fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
 
 // What this device keeps of an album to show it at once: its name, its
 // organisation, what the person may do, and each entry's details
 fn entry_view(e: &Shared, by: &str) -> Value {
     json!({ "id": hex::encode(e.id), "tile": e.tile.as_deref().map(tile_tag), "taken": e.taken, "media": e.media, "duration": e.duration_ms,
-        "width": e.width, "height": e.height, "by": by })
+        "width": e.width, "height": e.height, "offset": e.offset_minutes, "by": by })
 }
 // a tile's name on this device and in the window: its entry and its hash,
 // so a tile changed is a different picture, never the old one's place
@@ -223,7 +223,9 @@ impl PhotosAlbumsExt for Device {
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
         let lib = p.read();
-        lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+        lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)?;
+        crate::photos_family::changed(self); // what is searched is read again
+        Ok(())
     }
 
     // the organisation's record as checked, and this account

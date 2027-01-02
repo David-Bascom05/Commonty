@@ -16,9 +16,9 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const RED: [u8; 3] = [230, 20, 20];
-const GREEN: [u8; 3] = [20, 220, 30];
-const BLUE: [u8; 3] = [20, 30, 230];
+pub(crate) const RED: [u8; 3] = [230, 20, 20];
+pub(crate) const GREEN: [u8; 3] = [20, 220, 30];
+pub(crate) const BLUE: [u8; 3] = [20, 30, 230];
 
 /// The look comes again as seldom as in the app, not as often as the tests want it
 pub(crate) static AS_IN_THE_APP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -28,7 +28,7 @@ const ENGINE: &str = "e2e_look::the_engine";
 fn the_engine() { looks::testing::engine(); }
 
 /// The model is on this device, and the look begins
-fn looking(d: &Device) {
+pub(crate) fn looking(d: &Device) {
     looks::testing::made_up(&d.dir, ENGINE);
     photos_look::watch(d);
 }
@@ -39,7 +39,7 @@ fn jpeg(c: [u8; 3]) -> Vec<u8> {
     out
 }
 const DAY: i64 = 86_400;
-fn add(d: &Device, photos: &[(&str, [u8; 3])]) -> Vec<Value> {
+pub(crate) fn add(d: &Device, photos: &[(&str, [u8; 3])]) -> Vec<Value> {
     // (each its own bytes: the same twice is one photo)
     static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
     let files = photos.iter().enumerate().map(|(i, (name, c))| {
@@ -48,8 +48,8 @@ fn add(d: &Device, photos: &[(&str, [u8; 3])]) -> Vec<Value> {
     }).collect();
     d.photos_add(files).unwrap().as_array().unwrap().iter().map(|a| a["id"].clone()).collect()
 }
-fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{v}: {e}")) }
-fn until(what: &str, f: impl Fn() -> bool) {
+pub(crate) fn ask(d: &Device, v: Value) -> Value { d.photos(&v).unwrap_or_else(|e| panic!("{v}: {e}")) }
+pub(crate) fn until(what: &str, f: impl Fn() -> bool) {
     let began = Instant::now();
     while !f() {
         assert!(began.elapsed() < Duration::from_secs(40), "never: {what}");
@@ -59,7 +59,7 @@ fn until(what: &str, f: impl Fn() -> bool) {
 fn search(d: &Device, words: &str, chips: Vec<Chip>) -> Found {
     find(d, Asked { app: "photos".into(), words: words.into(), chips, by: "t".into(), turn: 1, ..Asked::default() }).unwrap()
 }
-fn ids(f: &Found) -> Vec<Value> { f.hits.iter().map(|h| json!(h.id)).collect() }
+pub(crate) fn ids(f: &Found) -> Vec<Value> { f.hits.iter().map(|h| json!(h.id)).collect() }
 fn seen(d: &Device) -> (Value, Value) {
     let s = photos_look::state(d).unwrap();
     (s["seen"].clone(), s["of"].clone())
