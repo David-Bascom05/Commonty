@@ -154,17 +154,65 @@ fn sign_up(app: &AppHandle) -> Result<(), String> {
     println!("signin: locked itself {} s after it was left", left.elapsed().as_secs());
     until(&w, "Unlock, back on the screen", "Boolean(button('Unlock'))")?;
     shot("signin-10-back");
+    while_locked(&w, &device)
+}
+
+// Commonty locked, and a photo comes: sent to the box with the key that can
+// only add, by what iOS's background task runs (a simulator starts none, so it
+// is said here that it has), and in the library after the next unlock
+fn while_locked(w: &WebviewWindow, device: &Device) -> Result<(), String> {
+    use crate::this_phone::{one, ThisPhone};
+    use commonty_app_device::{device::now, ios};
+    use commonty_app_photos::{photos_locked::Ran, photos_phone::Phone};
+    let phone = ThisPhone::locked(&device.dir);
+    let before = phone.list()?.len();
+    println!("signin: another photo, while locked");
+    let wait = |what: &str, so: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !so() {
+            if start.elapsed() > MOST {
+                return Err(format!("{what}: not within a minute"));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Ok(())
+    };
+    wait("the new photo in the phone's library", &|| phone.list().is_ok_and(|l| l.len() == before + 1))?;
+    ios::job_begin()?;
+    wait("the run iOS starts", &|| !ios::job_goes())?;
+    // a photo of the last hour waits
+    let said = one(&device.dir, now() as i64 - 3600, &|| true)?;
+    if said != Ran::Later {
+        return Err(format!("a photo just taken was to wait, and the run said {said:?}"));
+    }
+    let said = one(&device.dir, now() as i64 + 60, &|| true)?;
+    if said != Ran::All {
+        return Err(format!("the photo was to be sent, and the run said {said:?}"));
+    }
+    if device.is_unlocked() || std::env::temp_dir().join("photo-going-up").exists() {
+        return Err("unlocked by it, or a copy of a photo is left".into());
+    }
+    println!("signin: sent while locked");
+    press(w, "Unlock")?;
+    std::thread::sleep(Duration::from_secs(4));
+    println!("signin: asks for the person");
+    until(w, "Home, unlocked again", "says('Files') && says('Photos') && says('Mail')")?;
+    ask(w, "(import('./app.js').then((m) => m.go('photos')), true)");
+    until(w, "the photo sent while locked, on the page", &format!("says('{} photos')", before + 1))?;
+    shot("signin-11-sent-while-locked");
+    println!("signin: the photo sent while locked is in Photos");
     Ok(())
 }
 
-// The library the simulator was given: two photos (and, from Apple, its own samples). No box,
-// so what is taken in stays on this phone, waiting for one
+// The library the simulator was given: two photos (and, from Apple, its own samples). They go to the
+// made-up fleet's one box
 fn photos(w: &WebviewWindow, device: &Device) -> Result<(), String> {
     use crate::this_phone::{send, ThisPhone};
     use commonty_app_photos::photos_phone::PhotosPhoneExt;
+    let phone = ThisPhone::unlocked(&device.dir);
     until(w, "Photos on Home", "(() => { const p = [...document.querySelectorAll('a, button')].find((e) => shown(e) && e.textContent.trim().startsWith('Photos')); p?.click(); return Boolean(p); })()")?;
     std::thread::sleep(Duration::from_secs(3));
-    let view = device.phone_backup_set(&ThisPhone, &serde_json::json!({ "on": true, "wifi": false }))?;
+    let view = device.phone_backup_set(&phone, &serde_json::json!({ "on": true, "wifi": false }))?;
     println!("signin: the library: {} of its files chosen, access {}", view["total"], view["allowed"]);
     if view["allowed"] != "all" || view["total"].as_u64().unwrap_or(0) < 2 {
         return Err(format!("the two photos were to be there: {view}"));
@@ -172,7 +220,7 @@ fn photos(w: &WebviewWindow, device: &Device) -> Result<(), String> {
     send(device);
     let start = Instant::now();
     loop {
-        let view = device.phone_backup_view(&ThisPhone)?;
+        let view = device.phone_backup_view(&phone)?;
         if view["there"] == view["total"] && view["running"] == false {
             break;
         }

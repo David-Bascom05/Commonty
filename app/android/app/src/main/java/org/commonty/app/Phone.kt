@@ -311,6 +311,7 @@ object Phone {
             .put("allowed", galleryAllowed(context))
             .put("unmetered", net.activeNetwork != null && !net.isActiveNetworkMetered)
             .put("charging", power.isCharging)
+            .put("saver", context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)
             // from Android 10 on one still being written is not listed
             .put("whole", Build.VERSION.SDK_INT >= 29)
         // photos picked one by one change no mark: listed anew each time
@@ -327,6 +328,17 @@ object Phone {
         }
         return out.toString()
     }
+
+    // When the phone sends new photos by itself, also while Commonty is
+    // locked (PhotosJob.kt)
+    @JvmStatic
+    fun photosPlan(context: Context, plan: String): String =
+        try {
+            PhotosJob.set(context, JSONObject(plan))
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
 
     private fun has(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED

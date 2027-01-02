@@ -2,12 +2,13 @@
 """The iPhone app in Apple's simulator, on a Mac with Xcode: installed, opened,
 then walked through its screens with made-up data (app/tauri/src/walk.rs), a
 picture of each step kept.
-  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures> <commonty-users-local>
-Between the two a person signs up at a users service made up for the run, on
-this Mac (app/tauri/src/signintest.rs), Face ID answered from here.
+  python3 tests/iphone/simulator.py <Commonty.app> <folder for the pictures> <commonty-users-local> <commonty-storage-box>
+Between the two a person signs up at a users service made up for the run, with
+a box of its own, both on this Mac (app/tauri/src/signintest.rs), Face ID answered from here.
 A simulator of its own is made for the run and deleted after it. What only a
-real iPhone can show is not tested here: the Secure Enclave, backup while the
-phone is locked, battery use."""
+real iPhone can show is not tested here: the Secure Enclave, when iOS starts the
+backup of a locked phone, battery use."""
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -26,6 +28,7 @@ PHONE = "iPhone 17"
 # the first start of a new simulator is slow; the walk ends by itself before this
 OPENS, SIGNS_IN, WALKS = 300, 600, 2400
 USERS = "127.0.0.1:8788"
+BOX = "127.0.0.1:8789"
 
 
 def simctl(*args, **how):
@@ -164,10 +167,52 @@ class FaceID:
         self.post("-p", "com.apple.BiometricKit_Sim.pearl.match")
 
 
-def fleet(admin, names):
-    """The services of the made-up fleet: the users service and no other"""
-    return json.dumps({"usersUrl": f"http://{USERS}", "usersOwner": "05" * 32, "adminKeys": [admin],
-                       "usersNamesKey": names, "sshDomain": "commonty.org"})
+OWNER = "05" * 32
+# the box's key is a test's, no one's, and by it the place the app knows the box at (config.rs, place_id)
+SEED, PLACE = b"\x1e" * 32, 13726926977802907587
+
+
+def fleet(admin, names, box):
+    """The services of the made-up fleet: the users service and one box"""
+    return json.dumps({"usersUrl": f"http://{USERS}", "usersOwner": OWNER, "adminKeys": [admin],
+                       "usersNamesKey": names, "sshDomain": "commonty.org",
+                       "testBoxes": [[PLACE, f"net:{box}?direct=http://{BOX}", "here", "home", "box"]]})
+
+
+class Box:
+    """The made-up fleet's box: the program a box runs, its disk a folder that goes with it"""
+    def __init__(self, program, admin, names):
+        self.dir = Path(tempfile.mkdtemp(prefix="commonty-box-"))
+        (self.dir / "disk").mkdir()
+        # a disk of its own: a box takes no upload onto one that is 90 % full, as a runner's may be
+        self.disk = sys.platform == "darwin"
+        if self.disk:
+            image = self.dir / "disk.sparseimage"
+            subprocess.run(["hdiutil", "create", "-quiet", "-size", "4g", "-type", "SPARSE", "-fs", "APFS", "-volname", "commonty-box", image], check=True, timeout=120)
+            subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", self.dir / "disk", image], check=True, timeout=120)
+        config = self.dir / "box.json"
+        (self.dir / "key").write_bytes(SEED)
+        config.write_text(json.dumps({
+            "listen": BOX, "data": str(self.dir / "disk/data"), "key_file": str(self.dir / "key"), "name": "box", "transport": False,
+            "repair_every": 10**6, "users": f"http://{USERS}", "users_owner": OWNER, "users_names_key": names, "admin_keys": [admin]}))
+        self.key = subprocess.run([program, "--config", config, "key"], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+        self.log = self.dir / "log"
+        with self.log.open("w") as log:
+            self.server = subprocess.Popen([program, "--config", config, "serve"], stdout=log, stderr=subprocess.STDOUT)
+        end = time.monotonic() + 60
+        while "serving " not in self.log.read_text():
+            if self.server.poll() is not None or time.monotonic() > end:
+                raise SystemExit(f"the box did not start: {self.log.read_text()}")
+            time.sleep(0.2)
+        time.sleep(1.1)  # it takes nothing signed in the second it started
+
+    def gone(self, keep):
+        self.server.kill()
+        self.server.wait(10)
+        shutil.copy(self.log, keep / "box-log.txt")
+        if self.disk:
+            subprocess.run(["hdiutil", "detach", "-quiet", "-force", self.dir / "disk"], check=False, timeout=120)
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 def picture(n, w=900, h=600):
@@ -179,9 +224,10 @@ def picture(n, w=900, h=600):
     return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
 
 
-def sign_in(phone, users):
+def sign_in(phone, users, program):
     admin = subprocess.run([users, "admin-key"], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
     service = subprocess.Popen([users, "invite", USERS, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    box = None
     try:
         service.stdin.write(secrets.token_hex(32) + "\n")
         service.stdin.close()
@@ -193,11 +239,13 @@ def sign_in(phone, users):
             said += line
         # its later lines read too, or a full pipe would stop it
         threading.Thread(target=service.stdout.read, daemon=True).start()
+        names = re.search(r"names key ([0-9a-f]+),", said)[1]
+        box = Box(program, admin, names)
         face = FaceID(phone)
-        photos = [phone.pictures / f"made-{i}.png" for i in (1, 2)]
+        photos = [phone.pictures / f"made-{i}.png" for i in (1, 2, 3)]
         for i, p in enumerate(photos, 1):
             p.write_bytes(picture(i))
-        simctl("addmedia", phone.id, *photos)
+        simctl("addmedia", phone.id, *photos[:2])
         # (`simctl privacy grant photos` left the library closed on iOS 26.5)
         phone.allow("kTCCServicePhotos", 2)
 
@@ -206,6 +254,8 @@ def sign_in(phone, users):
                 face.matches()
             elif line.startswith("signin: to be left"):
                 threading.Thread(target=away, daemon=True).start()
+            elif line.startswith("signin: another photo"):
+                threading.Thread(target=simctl, args=("addmedia", phone.id, photos[2]), daemon=True).start()
 
         def away():
             simctl("launch", phone.id, "com.apple.Preferences", stdout=subprocess.DEVNULL)
@@ -217,17 +267,19 @@ def sign_in(phone, users):
         out = phone.run("--signin-test", most=SIGNS_IN, each=each, env={
             "WALK_SHOT": "1",
             "COMMONTY_TEST_INVITE": re.search(r"^Invite code: (.+)$", said, re.M)[1].strip(),
-            "COMMONTY_TEST_FLEET": fleet(admin, re.search(r"names key ([0-9a-f]+),", said)[1]),
+            "COMMONTY_TEST_FLEET": fleet(admin, names, box.key),
         })
         if "signin: passed" not in out:
             phone.log("signin-log.txt")
             raise SystemExit("the sign-in did not pass")
     finally:
+        if box:
+            box.gone(phone.pictures)
         service.kill()
         service.wait(10)
 
 
-def main(app, pictures, users):
+def main(app, pictures, users, box):
     phone = Phone(pictures)
     try:
         simctl("install", phone.id, app)
@@ -245,7 +297,7 @@ def main(app, pictures, users):
         # the walk runs whatever became of the sign-in: each says its own faults
         wrong = []
         try:
-            sign_in(phone, users)
+            sign_in(phone, users, box)
         except SystemExit as e:
             wrong.append(str(e))
         said = phone.run("--walk", most=WALKS, env={"WALK_SHOT": "1"} | {k: v for k, v in os.environ.items() if k.startswith("WALK_")})
@@ -261,6 +313,6 @@ def main(app, pictures, users):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         sys.exit(__doc__)
     main(*sys.argv[1:])

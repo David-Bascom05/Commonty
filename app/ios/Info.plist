@@ -17,6 +17,9 @@
   <key>UIUserInterfaceStyle</key><string>Light</string>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <!-- Photos' new ones go up while Commonty is locked (Sources/Job.swift) -->
+  <key>UIBackgroundModes</key><array><string>processing</string></array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.commonty.app.photos</string></array>
   <key>NSFaceIDUsageDescription</key><string>Commonty unlocks with your face.</string>
   <key>NSPhotoLibraryUsageDescription</key><string>To back up your photos and videos, sealed, to your Commonty.</string>
   <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key><true/>

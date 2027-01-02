@@ -117,7 +117,8 @@ MAY = {
         "a finished job's sealed files, after its run is stored or it failed": "clear_spent",
     },
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
-    "app/keystore/src/enclave.rs": {CARRIES: "delete_key"},
+    "app/keystore/src/android.rs": {OWN: "forget_photos"},
+    "app/keystore/src/enclave.rs": {CARRIES: "delete_key", OWN: "forget_photos"},
     "app/keystore/src/file.rs": {CARRIES: "delete_key"},
     "app/keystore/src/lib.rs": {CARRIES: "remove_private", OWN: "tidy_private"},
     "app/keystore/src/tpm.rs": {CARRIES: "delete_key"},
@@ -146,7 +147,7 @@ MAY = {
         "the copy iOS made of a photo another app shared, once the library holds that photo": "shared_in",
         OWN: "gone",
     },
-    "app/photos/src/photos_locked.rs": {OWN: "done_with"},
+    "app/photos/src/photos_locked.rs": {OWN: "done_with close all_go"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
@@ -386,7 +387,7 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/filing.rs": {
-        "the item is on the account's list, all of it read, and the list is whole on the boxes now: put there once its file was found whole there, or once its phone gave it up": "clear",
+        "the item is on the account's list, all of it read, and the list is whole on the boxes now: put there once its file was found whole there, or once its phone gave it up. Or no box of the account, all of which answered, has a header of it, and the last grant of its add key ended two days ago: no box takes more of it, so it never becomes a photo": "parts_go",
     },
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
     "core/storage/store/src/here.rs": {

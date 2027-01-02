@@ -56,6 +56,36 @@ class IphoneApp(unittest.TestCase):
         self.assertIn('#[cfg(not(target_os = "ios"))]\n        "file" =>', store)
         self.assertRegex(store, r'target_os = "ios"\) \{\n    &\["enclave"\]\n')
 
+    def test_the_key_that_needs_nobody_is_photos_alone(self):
+        """docs/design/add-key.md, On an iPhone"""
+        swift = (ROOT / "app/ios/Sources/Enclave.swift").read_text()
+        phone = swift[swift.index("#else"):]
+        own, sending = phone[:phone.index("static func makeForSending")], phone[phone.index("static func makeForSending"):]
+        self.assertNotIn("AfterFirstUnlock", own)
+        self.assertIn("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [.privateKeyUsage]", sending)
+        self.assertNotIn("rawRepresentation: blob", phone)
+        # one door to it, which the device's own store does not go through
+        asks = [f.relative_to(ROOT).as_posix() for f in (ROOT / "app").rglob("*.rs") if re.search(r'"sending\.', f.read_text())]
+        self.assertEqual(asks, ["app/keystore/src/enclave.rs"])
+        self.assertNotIn("sending", (ROOT / "app/keystore/src/lib.rs").read_text().lower())
+        uses = [f.relative_to(ROOT).as_posix() for f in (ROOT / "app").rglob("*.rs") if "commonty_app_keystore::for_photos" in f.read_text()]
+        self.assertEqual(uses, ["app/photos/src/photos_iphone.rs"])
+
+    def test_a_run_while_locked_is_given_no_way_to_the_device(self):
+        text = (ROOT / "app/photos/src/photos_iphone.rs").read_text()
+        runs = text[text.index("    pub fn jobs("):text.index("    pub struct ThisPhone")]
+        self.assertNotRegex(runs, r"\bDevice\b|unlocked\(")
+        self.assertIn("now() as i64 - HOUR, &ios::job_goes", runs, "no photo of the last hour")
+        # iOS is told of it before the app starts, by the name Info.plist has; a simulator alone can say it began
+        plist = build.info("1.0")
+        self.assertEqual(plist["UIBackgroundModes"], ["processing"])
+        job = (ROOT / "app/ios/Sources/Job.swift").read_text()
+        self.assertEqual([re.search(r'name = "([^"]+)"', job)[1]], plist["BGTaskSchedulerPermittedIdentifiers"])
+        self.assertRegex(job, r"(?s)#if targetEnvironment\(simulator\)\n[^#]*static func begin\(\)[^#]*#endif")
+        self.assertRegex((ROOT / "app/device/src/ios.rs").read_text(), r'#\[cfg\(target_abi = "sim"\)\]\npub fn job_begin')
+        setup = (ROOT / "app/tauri/src/lib.rs").read_text()
+        self.assertLess(setup.index("ios::job_ready()"), setup.index("    builder\n"))
+
     def test_nothing_is_kept_in_a_keychain(self):
         # a keychain's items can go to iCloud's: the key's files stay in a folder no backup takes
         for f in [*(ROOT / "app/ios").rglob("*.swift"), *(ROOT / "app/ios").rglob("*.rs"), ROOT / "app/keystore/src/enclave.rs"]:

@@ -81,8 +81,8 @@ jobs:
       - name: The app for the simulator
         timeout-minutes: 60
         run: python3 app/ios/build.py "$RUNNER_TEMP/app"
-      - name: The made-up users service
-        run: cargo build --locked -p commonty-accounts --bin commonty-users-local
+      - name: The made-up users service and a box
+        run: cargo build --locked -p commonty-accounts --bin commonty-users-local -p commonty-storage-net --bin commonty-storage-box
       # the outside crates, once for each Cargo.lock: this branch's alone, as
       # GitHub gives no other branch a branch's cache
       - if: steps.kept.outputs.cache-hit != 'true' && startsWith(github.ref, 'refs/heads/claude/iphone-')
@@ -99,7 +99,7 @@ jobs:
           UNTIL: ${{ inputs.until }}
         run: |
           [ -z "$UNTIL" ] || export WALK_UNTIL="$UNTIL"
-          python3 tests/iphone/simulator.py "$RUNNER_TEMP/app/Commonty.app" "$RUNNER_TEMP/pictures" target/debug/commonty-users-local
+          python3 tests/iphone/simulator.py "$RUNNER_TEMP/app/Commonty.app" "$RUNNER_TEMP/pictures" target/debug/commonty-users-local target/debug/commonty-storage-box
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

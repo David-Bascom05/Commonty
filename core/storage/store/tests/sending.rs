@@ -98,9 +98,28 @@ fn a_file_stopped_after_every_step_is_the_file_at_every_box() {
         assert!(w.reads().is_none(), "found before it was whole");
         assert!(runs < 10);
     }
-    assert_eq!(runs, 4, "a run for each part, and one for the header");
+    assert_eq!(runs, 5, "a run for each part, one to seal the header and one to send it");
     assert_eq!(w.reads().unwrap(), file);
     for b in &at { assert_eq!(b.asked.borrow().len(), 4, "a part is sent once to a box"); assert_eq!(b.asked.borrow()[3], drop_name(&phone().public(), &Upload::decode(&disk).unwrap().id(), None), "the header last"); }
+}
+
+// told to stop while the header is sealed, with every part at the boxes
+#[test]
+fn no_header_goes_up_once_the_phone_may_send_no_more() {
+    let w = world(&[1 << 40; 3]);
+    w.granted();
+    let file = bytes(900);
+    let at: Vec<At> = w.boxes.iter().map(At::new).collect();
+    let to: Vec<(u64, &dyn DropBox)> = at.iter().enumerate().map(|(i, b)| (100 + i as u64, b as &dyn DropBox)).collect();
+    let (gen, inbox) = w.inbox();
+    let mut u = begin(&file);
+    let mut asked = 0;
+    let sent = u.go(&phone(), (gen, &inbox), &mut Cursor::new(&file), &to, NOW, &mut |_| { asked += 1; Ok(asked == 1) }).unwrap();
+    assert_eq!((sent, asked), (Sent::Going, 2));
+    for b in &at { assert_eq!(b.asked.borrow().len(), 1, "its one part"); }
+    assert!(w.reads().is_none());
+    assert_eq!(w.go(&mut u, &file, &at, NOW), Sent::All);
+    assert_eq!(w.reads().unwrap(), file);
 }
 
 #[test]

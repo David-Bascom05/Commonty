@@ -8,16 +8,21 @@
 //! - A photo changed in Apple's Photos has two files, and both are kept: as it
 //!   was taken, and as it looks (`IMG_E0001`, Apple's own name for it).
 //! - A Live Photo's picture and film keep one name, and share it with no other.
-//! - It goes up while Commonty is open and unlocked, and a locked iPhone keeps
-//!   nothing for it (`Phone::keys` is none).
+//! - While Commonty is locked or off the screen they go up as Android's do
+//!   (photos_locked.rs, docs/design/add-key.md), in iOS's background task: it
+//!   starts when iOS likes, and no photo's being taken starts it. It runs in
+//!   the app's own process, as iOS has no other for it; the app is locked by
+//!   then, and a run is given no way to the device.
 //! - A file is read from a copy in the app's temporary folder, one at a time,
 //!   which is gone when the next is read or the pass ends.
 use crate::photos_adding::{say_later, PhotosAddingExt};
 use crate::photos_import::Pending;
 #[allow(unused_imports)]
 use crate::prelude::*;
+use crate::photos_locked::{Ran, Sealing};
 use crate::photos_phone::Listed;
 use commonty_app_device::device::Device;
+use commonty_app_keystore::{Error, KeyStore};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -163,13 +168,54 @@ pub fn shared_in(device: &Device, inbox: &Path) {
     }
 }
 
+// A run takes no photo of the last hour: a box is not to see to the minute when
+// one was taken (docs/design/add-key.md)
 #[cfg(target_os = "ios")]
-pub use here::{send, ThisPhone};
+const HOUR: i64 = 3600;
+// how often iOS is asked for a run with nothing known to be new
+const LOOK: u64 = 4 * 3600;
+
+// when the next run may be, after one that ended so; none: the next unlock asks
+fn next(ran: &Result<Ran, String>) -> Option<u64> {
+    match ran {
+        // off may be a setting being changed: the app ends the runs, not one of them
+        Ok(Ran::All | Ran::Off) => Some(LOOK),
+        Ok(Ran::Ended) => None,
+        Ok(Ran::Later | Ran::Busy | Ran::Waits | Ran::NoBox | Ran::Stopped) | Err(_) => Some(3600),
+    }
+}
+
+// The phone's own key from `store`, where a locked phone's records lie. Made
+// where there is none, by an unlocked app alone (`makes`). One the Enclave has
+// let go of is no use: `forget` takes what is left of it, so that the new one
+// is not sealed to it
+fn sealing(store: &dyn KeyStore, makes: bool, forget: impl FnOnce() -> Result<(), String>) -> Result<Option<Sealing>, String> {
+    const NAME: &str = "phone";
+    match store.get(NAME, None) {
+        Ok(Some(k)) => if let Ok(k) = <[u8; 32]>::try_from(k.as_slice()) { return Ok(Some(Sealing(k.into()))); },
+        Ok(None) => {}
+        Err(Error::Gone) => {
+            eprintln!("photos: the phone's own key is gone");
+            if makes { forget()?; }
+        }
+        // not known what was sent: an error, never no key
+        Err(e) => return Err(e.to_string()),
+    }
+    if !makes { return Ok(None); }
+    let k = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?);
+    store.put(NAME, &k[..], None).map_err(|e| e.to_string())?;
+    Ok(Some(Sealing(k)))
+}
+
+#[cfg(target_os = "ios")]
+pub use here::{jobs, one, send, ThisPhone};
 #[cfg(target_os = "ios")]
 mod here {
     use super::*;
-    use crate::photos_phone::{Now, Phone, PhotosPhoneExt, Picking};
+    use crate::photos_locked::{Keys, Run};
+    use crate::photos_phone::{Now, Phone, PhotosPhoneExt, Picking, Plan};
     use commonty_app_device::ios;
+    use std::cell::OnceCell;
     use std::sync::Arc;
 
     static COPY: Copy = Copy(Mutex::new(None));
@@ -182,16 +228,61 @@ mod here {
         SWEPT.call_once(|| COPY.end(&dir()));
         device.behind("photos", |s| {
             if let Some(inbox) = ios::inbox() { shared_in(s.device(), &inbox); }
-            s.device().phone_backup_pass(&ThisPhone, commonty_app_device::device::now() as i64);
+            s.device().phone_backup_pass(&ThisPhone::unlocked(&s.device().dir), commonty_app_device::device::now() as i64);
             COPY.end(&dir());
         });
     }
 
-    pub struct ThisPhone;
+    /// Runs of a locked phone, each when iOS starts one, from now on. `dir` is
+    /// the app's own folder: all that a run is given
+    pub fn jobs(dir: &Path) {
+        let dir = dir.to_path_buf();
+        std::thread::spawn(move || loop {
+            if let Err(e) = ios::job_wait() { return eprintln!("photos: nothing is sent while locked: {e}"); }
+            let ran = one(&dir, commonty_app_device::device::now() as i64 - HOUR, &ios::job_goes);
+            match &ran { Ok(how) => eprintln!("photos: sent while locked: {how:?}"), Err(e) => eprintln!("photos: sending while locked: {e}") }
+            if let Some(after) = next(&ran) {
+                if let Err(e) = ios::job_plan(Some(after)) { eprintln!("photos: {e}"); }
+            }
+            ios::job_done(ran.is_ok());
+        });
+    }
+
+    /// One run, of photos from before `before`, in seconds
+    pub fn one(at: &Path, before: i64, going: &dyn Fn() -> bool) -> Result<Ran, String> {
+        let phone = ThisPhone::locked(at);
+        let Some(keys) = phone.keys()? else { return Ok(Ran::Off) };
+        let how = Run { now: commonty_app_device::device::now(), before: Some(before), going, left: &|_| () };
+        let ran = crate::photos_locked::send(at, keys, &phone, &how);
+        // busy, the copy there is the unlocked backup's
+        if !matches!(ran, Ok(Ran::Busy)) { COPY.end(&dir()); }
+        ran
+    }
+
+    pub struct ThisPhone {
+        locked: PathBuf,
+        makes: bool,
+        key: OnceCell<Result<Option<Sealing>, String>>,
+    }
+    impl ThisPhone {
+        pub fn unlocked(dir: &Path) -> ThisPhone { ThisPhone { locked: dir.join("photos").join("locked"), makes: true, key: OnceCell::new() } }
+        /// As a run sees it, with no way to the device
+        pub fn locked(dir: &Path) -> ThisPhone { ThisPhone { makes: false, ..ThisPhone::unlocked(dir) } }
+    }
     impl Phone for ThisPhone {
+        fn keys(&self) -> Result<Option<&dyn Keys>, String> {
+            let key = self.key.get_or_init(|| {
+                std::fs::create_dir_all(&self.locked).map_err(|e| e.to_string())?;
+                sealing(&commonty_app_keystore::for_photos(self.locked.clone()), self.makes, || self.forget_key())
+            });
+            Ok(key.as_ref().map_err(String::clone)?.as_ref().map(|k| k as &dyn Keys))
+        }
+        fn forget_key(&self) -> Result<(), String> { commonty_app_keystore::forget_photos(&self.locked).map_err(|e| e.to_string()) }
+        // what this pass does not get to goes up when iOS next has time for it
+        fn plan(&self, p: &Plan) -> Result<(), String> { ios::job_plan(p.on.then_some(if p.files > 0 { 0 } else { LOOK })) }
         fn now(&self) -> Result<Now, String> {
             let v = ios::gallery_now()?;
-            Ok(Now { allowed: v["allowed"].as_str().unwrap_or("none").into(), unmetered: !ios::metered(), charging: v["charging"] == true,
+            Ok(Now { allowed: v["allowed"].as_str().unwrap_or("none").into(), unmetered: !ios::metered(), charging: v["charging"] == true, saver: v["saver"] == true,
                 mark: v["mark"].as_str().unwrap_or_default().into(), whole: true })
         }
         fn list(&self) -> Result<Vec<Listed>, String> { listed(&ios::gallery()?) }
@@ -233,6 +324,55 @@ mod tests {
         let v = json!([["A", 1, "IMG_1.PNG", 5, 1, 1, true], ["B", 2, "RPReplay_Final1.MP4", 5, 1, 1, false], ["C", 1, "IMG_2.JPG", 5, 1, 1, false]]);
         let got = listed(&v).unwrap();
         assert_eq!(got.iter().map(|l| camera(&l.folder)).collect::<Vec<_>>(), [false, false, true]);
+    }
+
+    // a store in memory, which can be away, or have let go of its key
+    #[derive(Default)]
+    struct Store { kept: Mutex<Option<Vec<u8>>>, says: Mutex<Option<fn() -> Error>> }
+    impl KeyStore for Store {
+        fn id(&self) -> &'static str { "test" }
+        fn kind(&self) -> &'static str { "a test's" }
+        fn needs_pin(&self) -> bool { false }
+        fn put(&self, _: &str, secret: &[u8], _: Option<&str>) -> commonty_app_keystore::Result<()> {
+            *self.kept.lock().unwrap() = Some(secret.to_vec());
+            Ok(())
+        }
+        fn get(&self, _: &str, _: Option<&str>) -> commonty_app_keystore::Result<Option<commonty_app_keystore::Secret>> {
+            if let Some(e) = *self.says.lock().unwrap() { return Err(e()); }
+            Ok(self.kept.lock().unwrap().clone().map(Into::into))
+        }
+    }
+
+    #[test]
+    fn only_an_unlocked_app_makes_the_phone_s_own_key_and_never_while_it_is_only_away() {
+        let store = Store::default();
+        let key = |makes: bool, forget: &dyn Fn()| sealing(&store, makes, || { forget(); Ok(()) }).map(|k| k.map(|k| *k.0));
+        let never = || panic!("nothing was to be let go of");
+        assert_eq!(key(false, &never), Ok(None), "a run makes none");
+        let first = key(true, &never).unwrap().unwrap();
+        assert_eq!((key(true, &never), key(false, &never)), (Ok(Some(first)), Ok(Some(first))));
+        // it does not answer: what was sent is not known, and no new key hides that
+        *store.says.lock().unwrap() = Some(|| Error::Failed("away".into()));
+        assert!(key(true, &never).is_err() && key(false, &never).is_err());
+        // the Enclave has let go of it
+        *store.says.lock().unwrap() = Some(|| Error::Gone);
+        assert_eq!(key(false, &never), Ok(None));
+        assert_eq!(*store.kept.lock().unwrap(), Some(first.to_vec()), "a run changes nothing");
+        let gone = std::cell::Cell::new(0);
+        let new = key(true, &|| gone.set(gone.get() + 1)).unwrap().unwrap();
+        assert_eq!(gone.get(), 1);
+        assert_ne!(new, first);
+        // what is left of the old one can't be taken: no new one is sealed to it
+        assert!(sealing(&store, true, || Err("read only".into())).is_err());
+    }
+
+    #[test]
+    fn every_end_but_a_grant_s_asks_ios_for_another_run() {
+        use Ran::*;
+        assert_eq!(next(&Ok(Ended)), None);
+        for how in [All, Off] { assert_eq!(next(&Ok(how)), Some(LOOK)); }
+        for how in [Later, Busy, Waits, NoBox, Stopped] { assert_eq!(next(&Ok(how)), Some(3600), "{how:?}"); }
+        assert_eq!(next(&Err("x".into())), Some(3600));
     }
 
     #[test]

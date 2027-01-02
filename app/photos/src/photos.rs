@@ -259,6 +259,8 @@ pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(
 pub struct Sending<'a> {
     d: &'a Device,
     here: bool,
+    // whether the files may still go up, asked before each part
+    goes: Goes,
     session: Mutex<Option<commonty_storage::client::Direct>>,
     // sessions given up: what was sent in one is not stored, so nothing
     // stored before it is committed (`sources_done`)
@@ -268,9 +270,11 @@ pub struct Sending<'a> {
 }
 
 impl<'a> Sending<'a> {
-    pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, here: false, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
+    pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, here: false, goes: Arc::new(|| true), session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
-    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
+    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { self.may()?; send(self.d, up) }
+
+    fn may(&self) -> Result<(), String> { if (self.goes)() { Ok(()) } else { Err("stopped, as it is no longer to go up".into()) } }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -305,6 +309,7 @@ impl Blobs for Sending<'_> {
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
+        let r: &mut dyn std::io::Read = &mut While { r, may: &|| self.may() };
         if self.here || !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -335,6 +340,8 @@ impl Blobs for Sending<'_> {
     }
 
     fn sources_done(&self) -> Result<(), String> {
+        // no entry is made of what came up to here, and the session ends with this
+        self.may()?;
         let session = self.session.lock().unwrap_or_else(|e| e.into_inner()).take();
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
@@ -356,6 +363,15 @@ impl Blobs for Sending<'_> {
     }
 }
 
+// a file that is read only as long as it may go up
+struct While<'a> { r: &'a mut dyn std::io::Read, may: &'a dyn Fn() -> Result<(), String> }
+impl std::io::Read for While<'_> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        (self.may)().map_err(std::io::Error::other)?;
+        self.r.read(to)
+    }
+}
+
 // One import's writes at a time (an import, a program's, a backup's): what
 // they place and store is never raced by another's. The library itself is
 // held only to read where a file goes and to commit
@@ -367,6 +383,9 @@ pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or
 /// whether this device lacked the room for it, and whether a send to the
 /// boxes failed.
 pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
+
+/// Whether what is being brought in may still go up
+pub type Goes = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// A file to bring into Photos: held whole, or too large to (read in parts).
 pub enum Bring {
@@ -579,6 +598,7 @@ pub trait PhotosExt {
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_bring_with(&self, files: Vec<Bring>, once: bool) -> Result<Brought, String>;
     fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String>;
+    fn photos_bring_while(&self, files: Vec<Bring>, once: bool, here: bool, goes: Goes) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
     fn photos_download(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
@@ -701,13 +721,17 @@ impl PhotosExt for Device {
 
     /// The same; `here`: saved on this device with no box asked, and sent by
     /// the next sync, as any other file is
-    fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String> {
+    fn photos_bring_to(&self, files: Vec<Bring>, once: bool, here: bool) -> Result<Brought, String> { self.photos_bring_while(files, once, here, Arc::new(|| true)) }
+
+    /// The same, as long as `goes`: after that no part of a file goes up any
+    /// more, and one that was on its way is no photo
+    fn photos_bring_while(&self, files: Vec<Bring>, once: bool, here: bool, goes: Goes) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let fp_key = p.read().fp_key();
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let mut b = Sending::new(self);
-        b.here = here;
+        (b.here, b.goes) = (here, goes);
         let now = commonty_app_device::device::now() as i64;
         let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();

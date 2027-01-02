@@ -1,5 +1,6 @@
 # commonty-app-keystore: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "android")] pub use android::
+crate: #[cfg(target_os = "ios")] pub use enclave::
 crate: #[cfg(target_os = "linux")] pub use
 crate: #[cfg(target_os = "macos")] pub use macos::KeychainStore
 crate: #[cfg(windows)] pub use windows::
@@ -32,14 +33,20 @@ crate: pub type Result<T> = std::result::Result<T, Error>
 crate: pub type Secret = Zeroizing<Vec<u8>>
 crate: pub use file::
 crate::android: impl AndroidStore
+crate::android: impl AndroidStore :: pub fn for_photos(dir: PathBuf) -> AndroidStore
 crate::android: impl AndroidStore :: pub fn for_tv(dir: PathBuf) -> AndroidStore
+crate::android: impl AndroidStore :: pub fn forget_photos() -> Result<()>
 crate::android: impl AndroidStore :: pub fn new(dir: PathBuf) -> AndroidStore
 crate::android: impl KeyStore for AndroidStore
 crate::android: pub fn kept_in() -> Result<String>
 crate::android: pub struct AndroidStore
 crate::enclave: #[cfg(target_os = "ios")] impl Enclave for Phone
+crate::enclave: #[cfg(target_os = "ios")] impl Enclave for Sending
 crate::enclave: #[cfg(target_os = "ios")] impl From<commonty_app_ios::Refusal> for Error
+crate::enclave: #[cfg(target_os = "ios")] pub fn for_photos(dir: PathBuf) -> impl KeyStore
+crate::enclave: #[cfg(target_os = "ios")] pub fn forget_photos(dir: &std::path::Path) -> Result<()>
 crate::enclave: #[cfg(target_os = "ios")] pub struct Phone
+crate::enclave: #[cfg(target_os = "ios")] pub struct Sending
 crate::enclave: impl<E: Enclave> EnclaveStore<E>
 crate::enclave: impl<E: Enclave> EnclaveStore<E> :: pub fn with(dir: PathBuf, enclave: E) -> EnclaveStore<E>
 crate::enclave: impl<E: Enclave> KeyStore for EnclaveStore<E>

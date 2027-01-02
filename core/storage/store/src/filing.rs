@@ -111,8 +111,25 @@ fn list_name(adder: &Key) -> String {
     format!("{FILED}/{}", hex(adder))
 }
 
+/// An item with no header at any box: no photo, and none to be once its add
+/// key's last grant is over, as no box takes more of it then
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unfinished {
+    pub adder: Key,
+    pub item: [u8; 16],
+    ends: u64,
+}
+impl Unfinished {
+    /// A day's difference between two clocks on either side
+    pub fn over(&self, now: u64) -> bool {
+        now > self.ends.saturating_add(2 * 86_400)
+    }
+}
+
 /// The boxes as this device has them, to ask with no client held
 pub struct Drops {
+    // every box of the account is among them
+    all: bool,
     stores: Vec<Arc<dyn PieceStore>>,
     owner: Key,
     now: HashSet<Key>,
@@ -139,6 +156,41 @@ impl Drops {
                 Some(Waiting { adder, item, from, ends })
             })
             .collect()
+    }
+
+    /// What was begun and has no header. None while a box of the account does
+    /// not answer, as the header may be there
+    pub fn unfinished(&self) -> Option<Vec<Unfinished>> {
+        let mut found: BTreeMap<(Key, [u8; 16]), bool> = BTreeMap::new();
+        let mut each = |name: &str| {
+            if let Some((adder, item, part)) = drop_parts(name) {
+                if let Some(id) = item_id(item) {
+                    *found.entry((adder, id)).or_default() |= part == HEADER;
+                }
+            }
+        };
+        let answered = self.stores.iter().all(|s| each_name(s.as_ref(), DROPS, &mut each).is_ok());
+        let of = |((adder, item), _)| Some(Unfinished { adder, item, ends: self.ends(&adder)? });
+        (self.all && answered).then(|| found.into_iter().filter(|(_, header)| !header).filter_map(of).collect())
+    }
+
+    // when the last grant of this add key ends that a device of the account
+    // ever signed; none when a box does not say, or there is no such grant
+    fn ends(&self, adder: &Key) -> Option<u64> {
+        let mut last = None;
+        for s in &self.stores {
+            let b = match s.get(&format!("{ADDERS}/{}", hex(adder))) {
+                Ok(b) => b,
+                Err(e) if crate::boxes::says_absent(&e) => continue,
+                Err(_) => return None,
+            };
+            let Ok(g) = Grant::open(&b) else { continue };
+            let ours = self.now.contains(&g.device) || self.ever.contains(&g.device);
+            if g.owner == self.owner && g.adder == *adder && ours {
+                last = last.max(Some(g.ends));
+            }
+        }
+        last
     }
 
     // whose the add key is, by a grant with its device's own signature. An
@@ -225,7 +277,17 @@ impl Drops {
         if !c.list.whole() {
             return false;
         }
-        let dir = format!("{DROPS}{}/{}/", hex(&c.adder), hex(&c.item));
+        self.parts_go(&c.adder, &c.item)
+    }
+
+    /// The parts of an unfinished item, gone once its add key's last grant is
+    /// over; whether none is left
+    pub fn clear_over(&self, u: &Unfinished, now: u64) -> bool {
+        u.over(now) && self.parts_go(&u.adder, &u.item)
+    }
+
+    fn parts_go(&self, adder: &Key, item: &[u8; 16]) -> bool {
+        let dir = format!("{DROPS}{}/{}/", hex(adder), hex(item));
         let mut all = true;
         for s in &self.stores {
             let mut names = vec![];
@@ -334,6 +396,7 @@ impl Client {
     pub fn drops(&self) -> Drops {
         let places = self.places_nearest_first();
         Drops {
+            all: self.cat.boxes.iter().all(|b| self.stores.contains_key(&b.place)),
             stores: places.iter().filter_map(|p| self.stores.get(p).cloned()).collect(),
             owner: self.owner(),
             now: self.account().devices().iter().map(|d| d.sign).collect(),

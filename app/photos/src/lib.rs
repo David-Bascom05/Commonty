@@ -29,6 +29,8 @@ pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+#[cfg(target_os = "android")]
+mod photos_job;
 pub mod photos_phone;
 #[cfg(any(target_os = "ios", all(test, unix)))]
 pub mod photos_iphone;
@@ -101,6 +103,13 @@ impl Service for Photos {
         if photos::used_here(device) {
             photos::read_again(device);
         }
+    }
+    // what a phone kept to send while locked, its key and its jobs
+    fn revoked(&self, _device: &Device) {
+        #[cfg(target_os = "android")]
+        photos_locked::PhotosLockedExt::phone_locked_left(_device, &photos_phone::ThisPhone::unlocked(&_device.dir));
+        #[cfg(target_os = "ios")]
+        photos_locked::PhotosLockedExt::phone_locked_left(_device, &photos_iphone::ThisPhone::unlocked(&_device.dir));
     }
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         photos_here::kept_files(device, id)

@@ -22,7 +22,8 @@ export function phoneBackup({ ask, fail }) {
     if (!b.total) return "";
     if (b.there >= b.total) return "Everything is in Photos";
     const some = `${b.there.toLocaleString()} of ${b.total.toLocaleString()} are in Photos`;
-    return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : onIPhone() ? `${some}. Keep Commonty open` : some;
+    return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges`
+      : b.waits === "saver" ? `${some}. The rest go up once ${onIPhone() ? "Low Power Mode" : "battery saver"} is off` : some;
   };
   const allow = (text, label, more) => el("div", { className: "ph-line" }, el("span", { text }),
     el("c-button", { label, variant: "secondary", size: "small", onclick: () => set({ on: true, ...more }) }));

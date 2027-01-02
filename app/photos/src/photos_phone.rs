@@ -42,6 +42,8 @@ pub struct Now {
     pub allowed: String,
     pub unmetered: bool,
     pub charging: bool,
+    /// The phone's battery saver is on
+    pub saver: bool,
     /// Another one when anything in the gallery changed; empty where the phone has none
     pub mark: String,
     /// It lists no file before it is whole (Android 10 on)
@@ -53,8 +55,23 @@ pub trait Phone {
     /// The gallery, the newest first
     fn list(&self) -> Result<Vec<Listed>, String>;
     fn open(&self, uri: &str) -> Picking;
-    /// The phone's own key, where it sends while locked too (photos_locked.rs)
-    fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { None }
+    /// The phone's own key, where it sends while locked too (photos_locked.rs).
+    /// An error is not none: what was sent while locked is then not known
+    fn keys(&self) -> Result<Option<&dyn crate::photos_locked::Keys>, String> { Ok(None) }
+    /// The phone's own key goes, and nothing it sealed opens again
+    fn forget_key(&self) -> Result<(), String> { Err("this phone keeps no key of its own".into()) }
+    /// The phone is told when to send while Commonty is locked
+    fn plan(&self, _: &Plan) -> Result<(), String> { Ok(()) }
+}
+/// When the phone sends by itself: the person's settings, and how much there
+/// is to send now
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Plan {
+    pub on: bool,
+    pub wifi: bool,
+    pub charging: bool,
+    pub files: usize,
+    pub bytes: u64,
 }
 /// Opens one of the gallery's files, each time from its start
 pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>;
@@ -64,8 +81,8 @@ pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) on: bool,
-    wifi: bool,
-    charging: bool,
+    pub(crate) wifi: bool,
+    pub(crate) charging: bool,
     // folders seen and not chosen; every other one seen is backed up
     pub(crate) off: BTreeSet<PathBuf>,
 }
@@ -126,8 +143,62 @@ fn gallery(device: &Device, sitting: &Sitting, phone: &dyn Phone, now: &Now) -> 
 }
 
 // why nothing goes up now, if so
-pub(crate) fn waits(s: &Settings, now: &Now) -> Option<&'static str> {
-    if s.wifi && !now.unmetered { Some("wifi") } else if s.charging && !now.charging { Some("charging") } else { None }
+pub(crate) fn waits(wifi: bool, charging: bool, now: &Now) -> Option<&'static str> {
+    if wifi && !now.unmetered { Some("wifi") } else if charging && !now.charging { Some("charging") } else if now.saver && !now.charging { Some("saver") } else { None }
+}
+
+fn planned(device: &Device, sitting: &Sitting, phone: &dyn Phone) -> Result<(), String> {
+    let s: Settings = read(device, SETTINGS)?;
+    let mut plan = Plan { on: s.on, wifi: s.wifi, charging: s.charging, ..Plan::default() };
+    if s.on {
+        let (listed, _) = gallery(device, sitting, phone, &phone.now()?)?;
+        // with the folders just seen
+        crate::photos_locked::chosen(device, phone)?;
+        let (s, sent): (Settings, Watched) = (read(device, SETTINGS)?, read(device, SENT)?);
+        let pending = sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone()).ok_or("locked")?;
+        for (l, size) in listed.iter().filter_map(|l| Some((l, l.size?))) {
+            let path = l.folder.join(&l.name);
+            if s.off.contains(&l.folder) || sent.has(&path, size, l.modified) { continue; }
+            let this = (path, size, l.modified);
+            if pending.all.contains(&this) && !pending.begun.contains(&this) { continue; }
+            plan.files += 1;
+            plan.bytes += size;
+        }
+    }
+    phone.plan(&plan)
+}
+
+// the person's change. `writing`: right before the setting is written, with
+// the old choice gone (tests)
+pub(crate) fn set(device: &Device, phone: &dyn Phone, action: &Value, writing: impl FnOnce()) -> Result<Value, String> {
+    device.photos_unlocked()?;
+    let sent: Watched = read(device, SENT)?;
+    let folder = action["at"].as_u64().and_then(|at| sent.folders().get(at as usize)).cloned();
+    // the camera's own folder is one of the list, to turn off as any other,
+    // also on a phone that has taken no photo yet
+    if action["on"] == true { change(device, SENT, |w: &mut Watched| w.add(vec!["DCIM/Camera".into()]))?; }
+    // "saved" is said once it holds for a locked phone too
+    // and a file the unlocked backup has begun stops first
+    let changed = || if let Some(sitting) = device.this_sitting() { sitting.memory(|c: &mut Changes| c.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)); };
+    changed();
+    let set = crate::photos_locked::chosen_anew(device, phone, || { writing(); change(device, SETTINGS, |s: &mut Settings| {
+        if let Some(v) = action["on"].as_bool() { s.on = v; }
+        if let Some(v) = action["wifi"].as_bool() { s.wifi = v; }
+        if let Some(v) = action["charging"].as_bool() { s.charging = v; }
+        match (folder, action["chosen"].as_bool()) {
+            (Some(f), Some(true)) => { s.off.remove(&f); }
+            (Some(f), Some(false)) => { s.off.insert(f); }
+            _ => {}
+        }
+    }).map(|_| ()) });
+    // and one begun since, by what was set until just now
+    changed();
+    set?;
+    // its jobs as they are to be now: one that runs ends
+    if let Some(sitting) = device.this_sitting() {
+        if let Err(e) = planned(device, &sitting, phone) { eprintln!("photos: sending while locked is not planned yet: {e}"); }
+    }
+    device.phone_backup_view(phone)
 }
 
 pub trait PhotosPhoneExt {
@@ -163,26 +234,11 @@ impl PhotosPhoneExt for Device {
         // the camera first, then those with the most in them
         folders.sort_by_key(|f| (!f["camera"].as_bool().unwrap_or(false), std::cmp::Reverse(f["count"].as_u64())));
         Ok(json!({ "phone": true, "allowed": now.allowed, "on": s.on, "wifi": s.wifi, "charging": s.charging, "folders": folders,
-            "running": running, "anew": anew && s.on, "total": total, "there": there, "waits": waits(&s, &now) }))
+            "running": running, "anew": anew && s.on, "total": total, "there": there, "waits": waits(s.wifi, s.charging, &now) }))
     }
 
     /// `on`, `wifi`, `charging`, or the folder `at` with `chosen`.
-    fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String> {
-        self.photos_unlocked()?;
-        let sent: Watched = read(self, SENT)?;
-        let folder = action["at"].as_u64().and_then(|at| sent.folders().get(at as usize)).cloned();
-        change(self, SETTINGS, |s: &mut Settings| {
-            if let Some(v) = action["on"].as_bool() { s.on = v; }
-            if let Some(v) = action["wifi"].as_bool() { s.wifi = v; }
-            if let Some(v) = action["charging"].as_bool() { s.charging = v; }
-            match (folder, action["chosen"].as_bool()) {
-                (Some(f), Some(true)) => { s.off.remove(&f); }
-                (Some(f), Some(false)) => { s.off.insert(f); }
-                _ => {}
-            }
-        })?;
-        self.phone_backup_view(phone)
-    }
+    fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String> { set(self, phone, action, || ()) }
 
     /// Send what is new in the chosen folders. Quiet when it is off, when the
     /// phone is not on Wi-Fi or charging as asked, or while a pass goes on.
@@ -196,29 +252,49 @@ impl PhotosPhoneExt for Device {
             Ok(turn) => turn,
             Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
         };
-        // first what became of the files sent while locked
-        if phone.keys().is_some_and(|keys| !self.phone_locked_settle(keys, now.max(0) as u64)) { return; }
+        // first what became of the files sent while locked; and the phone told
+        // before anything goes up, as this pass may be cut short
+        let locked = || {
+            match phone.keys() {
+                Ok(Some(keys)) => if !self.phone_locked_settle(phone, keys, now.max(0) as u64) { return false; },
+                Ok(None) => {}
+                Err(e) => { eprintln!("photos: no backup from this phone now: {e}"); return false; }
+            }
+            if let Err(e) = planned(self, &sitting, phone) { eprintln!("photos: sending while locked is not planned yet: {e}"); }
+            true
+        };
+        if !locked() { return; }
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
             let is = phone.now()?;
             let (listed, _) = gallery(self, &sitting, phone, &is)?;
             // read after it: the folders just seen are in both
+            let changes = sitting.memory(|c: &mut Changes| c.clone()).ok_or("locked")?.0;
+            let was = changes.load(std::sync::atomic::Ordering::SeqCst);
+            let here = sitting.clone();
+            let goes: crate::photos::Goes = Arc::new(move || here.now() && changes.load(std::sync::atomic::Ordering::SeqCst) == was);
             let (set, mut sent) = (read(self, SETTINGS)?, read::<Watched>(self, SENT)?);
-            let app = Backup { device: self, sitting: &sitting, phone, set };
+            let app = Backup { device: self, sitting: &sitting, phone, set, goes };
             if app.may() { sent.pass(now, &InGallery { listed: &listed, app: &app, whole: is.whole }, &app); }
             // set otherwise while it ran: once more, as it is set now
-            Ok::<_, String>(!sitting.now() || read::<Settings>(self, SETTINGS)? == app.set)
+            Ok::<_, String>(!sitting.now() || ((app.goes)() && read::<Settings>(self, SETTINGS)? == app.set))
         };
         loop {
             match once() {
                 Ok(true) => return,
-                Ok(false) => {}
+                // what a locked phone goes by too
+                Ok(false) => if !locked() { return; },
                 Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
             }
         }
     }
 }
+
+// how often the person set the backup otherwise in this sitting
+#[derive(Clone, Default)]
+struct Changes(Arc<std::sync::atomic::AtomicU64>);
+impl OfSitting for Changes { const APP: &'static str = "photos"; }
 
 // A pass goes on for this sitting
 #[derive(Clone, Default)]
@@ -236,12 +312,12 @@ impl Drop for Passing<'_> {
     fn drop(&mut self) { self.0.memory(|p: &mut Pass| p.0 = false); }
 }
 
-struct Backup<'a> { device: &'a Device, sitting: &'a Sitting, phone: &'a dyn Phone, set: Settings }
+struct Backup<'a> { device: &'a Device, sitting: &'a Sitting, phone: &'a dyn Phone, set: Settings, goes: crate::photos::Goes }
 impl Backup<'_> {
     // as set when the pass began: a change ends it, and the next one follows
     fn may(&self) -> bool {
         self.set.on && read::<Settings>(self.device, SETTINGS).is_ok_and(|s| s == self.set)
-            && self.phone.now().is_ok_and(|n| n.allowed != "none" && waits(&self.set, &n).is_none())
+            && self.phone.now().is_ok_and(|n| n.allowed != "none" && waits(self.set.wifi, self.set.charging, &n).is_none())
     }
 }
 impl Take for Backup<'_> {
@@ -251,11 +327,11 @@ impl Take for Backup<'_> {
     fn take(&self, n: New) -> Result<(), String> {
         let name = n.file.name.clone();
         let one = crate::photos::to_bring(n.file, "Backed up from this phone").map_err(|e| format!("{name}: {e}"))?;
-        match self.device.photos_bring_with(vec![one], true)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+        match self.device.photos_bring_while(vec![one], true, false, self.goes.clone())?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
     fn keep(&self, known: &Watched) {
         // for a locked phone too, which needs no unlock to be told
-        if let Some(Err(e)) = self.phone.keys().map(|keys| crate::photos_locked::noted(&self.device.dir, keys, known)) {
+        if let Err(e) = self.phone.keys().and_then(|keys| keys.map_or(Ok(()), |keys| crate::photos_locked::noted(&self.device.dir, keys, known))) {
             eprintln!("photos: what was backed up is not noted for a locked phone yet: {e}");
         }
         if let Err(e) = change(self.device, SENT, |w: &mut Watched| w.learn(known)) { eprintln!("photos: what was backed up is not noted yet: {e}"); }
@@ -277,7 +353,7 @@ impl From for InGallery<'_> {
     fn files(&self, folder: &Path) -> Option<Vec<New>> {
         if self.app.set.off.contains(folder) { return None; }
         // sent while locked, and waiting to be filed in (photos_locked.rs)
-        let pending = self.app.sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone())?.0;
+        let pending = self.app.sitting.memory(|p: &mut crate::photos_locked::Pending| p.clone())?.all;
         let waits = |l: &Listed| l.size.is_some_and(|n| pending.contains(&(l.folder.join(&l.name), n, l.modified)));
         Some(self.listed.iter().filter(|l| l.folder == folder && !waits(l)).map(|l| {
             let open = self.app.phone.open(&l.uri);
@@ -289,17 +365,47 @@ impl From for InGallery<'_> {
 /// A pass on a thread of its own
 #[cfg(target_os = "android")]
 pub fn send(device: &Device) {
-    device.behind("photos", |s| s.device().phone_backup_pass(&ThisPhone, commonty_app_device::device::now() as i64));
+    device.behind("photos", |s| s.device().phone_backup_pass(&ThisPhone::unlocked(&s.device().dir), commonty_app_device::device::now() as i64));
 }
 
 /// The phone itself (app/android, Phone.kt)
 #[cfg(target_os = "android")]
-pub struct ThisPhone;
+pub struct ThisPhone {
+    dir: PathBuf,
+    // an unlocked app makes the key where there is none
+    makes: bool,
+    key: std::cell::OnceCell<Result<Option<crate::photos_locked::Sealing>, String>>,
+}
+#[cfg(target_os = "android")]
+impl ThisPhone {
+    pub fn unlocked(dir: &Path) -> ThisPhone { ThisPhone { dir: dir.into(), makes: true, key: Default::default() } }
+    /// As the phone's own job sees it, with no way to the device
+    pub fn locked(dir: &Path) -> ThisPhone { ThisPhone { dir: dir.into(), makes: false, key: Default::default() } }
+
+    fn key(&self) -> Result<Option<crate::photos_locked::Sealing>, String> {
+        use commonty_app_keystore::{AndroidStore, Error, KeyStore};
+        const NAME: &str = "phone";
+        let place = self.dir.join("photos").join("locked");
+        let store = AndroidStore::for_photos(place.clone());
+        match store.get(NAME, None) {
+            Ok(Some(k)) => if let Ok(k) = <[u8; 32]>::try_from(k.as_slice()) { return Ok(Some(crate::photos_locked::Sealing(k.into()))); },
+            Ok(None) => {}
+            // the Keystore has let go of its key: what it sealed is no use
+            Err(Error::Gone) => eprintln!("photos: the phone's own key is gone"),
+            Err(e) => return Err(e.to_string()),
+        }
+        if !self.makes { return Ok(None); }
+        let k = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?);
+        std::fs::create_dir_all(&place).map_err(|e| e.to_string())?;
+        store.put(NAME, &k[..], None).map_err(|e| e.to_string())?;
+        Ok(Some(crate::photos_locked::Sealing(k)))
+    }
+}
 #[cfg(target_os = "android")]
 impl Phone for ThisPhone {
     fn now(&self) -> Result<Now, String> {
         let v = commonty_app_device::android::gallery_now()?;
-        Ok(Now { allowed: v["allowed"].as_str().unwrap_or("none").into(), unmetered: v["unmetered"] == true, charging: v["charging"] == true,
+        Ok(Now { allowed: v["allowed"].as_str().unwrap_or("none").into(), unmetered: v["unmetered"] == true, charging: v["charging"] == true, saver: v["saver"] == true,
             mark: v["mark"].as_str().unwrap_or_default().into(), whole: v["whole"] == true })
     }
     fn list(&self) -> Result<Vec<Listed>, String> { listed(&commonty_app_device::android::gallery()?) }
@@ -307,6 +413,12 @@ impl Phone for ThisPhone {
         let uri = uri.to_string();
         Arc::new(move || commonty_app_device::android::gallery_open(&uri))
     }
+    fn keys(&self) -> Result<Option<&dyn crate::photos_locked::Keys>, String> {
+        let key = self.key.get_or_init(|| self.key()).as_ref().map_err(String::clone)?;
+        Ok(key.as_ref().map(|k| k as &dyn crate::photos_locked::Keys))
+    }
+    fn forget_key(&self) -> Result<(), String> { commonty_app_keystore::AndroidStore::forget_photos().map_err(|e| e.to_string()) }
+    fn plan(&self, plan: &Plan) -> Result<(), String> { commonty_app_device::android::photos_plan(&json!(plan)) }
 }
 
 // what Phone.gallery answers: {"files": [[uri, folder, name, size, modified], ..]}

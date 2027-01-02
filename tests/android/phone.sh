@@ -5,7 +5,7 @@
 # An Android 13 phone (the test phone's system) at a phone's size, with a
 # phone's memory and cores: at 2 GB and 2 cores the Google image swapped
 # from boot and its system threads starved (a 20 s ANR in System UI's start)
-emulator android-33/google_apis/x86_64 1080 2340 440
+emulator "${PHONE_IMAGE:-android-33/google_apis/x86_64}" 1080 2340 440
 # the system's own start is over once the home screen has the focus
 home() { $adb shell dumpsys window | grep mCurrentFocus | grep -q Launcher; }
 most=120 until_ok "the home screen" home
@@ -105,3 +105,59 @@ expect() {
 # a button or a link by its words; the nth field
 button() { touch_at Button "\"$1\""; }
 field() { touch_at EditText '' "$1"; }
+
+# the app's window and whatever is in front of it
+focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d" | tr -d '\r'; }
+# the phone locked and unlocked with its PIN: the app locks with it
+unlock_phone() {
+  $adb shell input keyevent KEYCODE_SLEEP
+  asleep() { not_dumped "mWakefulness=Awake" power; }
+  most=30 until_ok "the emulator asleep" asleep
+  $adb shell input keyevent KEYCODE_WAKEUP
+  lock_screen() { awake_power && dumped "isKeyguardShowing=true" window; }
+  most=30 until_ok "the lock screen" lock_screen
+  most=30 until_ok "the PIN pad" pin_pad
+  $adb shell input text 1111
+  $adb shell input keyevent KEYCODE_ENTER
+  most=30 until_ok "the emulator unlocked" awake
+}
+# a picture made here, each its own: the app's window lets no one take a
+# screenshot, so screencap writes an empty file while it is in front
+picture() {
+  node -e '
+    const { deflateSync, crc32 } = require("node:zlib"), [w, h, n] = [900, 600, +process.argv[1]];
+    const crc = b => { if (crc32) return crc32(b); let c = ~0; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; };
+    const part = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(b.length + 8); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(crc(b), b.length + 4); return o; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+    const rows = Buffer.alloc(h * (w * 3 + 1));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set([x * n >> 2 & 255, y * n >> 1 & 255, n * 60 & 255], y * (w * 3 + 1) + 1 + x * 3);
+    process.stdout.write(Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), part("IHDR", head), part("IDAT", deflateSync(rows)), part("IEND", Buffer.alloc(0))]));
+  ' "$1"
+}
+in_gallery() { local g; g=$($adb shell content query --uri content://media/external/images/media --projection relative_path:_display_name | tr -d '\r'); [ "$(grep -c "_display_name=$1" <<<"$g")" -ge 1 ]; }
+# a thing by its words, of whatever kind; the menu's row is dragged to it
+by_words() {
+  dump | grep -F -- "\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
+    awk '$3 > $1 && $4 > $2 && $3 < 1080 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }' | head -1
+}
+menu_to() {
+  local at row end
+  end=$(( $(date +%s) + 60 ))
+  while :; do
+    # the row's height, by whichever of its words is on the screen
+    row=$(by_words Albums | cut -d' ' -f2)
+    [ -n "$row" ] || row=$(by_words Trash | cut -d' ' -f2)
+    at=$(by_words "$1")
+    [ -n "$at" ] && [ "${at#* }" = "$row" ] && break
+    if [ "$(date +%s)" -ge "$end" ]; then say "photos: no $1 in the menu"; dump >&2; return 1; fi
+    if [ -n "$row" ]; then $adb shell input swipe 900 "$row" 300 "$row" 300; fi
+    sleep 0.5
+  done
+  # shellcheck disable=SC2086
+  $adb shell input tap $at
+}
+open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 1
+  # shellcheck disable=SC2086
+  $adb shell input tap $at; says '"Albums"'; }
+# a WebView of before 2024 calls a switch a toggle button
+switch() { local kind=Switch; [ -z "$(middle ToggleButton "\"$1\"")" ] || kind=ToggleButton; touch_at $kind "\"$1\""; }

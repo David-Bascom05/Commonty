@@ -24,6 +24,8 @@ private let parts: [String: Part] = [
     "enclave.ready": { _ in try Person.canBeAsked(); return Data() },
     "enclave.make": { _ in try Enclave.make() },
     "enclave.agree": { try Enclave.agree($0) },
+    "sending.make": { _ in try Enclave.makeForSending() },
+    "sending.agree": { try Enclave.agreeForSending($0) },
     "enclave.forget": { _ in Person.forget(); return Data() },
     "person.ask": { try Person.ask(String(decoding: $0, as: UTF8.self)); return Data() },
     "phone.model": { _ in Data(Phone.model.utf8) },
@@ -38,6 +40,19 @@ private let parts: [String: Part] = [
     "photos.export": { try Library.export($0); return Data() },
     "share": { try Share.file(String(decoding: $0, as: UTF8.self)); return Data() },
     "page.place": { _ in Page.place(); return Data() },
+    "job.ready": { _ in Job.ready(); return Data() },
+    "job.wait": { _ in Job.wait(); return Data() },
+    "job.goes": { _ in Data((Job.goes ? "yes" : "no").utf8) },
+    "job.done": { Job.done($0 == Data("well".utf8)); return Data() },
+    "job.plan": { try Job.plan(String(decoding: $0, as: UTF8.self)); return Data() },
+    "job.begin": { _ in
+        #if targetEnvironment(simulator)
+        Job.begin()
+        return Data()
+        #else
+        throw Refusal.failed("only iOS starts it")
+        #endif
+    },
     "scan": { try Scan.code(String(decoding: $0, as: UTF8.self)) },
 ]
 

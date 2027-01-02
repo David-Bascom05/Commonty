@@ -6,12 +6,16 @@ description: Have new photos and videos added by themselves.
 ## On a phone
 
 1. Open **Photos**, then **Backup and Trash**.
-2. Turn on **Back up new photos and videos**. Android asks whether Commonty may see your photos: pick **Allow all**.
+2. Turn on **Back up new photos and videos**. The phone asks whether Commonty may see your photos: pick **Allow all**, on an iPhone "Allow Full Access".
 
 The camera's folder is chosen at first. Turn on the others you want under it, such as screenshots.
 
 - **Only on Wi-Fi** is on at first. **Only while charging** is off.
-- Photos go up while Commonty is unlocked, also when it is not on the screen. Once it is locked they wait, and go on from there at the next unlock.
+- Photos go up by themselves, also while Commonty is locked or closed and after the phone restarts. One just taken may wait up to an hour or so.
+- An iPhone decides itself when Commonty may send them while it is locked, mostly at night while it charges. Open Commonty to send them at once. If you swipe Commonty away in the list of open apps, nothing goes up until you open it.
+- They show in Photos once Commonty is unlocked on any of your devices.
+- While battery saver or Low Power Mode is on they wait until the phone charges. After a month without opening Commonty on the phone they wait until you open it.
+- When you turn backup off, nothing more goes up, except photos that were already in Photos and still had to be sent.
 - Nothing on the phone is changed or deleted. A photo you delete on the phone stays in Photos.
 
 ## On a computer
