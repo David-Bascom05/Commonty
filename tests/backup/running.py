@@ -32,13 +32,14 @@ while test -e /run/go; do
   head -c 60000 /dev/urandom > f$((i%40)); rm -f f$(((i+9)%40))
   now=$(date +%s%N); gap=$(((now-before)/1000000)); before=$now
   test $gap -gt $long && long=$gap
-  echo $i $long > /run/told-$1
+  echo $i $long > /run/new-$1; mv /run/new-$1 /run/told-$1
 done
 """
 machine.succeed("touch /run/go", f"printf %s {quote(WRITER)} > /run/writer")
 for k in KINDS[1:]:
     machine.succeed(f"systemd-run --unit writer-{k} bash -c \"PATH=$PATH exec bash /run/writer {k}\"")
-machine.wait_until_succeeds("cat /run/told-*", timeout=60)
+for k in KINDS[1:]:
+    machine.wait_until_succeeds(f"test -s /run/told-{k}", timeout=60)
 
 
 def told():
