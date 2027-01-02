@@ -83,6 +83,7 @@ crate: pub fn gpu_report() -> String
 crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
 crate: pub mod asr_lang
 crate: pub mod backend
+crate: pub mod looks
 crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
@@ -100,3 +101,15 @@ crate::backend: impl Ggml
 crate::backend: impl Ggml :: pub fn give_start(&self, bytes: &[u8])
 crate::backend: impl Ggml :: pub fn new() -> Ggml
 crate::backend: impl Ggml :: pub fn take_start(&self) -> Option<Vec<u8>>
+crate::looks: impl Drop for Looks
+crate::looks: impl Looks
+crate::looks: impl Looks :: pub fn open(path: &Path, use_gpu: bool, threads: usize) -> Result<Looks, Error>
+crate::looks: impl Looks :: pub fn picture(&mut self, patches: &[f32]) -> Result<Vec<f32>, Error>
+crate::looks: impl Looks :: pub fn pieces(&mut self) -> Result<Vec<u8>, Error>
+crate::looks: impl Looks :: pub fn words(&mut self, ids: &[i32]) -> Result<Vec<f32>, Error>
+crate::looks: pub struct Looks
+crate::looks: pub struct Looks :: pub long: usize
+crate::looks: pub struct Looks :: pub patch: usize
+crate::looks: pub struct Looks :: pub wide: usize
+crate::looks: pub struct Looks :: pub words: bool
+crate::looks: unsafe impl Send for Looks
