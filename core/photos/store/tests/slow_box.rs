@@ -161,3 +161,51 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     assert_eq!(now.get(&ids[0], false).unwrap().caption.as_deref(), Some("from another device"), "nothing new was taken in");
     assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().map(String::len), Some(asked as usize), "a change was taken back");
 }
+
+// storage that answers this many reads, then none until it is let go
+struct Some<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicIsize, stuck: Mutex<Sender<()>>, go: std::sync::RwLock<()> }
+impl Blobs for Some<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) <= 0 { let _ = self.stuck.lock().unwrap().send(()); drop(self.go.read()); }
+        self.mem.get(n)
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Option::Some(0) }
+}
+
+// a new phone, with no index listed yet: what has come is shown and kept
+// while the rest is still on its way
+#[test]
+fn much_to_read_is_shown_and_kept_as_it_comes() {
+    let (dir, phone, mem) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), Mem::default());
+    library(dir.path(), &mem);
+    let one = mem.list("photos/e/").unwrap()[0].0.clone();
+    let text = String::from_utf8(mem.get(&one).unwrap()).unwrap();
+    let id: [u8; 32] = hex::decode(one.trim_start_matches("photos/e/")).unwrap().try_into().unwrap();
+    let as_json = serde_json::to_string(&id).unwrap();
+    for n in 0..298u32 {
+        let mut other = id;
+        other[..4].copy_from_slice(&n.to_be_bytes());
+        let t = text.replace(&as_json, &serde_json::to_string(&other).unwrap()).replace(&hex::encode(id), &hex::encode(other));
+        assert_ne!(t, text);
+        mem.put(&format!("photos/e/{}", hex::encode(other)), t.as_bytes()).unwrap();
+    }
+    assert!(mem.list("photos/i/").unwrap().is_empty());
+    let lib = Shared::new(Photos::open(phone.path(), [1; 32], [2; 32]).unwrap());
+    let (stuck, is_stuck) = channel();
+    let b = Some { mem: &mem, left: 100.into(), stuck: Mutex::new(stuck), go: Default::default() };
+    std::thread::scope(|s| {
+        let held = b.go.write().unwrap();
+        s.spawn(|| lib.refresh(&b).unwrap());
+        is_stuck.recv_timeout(HANGS).unwrap();
+        let shown = lib.read().library().items.len();
+        let kept = Photos::open(phone.path(), [1; 32], [2; 32]).unwrap().library().items.len();
+        drop(held);
+        assert!(shown >= 60 && shown < 200, "{shown} shown");
+        assert_eq!(kept, shown);
+    });
+    assert_eq!(lib.read().library().items.len(), 300);
+    assert_eq!(lib.read().unread(), 0);
+}

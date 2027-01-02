@@ -679,6 +679,9 @@ export const photos = {
         if (!/^Importing/.test(note.textContent)) note.textContent = "";
         opens.set(view, o);
         show(o);
+        // a new device is still reading the library: what has come is shown
+        clearTimeout(again);
+        if (o.reading) again = setTimeout(open, 2000);
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;

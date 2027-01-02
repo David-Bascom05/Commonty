@@ -209,7 +209,9 @@ fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 
 const STATE: &str = "photos/state";
 // the whole library as one device last read it, for a device that has none of it
-const INDEX: &str = "photos/i/1";
+pub(crate) const INDEX: &str = "photos/i/1";
+// what a name left for the refresh's next portion answers (shared.rs)
+pub(crate) const LATER: &str = "left for the next portion";
 // fewer entries are read as fast one by one
 const INDEX_FROM: usize = 50;
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
@@ -580,6 +582,16 @@ impl Photos {
         Ok(b.list("photos/e/")?.iter().filter(|(n, s)| self.stamps.get(n) != Some(s)).count())
     }
 
+    // the entries and packs to read for this device to have the library, once
+    // it has what INDEX holds
+    pub(crate) fn wanted(&self, b: &dyn Blobs) -> Result<Vec<String>, String> {
+        let mut with = self.clone();
+        if self.lacks(b)? >= INDEX_FROM { with.take_index(b); }
+        let mut names: Vec<String> = b.list("photos/e/")?.into_iter().filter(|(n, s)| with.stamps.get(n) != Some(s)).map(|(n, _)| n).collect();
+        names.extend(b.list("photos/p/")?.into_iter().filter(|(n, s)| with.packs.stamps.get(n) != Some(s)).map(|(n, _)| n));
+        Ok(names)
+    }
+
     // what INDEX holds as it stands in storage now, where this device is behind
     // false when there is one and it did not come
     fn take_index(&mut self, b: &dyn Blobs) -> bool {
@@ -657,6 +669,7 @@ impl Photos {
         let index = self.lacks(b)? < INDEX_FROM || self.take_index(b);
         let mut read = 0;
         let mut unread = 0;
+        let mut failed = 0;
         let listed = Self::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -672,11 +685,13 @@ impl Photos {
             for (name, stamp) in &copies {
                 let item: Item = match read_json(b, name) {
                     Ok(item) => item,
+                    Err(e) if e == LATER => { unread += 1; continue; }
                     Err(e) => {
                         // neither the index nor the first few: the boxes are
                         // out of reach, and so are the thousand after them
-                        if !index && read == 0 && unread >= 2 { return Err(format!("not read yet: {e}")); }
+                        if !index && read == 0 && failed >= 2 { return Err(format!("not read yet: {e}")); }
                         eprintln!("photos: {name} not read: {e}");
+                        failed += 1;
                         unread += 1;
                         continue;
                     }
@@ -725,7 +740,7 @@ impl Photos {
                 let ids = match Self::pack_ids(b, name) {
                     Ok(ids) => ids,
                     Err(e) => {
-                        eprintln!("photos: {name} not read: {e}");
+                        if e != LATER { eprintln!("photos: {name} not read: {e}"); }
                         unread += 1;
                         for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
                         continue;
@@ -747,7 +762,7 @@ impl Photos {
     }
 
     // the entry ids a pack holds, read from its table
-    fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
+    pub(crate) fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
         let mut head = b.get_range(name, 0, PACK_HEAD)?;
         let need = pack::table_len(&head)?;
         if head.len() < need { head = b.get_range(name, 0, need as u64)?; }
