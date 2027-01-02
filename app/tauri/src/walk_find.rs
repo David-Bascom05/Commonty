@@ -1,10 +1,9 @@
-//! The one search's made-up answers: what the walk's own Mail, Photos and
-//! Files say, as their finders would (app/device/src/find.rs)
+//! The one search's made-up answers: what the walk's own apps say, as their finders would (app/device/src/find.rs)
 use crate::walk::answer;
 use commonty_app_device::find::{Asked, Found, Hit, How, Line};
 use serde_json::{json, Value};
 
-pub(crate) const APPS: [&str; 3] = ["files", "mail", "photos"];
+pub(crate) const APPS: &[&str] = &["files", "mail", "photos", "pages"];
 
 pub(crate) fn find(args: &Value) -> Result<Value, String> {
     let a: Asked = serde_json::from_value(args["asked"].clone()).map_err(|e| e.to_string())?;
@@ -40,6 +39,10 @@ pub(crate) fn find(args: &Value) -> Result<Value, String> {
             let (named, rest): (Vec<&Value>, Vec<&Value>) = all.as_array().into_iter().flatten().partition(|t| s(t, "name").to_lowercase().contains(&small));
             named.iter().map(|t| of(t, How::Named, line(t))).chain(rest.iter().filter_map(|t| line(t).map(|l| of(t, How::Said, Some(l))))).collect()
         }
+        "pages" => answer("pages", &json!({ "action": { "do": "search", "query": a.words } }))?["hits"].as_array().into_iter().flatten().map(|h| Hit {
+            id: s(h, "id"), title: s(h, "title"), under: String::new(), at: None, how: if s(h, "title").to_lowercase().contains(&a.words.to_lowercase()) { How::Named } else { How::Said },
+            line: Some(Line { line: s(h, "snippet"), ..Line::default() }).filter(|l| !l.line.is_empty()), picture: None, open: ("pages".into(), json!({ "page": h["id"] })),
+        }).collect(),
         _ => return Err("nothing is found in this app".into()),
     };
     let n = hits.len();
