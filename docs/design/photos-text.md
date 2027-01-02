@@ -8,7 +8,9 @@ The spec is [Text in photos](photos.md). This page says what the code does, what
 model is, in the order a person reads them. It knows nothing of Photos and nothing of an engine: a model is two networks
 behind one small trait (`reader::Net`) and its list of characters. The engine's side is `core/ai/engine/src/reading.rs`.
 
-1. The picture is made 1280 points long at most, and the first network says of each point how likely it is a line's.
+1. The picture is looked at twice, 960 and 1280 points long. In the first look lines that stand close stay apart, in the second
+   small letters show; where one look has several lines and the other one box over them, the several are taken. Each time
+   the first network says of each point how likely it is a line's.
 2. Patches of such points become boxes, which may be turned.
 3. If one runs up or down, the picture is looked at turned by 90° too: letters on their side are found in pieces otherwise.
 4. Each box is laid straight, 48 points high, and the second network reads it, a few lines at once. A line it is unsure of
@@ -123,13 +125,27 @@ On 4 cores of a shared Xeon at 2.1 GHz, beside ONNX Runtime with OpenCV as the o
 - Eight CC0 photos from Wikimedia Commons (park signs, street signs, shop shelves): the large words on flat signs are right
   in both. Both miss the same kinds: lines on bent paper, letters set far apart round a drawing, packets on a shelf.
 
+Then on real receipts, screens and pages, with what each says known from its source. "Right" leaves spaces aside: a word that
+was read joined to the next is right.
+
+| Set | Words | Right | With one look at 1280 |
+|---|---|---|---|
+| 24 photos of receipts, creased and askew (the first of CORD v2's test part, CC BY 4.0, English and Indonesian) | 515 | **95.9%** | 93.0% |
+| 16 screens, English and Chinese, light and dark, desktop and phone (Wikipedia's text, drawn by a browser) | 9053 | **99.9%** | 99.9% |
+| 8 printed pages of 8 to 11 points, English and Chinese, made askew, soft and dark | 13307 | **99.8%** | 99.9% |
+| The 24 made-up pictures | 1164 | **99.7%** | 99.8% |
+
+Each space counted too, the receipts give 87%: `GRANDTOTAL` for `GRAND TOTAL`, and `Rp35.000`, which the set writes as two
+words. The second look takes 0.1 to 0.3 s more. A full page takes 3 s. Much larger than 1280 the first network asks for more memory
+than a model is given.
+
 ### Less sure
 
 - The first look at a large library: what the photos show is learned of all of them before their text is read, so a new photo is
   found by its text within a minute only after that.
 - Curved lines, handwriting, letters under about 10 points high, and spaces between words that stand close.
-- The test set of real receipts, letters and screens, and of Chinese photos, is still to be gathered: the 19 of 20 of the
-  spec is shown on made-up pictures only.
+- Photos of Chinese signs and receipts, and real letters: no openly licensed set with its words was found yet, so the 19 of 20
+  is shown there on drawn pages only.
 - Phones: the runner is built for Android, but nothing there calls the reader yet, and its speed on a phone is not known.
 
 ## Taken in the photo

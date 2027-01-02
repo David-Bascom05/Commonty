@@ -29,11 +29,13 @@ pub struct Reader {
 pub struct Look {
     /// the picture's longer side as the lines are looked for, in points
     pub longest: usize,
+    /// the same when it is looked at again for letters the first look was too small for
+    pub closer: Option<usize>,
 }
 
 impl Default for Look {
     fn default() -> Look {
-        Look { longest: 1280 }
+        Look { longest: 960, closer: Some(1280) }
     }
 }
 
@@ -59,8 +61,25 @@ impl Reader {
     /// The text in `picture`. None: a network was told to give up
     pub fn read(&mut self, picture: Picture, look: Look) -> Result<Option<Text>, String> {
         let (w, h) = (picture.width as f32, picture.height as f32);
+        let Some(mut boxes) = self.seen(picture, look.longest)? else { return Ok(None) };
+        // letters small in the picture show only when it is larger, and lines that stand close run together in one look or the other
+        if let Some(closer) = look.closer.filter(|c| *c > look.longest && (look.longest as f32) < 2.0 * w.max(h)) {
+            let Some(more) = self.seen(picture, closer)? else { return Ok(None) };
+            boxes = find::both(boxes, more);
+        }
+        boxes.truncate(LINES);
+        let sorted: Vec<Box> = order(&boxes).into_iter().map(|i| boxes[i]).collect();
+        let Some(read) = self.lines(picture, &sorted)? else { return Ok(None) };
+        let parts = |c: [[f32; 2]; 4]| c.map(|[x, y]| [(x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)]);
+        let lines = read.into_iter().filter(|l| l.2 >= TEXT && !l.0.trim().is_empty()).map(|(text, ends, sure, corners)| Line { text, ends, sure, corners: parts(corners) }).collect();
+        Ok(Some(Text { lines }))
+    }
+
+    /// Where lines are in `picture`, its longer side made `longest`. None: told to give up
+    fn seen(&mut self, picture: Picture, longest: usize) -> Result<Option<Vec<Box>>, String> {
+        let (w, h) = (picture.width as f32, picture.height as f32);
         // a small picture is looked at larger: small letters are found badly
-        let scale = (look.longest as f32 / w.max(h)).min(2.0);
+        let scale = (longest as f32 / w.max(h)).min(2.0);
         let (width, height) = (whole(w * scale), whole(h * scale));
         let small = straight::sized(picture, width, height);
         let Some(mut found) = self.find(&small, width, height)? else { return Ok(None) };
@@ -78,13 +97,7 @@ impl Reader {
             }
         }
         let (sx, sy) = (w / width as f32, h / height as f32);
-        let mut boxes: Vec<Box> = found.into_iter().map(|b| stretched(b, sx, sy)).collect();
-        boxes.truncate(LINES);
-        let sorted: Vec<Box> = order(&boxes).into_iter().map(|i| boxes[i]).collect();
-        let Some(read) = self.lines(picture, &sorted)? else { return Ok(None) };
-        let parts = |c: [[f32; 2]; 4]| c.map(|[x, y]| [(x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)]);
-        let lines = read.into_iter().filter(|l| l.2 >= TEXT && !l.0.trim().is_empty()).map(|(text, ends, sure, corners)| Line { text, ends, sure, corners: parts(corners) }).collect();
-        Ok(Some(Text { lines }))
+        Ok(Some(found.into_iter().map(|b| stretched(b, sx, sy)).collect()))
     }
 
     /// Where lines are in a picture already made the right size. None: told to give up

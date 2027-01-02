@@ -33,6 +33,7 @@ crate::find: impl Box :: pub fn across(&self) -> bool
 crate::find: impl Box :: pub fn corners(&self) -> [[f32; 2]; 4]
 crate::find: impl Box :: pub fn holds(&self, p: [f32; 2]) -> bool
 crate::find: impl Box :: pub fn long(&self) -> bool
+crate::find: pub fn both(first: Vec<Box>, second: Vec<Box>) -> Vec<Box>
 crate::find: pub fn boxes(map: &[f32], width: usize, height: usize) -> Vec<Box>
 crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind
 crate::fits: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Kind :: Address
@@ -68,6 +69,7 @@ crate::models: impl Model :: pub fn hash(&self) -> &str
 crate::models: pub fn all() -> Vec<Model>
 crate::order: pub fn order(boxes: &[Box]) -> Vec<usize>
 crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look
+crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look :: pub closer: Option<usize>
 crate::reader: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Look :: pub longest: usize
 crate::reader: impl Default for Look
 crate::reader: impl Reader
