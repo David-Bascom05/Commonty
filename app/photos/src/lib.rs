@@ -116,6 +116,7 @@ pub mod photos_people_model;
 pub mod photos_portrait;
 pub mod photos_search;
 mod photos_series;
+mod photos_types;
 pub mod photos_days;
 pub mod photos_select;
 pub mod photos_similar;

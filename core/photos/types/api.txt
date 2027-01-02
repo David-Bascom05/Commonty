@@ -25,6 +25,7 @@ crate::heif: impl<'a> Heif<'a> :: pub fn size(&self, id: u32) -> Option<(u32, u3
 crate::jxl: impl Xyb
 crate::open: impl Photo
 crate::open: impl Photo :: pub fn fitted(&self, side: u32) -> Light
+crate::open: impl Photo :: pub fn is_screens(&self) -> bool
 crate::open: impl Photo :: pub fn light(&self) -> Light
 crate::open: impl Photo :: pub fn part(&self, x: u32, y: u32, width: u32, height: u32) -> Light
 crate::open: impl Photo :: pub fn said(&self) -> Said

@@ -42,6 +42,7 @@ crate: pub use looked::Looked
 crate: pub use remove::
 crate: pub use seen::seen
 crate: pub use stages::Photo
+crate: pub use taken::taken
 crate: pub use text::
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set
 crate::adjust: #[derive(Clone, Debug, Default, PartialEq)] pub struct Set :: pub blacks: f32
@@ -421,6 +422,7 @@ crate::stages: pub struct See<'a> :: pub whole: (u32, u32)
 crate::stages: pub struct Stage
 crate::stages: pub struct Stage :: pub draw: fn(&mut Picture, &See) -> Result<(), String>
 crate::stages: pub struct Stage :: pub tools: &'static[&'static str]
+crate::taken: pub fn taken(original: &[u8], side: Option<u32>) -> Result<Photo, String>
 crate::text: pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String>
 crate::text: pub struct Layer
 crate::text: pub struct Layer :: pub cover: Vec<u8>

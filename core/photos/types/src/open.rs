@@ -172,6 +172,10 @@ impl Photo {
     /// What the file says of its colours
     pub fn said(&self) -> Said { self.said }
 
+    /// Whether its numbers are a screen's own (sRGB, 8 bits), so that `srgb`
+    /// gives all there is
+    pub fn is_screens(&self) -> bool { self.srgb }
+
     /// The narrowest space that holds the file's colours: what its copy is
     /// written in
     pub fn space(&self) -> Space { self.reading.space() }

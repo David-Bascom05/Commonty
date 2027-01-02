@@ -1052,11 +1052,11 @@ impl PhotosExt for Device {
             let r = recipe(&action["recipe"])?.unwrap_or_default();
             return o.parts.of::<Looks>().ask(what, &i, &r, action, || {
                     let lib = p.read();
-                    let item = lib.get(&i, shown).ok_or("no such photo")?;
-                    let whole = (item.width, item.height);
-                    let picture = lib.image(&b, Size::Screen, &i, shown)?;
+                    let item = lib.get(&i, shown).ok_or("no such photo")?.clone();
+                    let at = lib.original_at(&i, shown)?;
                     drop(lib);
-                    Ok(commonty_photos_render::Photo::of(&commonty_photos_render::source(&picture)?, whole))
+                    crate::photos_types::for_editor(&item.name, (item.width, item.height),
+                        || commonty_photos_store::library::read_original(&b, &at), || p.read().image(&b, Size::Screen, &i, shown))
                 },
                 || p.read().check(&[i], self.hidden_open()).is_ok());
         }

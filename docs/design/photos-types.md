@@ -161,3 +161,23 @@ system is asked, and after; 60 seconds and 256 MB of stream for ffmpeg.
 Tests: in `heic.rs` and `system/linux.rs`, with files of libheif.
 Open: Windows, macOS and Android are compiled, and were not run. See-through parts are
 not read on Linux and Windows. Writing HEIC, which macOS can do.
+
+
+## In the editor
+
+`core/photos/render/src/taken.rs` opens an edit's original for the stages (#2451): its
+light as it is in the file, a raw file's developed. A photo whose numbers are a
+screen's (sRGB, 8 bits) goes in as it did, pixel for pixel, and so does every photo
+without a tool set.
+
+The editor draws on the screen's picture, which is sRGB with 8 bits. For the kinds that
+hold more (raw files, TIFF, JPEG XL, AVIF) it draws on the original instead, made as
+small as the screen's picture (`app/photos/src/photos_types.rs`), and the eyedropper
+reads the same. So what is seen is what is exported. Where the original is not to be
+had it draws on the screen's picture, and the export may differ.
+
+Open: a JPEG in Display P3 is edited on the screen's picture, whose colours are cut to
+sRGB, as its export's are at the end: they differ where an edit brings such a colour
+back. A raw file without a tool set is exported as its camera's picture, so the first
+tool changes its look. The first tool on a Fujifilm raw file waits 21 s. An edit holds
+the photo's light twice, 24 bytes a pixel.

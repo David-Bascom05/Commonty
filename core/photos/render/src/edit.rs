@@ -25,6 +25,7 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
     let source: &[u8] = match kind {
         commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
         | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
+        commonty_photos_core::kept::Kind::Tiff | commonty_photos_core::kept::Kind::Jxl | commonty_photos_core::kept::Kind::Avif => return crate::taken::opened(original),
         k if commonty_photos_core::raw::is_raw(k) => commonty_photos_core::raw::preview(original).ok_or("a raw file without a preview")?,
         _ => return Err("not a picture this device draws".into()),
     };
@@ -60,7 +61,13 @@ pub fn drawn(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>) -> Res
 pub fn drawn_with(original: &[u8], recipe: &Recipe, whole: Option<(u32, u32)>, kept: &dyn Kept) -> Result<RgbImage, String> {
     recipe.check()?;
     if recipe.uncovers() { return Err(NEWER.into()); }
-    drawn_on(source(original)?, recipe, whole, kept)
+    // the stages are given all that is in the file
+    let img = match whole {
+        _ if !stages::any(recipe) => source(original)?,
+        None => crate::taken(original, None)?.draw(recipe)?,
+        Some(whole) => Photo::of(&source(original)?, whole).draw(recipe)?,
+    };
+    finished(img, recipe, kept)
 }
 
 /// The same of pixels at hand: one picture of a film.
@@ -68,6 +75,11 @@ pub fn drawn_on(mut img: RgbImage, recipe: &Recipe, whole: Option<(u32, u32)>, k
     recipe.check()?;
     if recipe.uncovers() { return Err(NEWER.into()); }
     if stages::any(recipe) { img = Photo::of(&img, whole.unwrap_or(img.dimensions())).draw(recipe)?; }
+    finished(img, recipe, kept)
+}
+
+// what comes after the stages: its frame, light and colour, and the marks
+fn finished(img: RgbImage, recipe: &Recipe, kept: &dyn Kept) -> Result<RgbImage, String> {
     let mut img = framed(img, recipe);
     adjust(&mut img, recipe);
     let w = img.width() as f32;

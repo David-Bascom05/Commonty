@@ -29,6 +29,7 @@ pub mod put;
 pub mod show;
 pub use cutout::{sticker, MOST_SIDE as MOST_STICKER};
 pub mod stages;
+mod taken;
 mod text;
 pub mod warp;
 pub use deep::Deep;
@@ -40,6 +41,7 @@ pub use looked::Looked;
 pub use remove::{marked, shadow_of, worked_on, WORKED_ON};
 pub use seen::seen;
 pub use stages::Photo;
+pub use taken::taken;
 pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
@@ -103,11 +105,7 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     match kind {
         Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
         // upright as they are opened
-        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => {
-            let photo = commonty_photos_types::open(original)?;
-            let (w, h) = photo.size();
-            renditions(RgbImage::from_raw(w, h, photo.srgb()).ok_or("a picture")?)
-        }
+        Kind::Tiff | Kind::Jxl | Kind::Avif | Kind::Heic => renditions(taken::opened(original)?),
         k if raw::is_raw(k) => {
             let p = raw::preview(original).ok_or("a raw file without a preview")?;
             picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
