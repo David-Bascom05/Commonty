@@ -1,7 +1,7 @@
-// Commonty's layer for SAM 2.1 (tiny), Meta's model that finds the thing at a place in a picture (docs/design/photos.md,
+// Commonty's layer for SAM 2.1, Meta's model that finds the thing at a place in a picture (docs/design/photos.md,
 // Selecting). Written from the paper and Meta's published code (Apache-2.0) as two ggml graphs: one reads the picture, once;
 // one answers what is asked of it, quickly. The weights are read where they lie in Meta's own file, by a table of their
-// places (src/sam.table): nothing in the file is run or parsed.
+// places (src/sam/*.table), whose first line says how the model is built: nothing in the file is run or parsed.
 //
 // Every picture tensor here has its colours first: [channels, across, down, windows].
 #include "ggml.h"
@@ -24,12 +24,30 @@ namespace {
 typedef struct ggml_tensor T;
 typedef struct ggml_context C;
 
-const int SIDE = 1024, GRID = 64, DIM = 256, MASK = 256, BLOCKS = 12;
+const int SIDE = 1024, GRID = 64, DIM = 256, MASK = 256;
 
 struct free_ctx { void operator()(C * c) const { ggml_free(c); } };
 struct free_buf { void operator()(ggml_backend_buffer * b) const { ggml_backend_buffer_free(b); } };
 struct free_back { void operator()(ggml_backend * b) const { ggml_backend_free(b); } };
 struct free_alloc { void operator()(ggml_gallocr * g) const { ggml_gallocr_free(g); } };
+
+// how one size of the model is built
+struct shape {
+    int width, heads, places;  // colours and heads of the first stage, and the side of what it learned of places
+    int blocks[4], all[3], squares[4];  // blocks in each stage, those that see the whole picture, the squares the rest see
+    bool read(std::istream & in) {
+        std::string word;
+        in >> word >> width >> heads >> places;
+        for (int & v : blocks) { in >> v; }
+        for (int & v : all) { in >> v; }
+        for (int & v : squares) { in >> v; }
+        bool good = word == "shape" && !in.fail() && width > 0 && width <= 512 && heads > 0 && width % heads == 0 && places > 0 && places <= 64;
+        for (int v : blocks) { good = good && v > 0 && v <= 64; }
+        for (int v : squares) { good = good && v > 0 && v <= 64; }
+        return good;
+    }
+    int depth() const { return blocks[0] + blocks[1] + blocks[2] + blocks[3]; }
+};
 
 }  // namespace
 
@@ -39,6 +57,7 @@ struct ce_sam {
     std::unique_ptr<C, free_ctx> ctx;
     std::unique_ptr<ggml_backend_buffer, free_buf> buf;
     std::map<std::string, T *> w;
+    shape is;
     std::vector<float> gauss;  // [2][128]
     T * where;                 // what each place of the picture is to the decoder
     T * place;                 // the same for the encoder
@@ -109,13 +128,13 @@ T * twice(C * c, const ce_sam * s, const std::string & n, T * x) {
     return ggml_add(c, x, get(s, n + ".bias"));
 }
 
-T * block(C * c, const ce_sam * s, int i, T * x) {
+// `i`: which block of all; `stage`: the stage it is in; `next`: it begins one after the first
+T * block(C * c, const ce_sam * s, int i, int stage, bool next, T * x) {
     const std::string n = "image_encoder.trunk.blocks." + std::to_string(i) + ".";
-    // stages end after blocks 0, 2 and 9; the first block of one still has the last one's squares
-    const bool next = i == 1 || i == 3 || i == 10;
-    const bool all = i == 5 || i == 7 || i == 9;
-    int side = all ? 0 : i <= 1 ? 8 : i <= 3 ? 4 : i <= 10 ? 14 : 7;
-    const int heads = i == 0 ? 1 : i <= 2 ? 2 : i <= 9 ? 4 : 8;
+    // the first block of a stage still has the last one's squares
+    int side = s->is.squares[next ? stage - 1 : stage];
+    for (int v : s->is.all) { if (i == v) { side = 0; } }
+    const int heads = s->is.heads << stage;
     T * y = norm(c, s, n + "norm1", x, 1e-6f);
     T * past = next ? halve(c, linear(c, s, n + "proj", y)) : x;
     if (side) { y = windows(c, y, side); }
@@ -141,9 +160,9 @@ void encoder(C * c, const ce_sam * s, T * img, T ** small, T ** mid, T ** large)
     x = ggml_cont(c, ggml_permute(c, x, 1, 2, 0, 3));
     x = ggml_add(c, ggml_add(c, x, get(s, "image_encoder.trunk.patch_embed.proj.bias")), s->place);
     T * ends[4];
-    for (int i = 0, e = 0; i < BLOCKS; i++) {
-        x = block(c, s, i, x);
-        if (i == 0 || i == 2 || i == 9 || i == 11) { ends[e++] = x; }
+    for (int stage = 0, i = 0; stage < 4; stage++) {
+        for (int k = 0; k < s->is.blocks[stage]; k++) { x = block(c, s, i++, stage, stage > 0 && k == 0, x); }
+        ends[stage] = x;
     }
     auto side = [&](int k, T * t) { return linear(c, s, "image_encoder.neck.convs." + std::to_string(k) + ".conv", t); };
     T * up = ggml_cont(c, ggml_permute(c, side(0, ends[3]), 2, 0, 1, 3));
@@ -255,19 +274,23 @@ extern "C" {
 void ce_sam_close(ce_sam * s) { delete s; }
 void ce_sam_forget(ce_sam_read * r) { delete r; }
 
-// `table`: a line for each tensor: its name, where its numbers begin in the file, and its sizes, the last first (ggml's order)
+// `table`: how the model is built, then a line for each tensor: its name, where its numbers begin in the file, and its sizes, the last first (ggml's order)
 ce_sam * ce_sam_open(const char * path, const char * table) {
     ce_quiet();
     try {
         std::unique_ptr<ce_sam> s(new ce_sam());
         std::unique_ptr<FILE, int (*)(FILE *)> f(std::fopen(path, "rb"), std::fclose);
         s->back.reset(ggml_backend_cpu_init());
-        s->ctx.reset(ggml_init({ ggml_tensor_overhead() * 400, nullptr, true }));
+        s->ctx.reset(ggml_init({ ggml_tensor_overhead() * 1024, nullptr, true }));
         if (!f || !s->back || !s->ctx) { return nullptr; }
         struct entry { std::string name; long at; T * t; size_t n; };
         std::vector<entry> all;
         std::istringstream lines(table);
-        for (std::string line; std::getline(lines, line);) {
+        std::string line;
+        std::getline(lines, line);
+        { std::istringstream first(line); if (!s->is.read(first)) { return nullptr; } }
+        const int wide = s->is.width, places = s->is.places;
+        while (std::getline(lines, line)) {
             std::istringstream l(line);
             entry e{};
             int64_t ne[4] = { 1, 1, 1, 1 };
@@ -282,7 +305,7 @@ ce_sam * ce_sam_open(const char * path, const char * table) {
             all.push_back(e);
         }
         s->where = ggml_new_tensor_2d(s->ctx.get(), GGML_TYPE_F32, DIM, GRID * GRID);
-        s->place = ggml_new_tensor_3d(s->ctx.get(), GGML_TYPE_F32, 96, 256, 256);
+        s->place = ggml_new_tensor_3d(s->ctx.get(), GGML_TYPE_F32, wide, 256, 256);
         s->buf.reset(ggml_backend_alloc_ctx_tensors(s->ctx.get(), s->back.get()));
         if (!s->buf) { return nullptr; }
         std::vector<float> pos, window;
@@ -300,23 +323,23 @@ ce_sam * ce_sam_open(const char * path, const char * table) {
                 ggml_backend_tensor_set(e.t, u.data(), 0, e.n * 4);
             } else { ggml_backend_tensor_set(e.t, v.data(), 0, e.n * 4); }
         }
-        if (pos.size() != 96 * 49 || window.size() != 96 * 64 || s->gauss.size() != 256) { return nullptr; }
+        if (pos.size() != (size_t) wide * places * places || window.size() != (size_t) wide * 64 || s->gauss.size() != 256) { return nullptr; }
         std::vector<float> w(DIM * GRID * GRID);
         for (int y = 0; y < GRID; y++) for (int x = 0; x < GRID; x++) { waves(s.get(), (x + 0.5f) / GRID, (y + 0.5f) / GRID, &w[(size_t) (y * GRID + x) * DIM]); }
         ggml_backend_tensor_set(s->where, w.data(), 0, w.size() * 4);
-        // seven by seven places made 256 by 256, and a pattern of eight by eight over it again and again
+        // the few places it learned made 256 by 256, and a pattern of eight by eight over it again and again
         float weigh[256][4]; int from[256];
         for (int i = 0; i < 256; i++) {
-            const float at = (i + 0.5f) * 7 / 256 - 0.5f;
+            const float at = (i + 0.5f) * places / 256 - 0.5f;
             from[i] = (int) std::floor(at) - 1;
             for (int k = 0; k < 4; k++) { weigh[i][k] = cubic(at - (float) (from[i] + k)); }
         }
-        std::vector<float> full((size_t) 96 * 256 * 256);
-        auto in = [](int i) { return i < 0 ? 0 : i > 6 ? 6 : i; };
-        for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) for (int ch = 0; ch < 96; ch++) {
+        std::vector<float> full((size_t) wide * 256 * 256);
+        auto in = [&](int i) { return i < 0 ? 0 : i >= places ? places - 1 : i; };
+        for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) for (int ch = 0; ch < wide; ch++) {
             float v = window[(size_t) (ch * 8 + y % 8) * 8 + x % 8];
-            for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { v += weigh[y][j] * weigh[x][i] * pos[(size_t) (ch * 7 + in(from[y] + j)) * 7 + in(from[x] + i)]; }
-            full[(size_t) (y * 256 + x) * 96 + ch] = v;
+            for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { v += weigh[y][j] * weigh[x][i] * pos[(size_t) (ch * places + in(from[y] + j)) * places + in(from[x] + i)]; }
+            full[(size_t) (y * 256 + x) * wide + ch] = v;
         }
         ggml_backend_tensor_set(s->place, full.data(), 0, full.size() * 4);
         return s.release();

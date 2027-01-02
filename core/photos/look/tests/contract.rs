@@ -1,6 +1,6 @@
 //! The model behind photos-select's `Finder`, on a made-up picture.
 use commonty_photos_core::recipe::{Point, Rect};
-use commonty_photos_look::{words::{self, Words}, Model, SHA256, URL};
+use commonty_photos_look::{words::{self, Words}, Model, SIZES};
 use commonty_photos_select::{Ask, Finder, How, Mask, Picture, Reading, Ready, Selecting, Why};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -24,11 +24,11 @@ fn pinned(given: &str, name: &str, url: &str, sha: &str) -> PathBuf {
     std::fs::rename(&part, &path).unwrap();
     path
 }
-fn file() -> PathBuf { pinned("COMMONTY_TEST_SAM_MODEL", "sam2.1_hiera_tiny.pt", URL, SHA256) }
+fn file() -> PathBuf { pinned("COMMONTY_TEST_SAM_MODEL", "sam2.1_hiera_tiny.pt", SIZES[0].url, SIZES[0].sha256) }
 fn with_words() -> Model {
     let owl = pinned("COMMONTY_TEST_OWL_MODEL", "owlv2-base-patch16-ensemble.safetensors", words::URL, words::SHA256);
     let pieces = pinned("COMMONTY_TEST_OWL_PIECES", "owlv2-merges.txt", words::PIECES_URL, words::PIECES_SHA256);
-    Model::open(&file(), 4, Box::new(move || Words::open(&owl, &pieces, 4).ok())).unwrap()
+    Model::open(&SIZES[0], &file(), 4, Box::new(move || Words::open(&owl, &pieces, 4).ok())).unwrap()
 }
 
 const W: u32 = 1200;
@@ -49,7 +49,7 @@ fn mask(on: impl Fn(f32, f32) -> bool) -> Mask {
 
 #[test]
 fn it_finds_what_is_pointed_at_gone_round_and_in_a_box() {
-    let model = Model::open(&file(), 4, Box::new(|| None)).unwrap();
+    let model = Model::open(&SIZES[0], &file(), 4, Box::new(|| None)).unwrap();
     let p = picture();
     let read: Box<dyn Reading> = model.read(&p).unwrap();
     let mut s = Selecting::new("one", p).unwrap();
@@ -61,6 +61,10 @@ fn it_finds_what_is_pointed_at_gone_round_and_in_a_box() {
     let round = (0..30).map(|i| { let a = i as f32 / 30.0 * std::f32::consts::TAU; P(0.3 + 0.24 * a.cos(), 0.5 + 0.34 * a.sin()) }).collect();
     s.ask(&*read, Ask::Circle(round), How::New).unwrap();
     good(&s, &mask(|x, y| ball(x, y, 0.28)));
+    // four strokes round it that cut a little off each side: it is whole all the same
+    let (x, y) = (0.28 * 1.25 / 1.5, 0.28 * 1.25);
+    s.ask(&*read, Ask::Circle(vec![P(0.3, 0.5 - y), P(0.3 + x, 0.5), P(0.3, 0.5 + y), P(0.3 - x, 0.5)]), How::New).unwrap();
+    good(&s, &mask(|x, y| ball(x, y, 0.28)));
     let n = s.ask(&*read, Ask::Box(Rect { x: 0.54, y: 0.1, w: 0.42, h: 0.3 }), How::New).unwrap();
     assert_eq!(n, 3, "each box by itself");
     good(&s, &mask(boxes));
@@ -70,7 +74,7 @@ fn it_finds_what_is_pointed_at_gone_round_and_in_a_box() {
 
 #[test]
 fn a_photo_of_any_shape_can_be_read() {
-    let model = Model::open(&file(), 4, Box::new(|| None)).unwrap();
+    let model = Model::open(&SIZES[0], &file(), 4, Box::new(|| None)).unwrap();
     for (w, h) in [(1, 1), (3000, 40)] {
         let read = model.read(&Picture::new(w, h, vec![[0.4; 3]; (w * h) as usize]).unwrap()).unwrap();
         for f in read.find(&Ask::Point(P(1.0, 1.0))).unwrap() { assert_eq!(f.mask.size(), (w, h)); }

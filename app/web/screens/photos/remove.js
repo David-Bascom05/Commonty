@@ -260,7 +260,9 @@ export function remove(ed) {
     if (tool === "spot") { if (went < 8) spot(place(first)); return; }
     if (tool === "brush") select({ brush: { line: round, size } });
     // a press that drew nothing is a tap, whatever is in hand
-    else if (tool === "tap" || went < 8) { if (went < 8) select({ point: place(first) }); }
+    else if (went < 8) select({ point: place(first) });
+    // drawn with Tap, a box is round one thing, and says more of it than a tap
+    else if (tool === "tap") { const b = boxOf(first, end); if (b.w && b.h) select({ circle: [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => place({ x: b.x + b.w * x, y: b.y + b.h * y })) }); }
     else if (tool === "circle" || tool === "outline") { if (round.length > 2) select({ [tool]: round }); }
     else {
       // straight on the page; in the photo what its corners reach, if it is turned
@@ -326,7 +328,7 @@ export function remove(ed) {
         const at = line.points.map((p) => [b.x + p.x * b.w, b.y + p.y * b.h]);
         g.lineCap = g.lineJoin = "round";
         g.beginPath();
-        if (tool === "box") { const r = boxOf(line.points[0], line.points.at(-1)); g.rect(b.x + r.x * b.w, b.y + r.y * b.h, r.w * b.w, r.h * b.h); } else {
+        if (tool === "box" || tool === "tap") { const r = boxOf(line.points[0], line.points.at(-1)); g.rect(b.x + r.x * b.w, b.y + r.y * b.h, r.w * b.w, r.h * b.h); } else {
           at.forEach((p, i) => g[i ? "lineTo" : "moveTo"](...p));
           if (at.length === 1) g.lineTo(...at[0]);
         }
