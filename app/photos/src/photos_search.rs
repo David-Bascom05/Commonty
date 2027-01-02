@@ -4,7 +4,7 @@
 //! written, nothing asked of a box. What is found is a view of the timeline,
 //! "search/<what was typed>"; Hidden and Trash are never in one.
 use commonty_app_device::sitting::OfSitting;
-use commonty_photos_core::dates::Sure;
+use commonty_photos_core::dates::{Date, Sure};
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use crate::when::{when, Days, Now};
@@ -70,21 +70,24 @@ fn month_of(word: &str) -> impl Iterator<Item = i64> + '_ {
 /// What is looked for: every word of it is to hold for a photo
 pub struct Query { names: bool, words: Vec<String>, has_month: bool, when: Vec<(usize, usize, Days)> }
 
-/// What is typed, without its days, months and years, and those as a search of their own: no picture looks like "2024"
+/// What is typed, without the words that say when, and those as a search of their own: no picture looks like "2024" or
+/// "last summer". `now`: what those are measured from
 pub fn days_apart(typed: &str, now: Now) -> (String, Option<Query>) {
-    let day = |w: &str| {
-        let w = w.trim_matches(',').to_lowercase();
-        let digits = w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit()) && (w.starts_with("19") || w.starts_with("20"));
-        digits || (w.len() >= 7 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b.is_ascii_digit() || b == b'-')) || MONTHS.iter().any(|m| m.to_lowercase() == w)
-    };
-    let words: Vec<&str> = typed.split_whitespace().collect();
+    let words: Vec<&str> = typed.split_whitespace().take(32).collect();
     let low: Vec<String> = words.iter().map(|w| w.trim_matches(',').to_lowercase()).collect();
-    let (mut days, mut rest, mut at) = (Vec::<&str>::new(), Vec::new(), 0);
+    let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    // whole months alone: "mar" may be the beginning of "market"
+    let month = |w: &str| MONTHS.iter().any(|m| m.eq_ignore_ascii_case(w));
+    let day = |n: usize| {
+        let w = low[n].as_str();
+        let beside = n.checked_sub(1).and_then(|b| low.get(b)).is_some_and(|b| month(b)) || low.get(n + 1).is_some_and(|b| month(b));
+        month(w) || (w.len() == 4 && digits(w) && (w.starts_with("19") || w.starts_with("20"))) || (w.len() <= 2 && digits(w) && beside)
+            || (w.len() >= 7 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+    };
+    let (mut days, mut rest, mut at) = (Vec::<&str>::new(), Vec::<&str>::new(), 0);
     while at < words.len() {
-        // (a season without a year is something a picture can show)
-        let n = match when(&low, at, now) { Some((_, Days::Season(_))) | None => usize::from(day(words[at])), Some((n, _)) => n };
-        if n == 0 { rest.push(words[at]); } else { days.extend_from_slice(&words[at..at + n]); }
-        at += n.max(1);
+        let n = when(&low, at, now).map_or(usize::from(day(at)), |(n, _)| n);
+        if n == 0 { rest.push(words[at]); at += 1; } else { days.extend(&words[at..(at + n).min(words.len())]); at += n; }
     }
     (rest.join(" "), (!days.is_empty()).then(|| Query::of(&days.join(" "), now)))
 }
@@ -110,11 +113,27 @@ impl Query {
 
     /// The same, or by what else may say a word: the text read in it
     pub fn finds_or(&self, i: &Item, town: Option<&str>, albums: &[&str], people: &[String], read: impl Fn(&str) -> bool) -> bool {
+        self.on(&commonty_photos_core::dates::date(i), |w| {
+            town.is_some_and(|t| says(t, w))
+                || albums.iter().any(|a| says(a, w))
+                || (self.names && (people.iter().any(|p| says(p, w)) || i.people().any(|p| says(p, w))))
+                || i.camera.as_deref().is_some_and(|c| says(c, w))
+                || i.caption.as_deref().is_some_and(|c| says(c, w))
+                || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
+                || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w)))
+                || (w.len() >= 3 && says(&i.name, w))
+                || read(w)
+        })
+    }
+
+    /// Whether every word is of this day, or what `is` says: for a photo that is no part of the library
+    pub fn holds(&self, taken: i64, offset: i16, is: impl Fn(&str) -> bool) -> bool { self.on(&Date { taken, offset, sure: Sure::Day }, is) }
+
+    fn on(&self, date: &Date, is: impl Fn(&str) -> bool) -> bool {
         // a date in words holds when all the days the photo's may mean are of
         // its own, or as the words it is made of
-        let date = commonty_photos_core::dates::date(i);
-        let (sure, span) = (date.sure, commonty_photos_core::dates::span(&date));
-        let day = (i.taken + i64::from(i.offset_minutes) * 60).div_euclid(86_400);
+        let (sure, span) = (date.sure, commonty_photos_core::dates::span(date));
+        let day = (date.taken + i64::from(date.offset) * 60).div_euclid(86_400);
         let (y, m, d) = civil(day);
         let dated = |n: usize| self.when.iter().any(|(at, len, days)| (*at..at + len).contains(&n) && days.hold(span));
         // "1974" is no January, "June 1974" not its first day, and "1990s" no 1990
@@ -129,15 +148,7 @@ impl Query {
             }
             month_of(w).any(|n| n == m)
                 || (w.len() >= 7 && w.as_bytes()[4] == b'-' && format!("{y:04}-{m:02}-{d:02}").starts_with(w.as_str()))
-                || town.is_some_and(|t| says(t, w))
-                || albums.iter().any(|a| says(a, w))
-                || (self.names && (people.iter().any(|p| says(p, w)) || i.people().any(|p| says(p, w))))
-                || i.camera.as_deref().is_some_and(|c| says(c, w))
-                || i.caption.as_deref().is_some_and(|c| says(c, w))
-                || (w.len() >= 3 && kinds(i).iter().any(|k| says(k, w)))
-                || (w.len() >= 3 && types(i).iter().any(|t| t.starts_with(w.as_str())))
-                || (w.len() >= 3 && says(&i.name, w))
-                || read(w)
+                || is(w)
         })
     }
 }
@@ -204,6 +215,22 @@ mod tests {
         // one that is a name too is still found by it
         assert!(found("summer", &i, None, &["Summer house"]) && found("last summer", &i, None, &["Our last summer"]) && !found("last summer", &i, None, &["Summer house"]));
         assert!(found("summer 2025", &i, None, &["Summer house"]));
+    }
+
+    #[test]
+    fn the_words_that_say_when_are_no_part_of_what_a_picture_shows() {
+        let (winter, summer) = (item(1, T, serde_json::json!({})), item(2, T - 180 * 86_400, serde_json::json!({})));
+        for (typed, shows, finds) in [("dog last summer", "dog", [false, true]), ("yesterday", "", [false, false]), ("Snow, december 2025", "Snow,", [true, false]),
+            ("a boat 24 december", "a boat", [true, false]), ("this winter on the sofa", "on the sofa", [true, false]), ("2025-12 cake", "cake", [true, false])] {
+            let (rest, days) = days_apart(typed, NOW);
+            let days = days.unwrap_or_else(|| panic!("{typed}"));
+            assert_eq!((rest.as_str(), [&winter, &summer].map(|i| days.finds(i, None, &[]))), (shows, finds), "{typed}");
+        }
+        // what says no time stays whole
+        for typed in ["2 dogs", "the last boat", "market", "mar", "1234 steps", ""] {
+            let (rest, days) = days_apart(typed, NOW);
+            assert!(rest == typed && days.is_none(), "{typed}: {rest}");
+        }
     }
 
     #[test]
